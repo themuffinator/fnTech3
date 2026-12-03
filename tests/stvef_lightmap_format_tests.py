@@ -146,7 +146,7 @@ class STVEFLightmapFormatTests(unittest.TestCase):
         inputs = '\n'.join(' '.join(str(row[key]) for key in
             ('compression', 'textureBits', 'lightmapBits', 'compressLightmaps', 'format'))
             for row in fixture['cases']['sp'])+'\n'
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 image = (ROOT/f'code/{renderer}/tr_image.c').read_text()
                 bsp = (ROOT/f'code/{renderer}/tr_bsp.c').read_text()
@@ -168,7 +168,7 @@ class STVEFLightmapFormatTests(unittest.TestCase):
                     f'{(3888 if srgb else 1944) * profile_count()} lightmap format/flag selections passed')
 
     def test_vulkan_lightmap_precision_and_other_image_controls(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 source = (ROOT/f'code/{renderer}/tr_image.c').read_text()
                 prefix = PREAMBLE.replace('comGameId_t gameId;', 'comGameId_t gameId; void (*Hunk_FreeTempMemory)(void *);')

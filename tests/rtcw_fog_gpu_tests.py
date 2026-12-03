@@ -310,7 +310,7 @@ int main(){
         self.compile_run(GL)
 
     def test_vulkan_uniform_transfer_and_layout(self):
-        for backend in ('renderervk', 'rendererrtx'):
+        for backend in ('renderervk',):
             with self.subTest(backend=backend):
                 source = (ROOT / 'code' / backend / 'vk.h').read_text()
                 begin = source.index('typedef struct vkUniform_s {')

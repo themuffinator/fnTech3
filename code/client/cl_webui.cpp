@@ -3400,6 +3400,7 @@ static void CL_WebHost_BuildConfigCvarJson( char *buffer, size_t bufferSize ) {
 
 		// Display and renderer selection.
 		"cl_renderer",
+		"r_rt_mode",
 		"r_mode",
 		"r_modeFullscreen",
 		"r_windowedMode",

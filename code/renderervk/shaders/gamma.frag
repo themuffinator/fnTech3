@@ -85,6 +85,13 @@ vec3 dither(vec3 color) {
 	return cDithered / depth;
 }
 
+vec3 linearToSrgb(vec3 color) {
+	color = max(color, vec3(0.0));
+	vec3 encodedLow = color * 12.92;
+	vec3 encodedHigh = 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055;
+	return mix(encodedLow, encodedHigh, step(vec3(0.0031308), color));
+}
+
 vec3 srgbToLinear(vec3 color) {
 	vec3 linearLow = color / 12.92;
 	vec3 linearHigh = pow((color + vec3(0.055)) / 1.055, vec3(2.4));
@@ -109,10 +116,13 @@ vec3 pqEncodeNits(vec3 nits) {
 	return pow((c1 + c2 * y) / (1.0 + c3 * y), vec3(m2));
 }
 
-vec3 encodeHdr10(vec3 color) {
-	vec3 linearSrgb = srgbToLinear(max(color, vec3(0.0)));
-	vec3 bt2020 = max(linearSrgbToBt2020(linearSrgb), vec3(0.0));
+vec3 encodeHdr10Linear(vec3 linearSrgb) {
+	vec3 bt2020 = max(linearSrgbToBt2020(max(linearSrgb, vec3(0.0))), vec3(0.0));
 	return pqEncodeNits(bt2020 * hdrPaperWhiteNits);
+}
+
+vec3 encodeHdr10Srgb(vec3 color) {
+	return encodeHdr10Linear(srgbToLinear(max(color, vec3(0.0))));
 }
 
 vec3 toneMapReinhard(vec3 color) {
@@ -201,6 +211,14 @@ vec3 resolvePostColor(vec2 uv) {
 		color = max(base * obScale * max(toneMapExposure, 0.0), vec3(0.0));
 		color = applyColorGrade(color);
 		color = applyToneMap(color);
+		if ( outputColorSpace == 1 ) {
+			color = encodeHdr10Linear(color);
+		} else {
+			color = linearToSrgb(color);
+			if ( gamma != 1.0 ) {
+				color = pow(max(color, vec3(0.0)), vec3(gamma));
+			}
+		}
 	} else {
 		if ( gamma != 1.0 )
 		{
@@ -210,10 +228,9 @@ vec3 resolvePostColor(vec2 uv) {
 		{
 			color = base * obScale;
 		}
-	}
-
-	if ( outputColorSpace == 1 ) {
-		color = encodeHdr10(color);
+		if ( outputColorSpace == 1 ) {
+			color = encodeHdr10Srgb(color);
+		}
 	}
 
 	return color;

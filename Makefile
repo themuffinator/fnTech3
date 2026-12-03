@@ -43,13 +43,13 @@ USE_SYSTEM_OGG    = 1
 USE_SYSTEM_VORBIS = 1
 
 USE_VK           = 1
-USE_RTX          = 1
+USE_VULKAN_RT    = 1
 USE_GLX          = 1
 USE_OPENGL_API   = 1
 USE_VULKAN_API   = 1
 USE_RENDERER_DLOPEN = 1
 
-# valid options: glx, vk, rtx
+# valid options: glx, vk
 RENDERER_DEFAULT = glx
 
 CNAME            = fntech3
@@ -234,39 +234,22 @@ ifeq ($(RENDERER_DEFAULT),vk)
   USE_VK=1
 endif
 
-ifeq ($(RENDERER_DEFAULT),rtx)
-  USE_RTX=1
-endif
-
 ifeq ($(USE_RENDERER_DLOPEN),0)
   ifeq ($(RENDERER_DEFAULT),vk)
     USE_GLX=0
     USE_VK=1
-    USE_RTX=0
-    USE_OPENGL_API=0
-    USE_VULKAN_API=1
-  endif
-  ifeq ($(RENDERER_DEFAULT),rtx)
-    USE_GLX=0
-    USE_VK=0
-    USE_RTX=1
     USE_OPENGL_API=0
     USE_VULKAN_API=1
   endif
   ifeq ($(RENDERER_DEFAULT),glx)
     USE_GLX=1
     USE_VK=0
-    USE_RTX=0
     USE_OPENGL_API=1
     USE_VULKAN_API=0
   endif
 endif
 
 ifneq ($(USE_VK),0)
-  USE_VULKAN_API=1
-endif
-
-ifneq ($(USE_RTX),0)
   USE_VULKAN_API=1
 endif
 
@@ -287,7 +270,6 @@ RCDIR=$(MOUNT_DIR)/renderercommon
 R1DIR=$(MOUNT_DIR)/renderer
 RXDIR=$(MOUNT_DIR)/rendererglx
 RVDIR=$(MOUNT_DIR)/renderervk
-RTXDIR=$(MOUNT_DIR)/rendererrtx
 SDLDIR=$(MOUNT_DIR)/sdl
 FONTSTASHDIR ?= subprojects/fontstash/src
 MINIMP3DIR ?= subprojects/minimp3
@@ -828,7 +810,6 @@ TARGET_CLIENT = $(CNAME)$(ARCHEXT)$(BINEXT)
 
 TARGET_RENDX = $(RENDERER_PREFIX)_glx_$(SHLIBNAME)
 TARGET_RENDV = $(RENDERER_PREFIX)_vk_$(SHLIBNAME)
-TARGET_RENDRTX = $(RENDERER_PREFIX)_rtx_$(SHLIBNAME)
 
 TARGET_SERVER = $(DNAME)$(ARCHEXT)$(BINEXT)
 
@@ -853,9 +834,6 @@ ifneq ($(BUILD_CLIENT),0)
     endif
     ifeq ($(USE_VK),1)
       TARGETS += $(B)/$(TARGET_RENDV)
-    endif
-    ifeq ($(USE_RTX),1)
-      TARGETS += $(B)/$(TARGET_RENDRTX)
     endif
   endif
 endif
@@ -959,7 +937,9 @@ endef
 
 GLX_RENDCFLAGS = -DRENDERER_GLX
 VK_RENDCFLAGS = -DRENDERER_VULKAN
-RTX_RENDCFLAGS = -DRENDERER_RTX
+ifneq ($(USE_VULKAN_RT),0)
+  VK_RENDCFLAGS += -DUSE_VULKAN_RT
+endif
 ifeq ($(USE_RENDERER_DLOPEN),0)
   # Static clients also own fallback host-font wrappers under these RE_* names.
   # Keep the renderer implementations private; GetRefAPI remains the ABI.
@@ -969,24 +949,11 @@ ifeq ($(USE_RENDERER_DLOPEN),0)
   VK_RENDCFLAGS += \
     -DRE_DrawScaledText=R_VK_DrawScaledText \
     -DRE_MeasureScaledText=R_VK_MeasureScaledText
-  RTX_RENDCFLAGS += \
-    -DRE_DrawScaledText=R_RTX_DrawScaledText \
-    -DRE_MeasureScaledText=R_RTX_MeasureScaledText
 endif
-
-define DO_RENDRTX_CC
-$(echo_cmd) "RENDRTX_CC $<"
-$(Q)$(CC) $(CFLAGS) $(RENDCFLAGS) $(RTX_RENDCFLAGS) $(RENDERER_FP_CFLAGS) -o $@ -c $<
-endef
 
 define DO_RENDV_CXX
 $(echo_cmd) "RENDV_CXX $<"
 $(Q)$(CXX) $(CXXFLAGS) $(RENDCFLAGS) $(VK_RENDCFLAGS) -o $@ -c $<
-endef
-
-define DO_RENDRTX_CXX
-$(echo_cmd) "RENDRTX_CXX $<"
-$(Q)$(CXX) $(CXXFLAGS) $(RENDCFLAGS) $(RTX_RENDCFLAGS) -o $@ -c $<
 endef
 
 define DO_BOT_CXX
@@ -1098,7 +1065,6 @@ makedirs:
 	@if [ ! -d $(B)/client ];then $(MKDIR) $(B)/client/qvm;fi
 	@if [ ! -d $(B)/rendx ];then $(MKDIR) $(B)/rendx;fi
 	@if [ ! -d $(B)/rendv ];then $(MKDIR) $(B)/rendv;fi
-	@if [ ! -d $(B)/rendrtx ];then $(MKDIR) $(B)/rendrtx;fi
 	@if [ ! -d $(B)/mohaa ];then $(MKDIR) $(B)/mohaa;fi
 ifneq ($(BUILD_SERVER),0)
 	@if [ ! -d $(B)/ded ];then $(MKDIR) $(B)/ded/qvm;fi
@@ -1213,7 +1179,6 @@ ifneq ($(USE_RENDERER_DLOPEN), 0)
     $(B)/rendv/q_math.o
 endif
 
-Q3RENDRTXOBJ = $(patsubst $(B)/rendv/%,$(B)/rendrtx/%,$(Q3RENDVOBJ))
 
 MOHAAOBJ = \
   $(B)/mohaa/con_set.o \
@@ -1410,12 +1375,8 @@ ifneq ($(USE_RENDERER_DLOPEN),1)
   ifeq ($(USE_GLX),1)
     Q3OBJ += $(Q3RENDXOBJ)
   else
-    ifeq ($(USE_RTX),1)
-      Q3OBJ += $(Q3RENDRTXOBJ)
-    else
-      ifeq ($(USE_VK),1)
-        Q3OBJ += $(Q3RENDVOBJ)
-      endif
+    ifeq ($(USE_VK),1)
+      Q3OBJ += $(Q3RENDVOBJ)
     endif
   endif
 endif
@@ -1563,10 +1524,6 @@ $(B)/$(TARGET_RENDX): $(Q3RENDXOBJ)
 $(B)/$(TARGET_RENDV): $(Q3RENDVOBJ)
 	$(echo_cmd) "LD $@"
 	$(Q)$(CXX) -o $@ $(Q3RENDVOBJ) $(SHLIBCFLAGS) $(SHLIBLDFLAGS) $(RENDERER_LIBS)
-
-$(B)/$(TARGET_RENDRTX): $(Q3RENDRTXOBJ)
-	$(echo_cmd) "LD $@"
-	$(Q)$(CXX) -o $@ $(Q3RENDRTXOBJ) $(SHLIBCFLAGS) $(SHLIBLDFLAGS) $(RENDERER_LIBS)
 
 #############################################################################
 # DEDICATED SERVER
@@ -1810,18 +1767,6 @@ $(B)/rendv/%.o: $(CMDIR)/%.c
 
 $(B)/rendv/%.o: $(RCDIR)/%.cpp
 	$(DO_RENDV_CXX)
-
-$(B)/rendrtx/%.o: $(RTXDIR)/%.c
-	$(DO_RENDRTX_CC)
-
-$(B)/rendrtx/%.o: $(RCDIR)/%.c
-	$(DO_RENDRTX_CC)
-
-$(B)/rendrtx/%.o: $(CMDIR)/%.c
-	$(DO_RENDRTX_CC)
-
-$(B)/rendrtx/%.o: $(RCDIR)/%.cpp
-	$(DO_RENDRTX_CXX)
 
 $(B)/client/%.o: $(UDIR)/%.c
 	$(DO_CC)

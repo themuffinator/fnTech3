@@ -198,7 +198,7 @@ class RitualClientOutputTests(unittest.TestCase):
 
         allowed = ('s_volume=0.25', 'm_pitch=0.022', 's_alDopplerFactor=0.5',
                    's_backend=openal', 's_musicVolume=0.5', 'r_dynamiclight=1',
-                   'rtx_rt_mode=0', 'developer=2', 'probe_note=left=right', 'probe_empty=')
+                   'r_rt_mode=0', 'developer=2', 'probe_note=left=right', 'probe_empty=')
         extra_argv = [token for pair in allowed for token in ('--extra', pair)]
         with mock.patch.object(sys, 'argv', argv + extra_argv), \
                 mock.patch.object(probe, 'WindowsPrivateProcess', side_effect=client('quits')) as launch, \

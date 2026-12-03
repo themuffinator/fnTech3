@@ -11,7 +11,7 @@ from compiler_support import compiler_target_args
 from rtcw_shader_text_tests import PRELUDE, tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def record(local, name):

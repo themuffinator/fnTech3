@@ -38,13 +38,13 @@ static void Select(trRefEntity_t *ent) {
 
 
 def ray_fixture():
-    source = fixture('rendererrtx')
+    source = fixture('renderervk')
     source += '\nfnMdcNormals_t r_mdcNormals;\n'
     source = source.replace('model_t *currentModel; } tr{2, shaderTable, &testModel};',
-                            'model_t *currentModel; float ihvModelSines[1024]; int numShaders=12; shader_t *shaders[12]{}; } tr{2, shaderTable, &testModel};')
+                            'model_t *currentModel; float ihvModelSines[1024]; float sinTable[1024]; int numShaders=12; shader_t *shaders[12]{}; } tr{2, shaderTable, &testModel};')
     source = source.replace('viewParms_t viewParms; } backEnd{&entity, {}};',
                             'viewParms_t viewParms; struct {float viewaxis[3][3];} refdef; } backEnd{&entity, {}, {}};')
-    callbacks = RAY_FIXTURE[RAY_FIXTURE.index('enum { RTX_RT_MATFLAG_MASKED'):RAY_FIXTURE.index('#include "code/renderercommon/tr_mdc_ray_geometry.h"')]
+    callbacks = RAY_FIXTURE[RAY_FIXTURE.index('enum { VK_RT_MATFLAG_MASKED'):RAY_FIXTURE.index('#include "code/renderercommon/tr_mdc_ray_geometry.h"')]
     callbacks = callbacks.replace('vertices[3]', 'vertices[6]').replace('triangles[1][3]', 'triangles[2][3]')
     callbacks = callbacks.replace('geometry->numVertices < 3', 'geometry->numVertices < 6')
     callbacks = callbacks.replace('!geometry->numTriangles && a < 3 && b < 3 && c < 3',
@@ -53,11 +53,15 @@ def ray_fixture():
     callbacks = ''.join(line for line in callbacks.splitlines(keepends=True)
                         if not line.startswith('static void vk_rt_transform_direction('))
     source += '#include "code/renderercommon/tr_q3_ihv_model_surface.h"\nstatic cvar_t *r_lerpmodels;\n'
+    source += 'enum { FUNCTABLE_SIZE = 1024, FUNCTABLE_MASK = 1023 };\n'
+    source += 'static vec3_t s_rtIhvScratchXyzBuf[SHADER_MAX_VERTEXES], s_rtIhvScratchNormalBuf[SHADER_MAX_VERTEXES];\n'
+    source += 'static vec3_t *s_rtIhvScratchXyz = s_rtIhvScratchXyzBuf, *s_rtIhvScratchNormal = s_rtIhvScratchNormalBuf;\n'
+    source += 'static qboolean RT_IhvScratchEnsure(void) { return qtrue; }\n'
     source += callbacks + '\nfloat Com_Clamp(float lo,float hi,float value) { return std::clamp(value,lo,hi); }\n'
-    vk = (ROOT / 'code/rendererrtx/vk.c').read_text()
+    vk = (ROOT / 'code/renderervk/rt/rt_vulkan.c').read_text()
     for signature in ('static void vk_rt_transform_point(', 'static void vk_rt_transform_direction(',
                       'static void vk_rt_decode_md3_normal(', 'static const shader_t *vk_rt_resolve_md3_shader(',
-                      'static qboolean vk_rt_append_md3_entity_geometry( rtxRtCpuGeometry_t *geometry, const trRefEntity_t *ent )\n{'):
+                      'static qboolean vk_rt_append_md3_entity_geometry( vkRtCpuGeometry_t *geometry, const trRefEntity_t *ent )\n{'):
         source += function(vk[vk.rindex(signature):], signature) + '\n'
     return source
 
@@ -112,7 +116,7 @@ int main() {
 
 class RTCWMeshBlinkTests(unittest.TestCase):
     def test_md3_mdc_mds_surface_submission_and_skin_selection(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 interaction.RTCWPlayerInteractionTests.compile_and_run(self, fixture(renderer) + CHECKS)
 
@@ -138,7 +142,7 @@ int main() {
  for(auto game:{COM_GAME_QUAKE3,COM_GAME_QUAKELIVE,COM_GAME_RTCW_SP,COM_GAME_RTCW_MP}) {
   ri.gameId=game;
   for(auto blink:{qfalse,qtrue}) {
-   entity.e.rtcw.blink=blink; rtxRtCpuGeometry_t geometry{};
+   entity.e.rtcw.blink=blink; vkRtCpuGeometry_t geometry{};
    assert(vk_rt_append_md3_entity_geometry(&geometry,&entity));
    const unsigned count=game==COM_GAME_RTCW_SP&&!blink?1:2;
    assert(geometry.numVertices==3*count && geometry.numTriangles==count && geometry.sourceEntityCount==count);
@@ -153,23 +157,23 @@ int main() {
  for(int a=0;a<3;++a)entity.e.axis[a][a]=backEnd.refdef.viewaxis[a][a]=1;
  for(auto &s:model.surfaces)for(int v=3;v<6;++v)s.vertices[v].xyz[0]=128;
  for(float fraction:{-2.0f,-.5f,.5f,2.0f}){
-  entity.e.backlerp=fraction;rtxRtCpuGeometry_t geometry{};
+  entity.e.backlerp=fraction;vkRtCpuGeometry_t geometry{};
   assert(vk_rt_append_md3_entity_geometry(&geometry,&entity)&&geometry.numVertices==6);
   for(const auto &v:geometry.vertices)assert(v.xyz[0]==12+6*fraction&&!v.xyz[1]&&!v.xyz[2]);
  }
  entity.e.backlerp=.5f;entity.e.q3IHV.flags=0x440;
  backEnd.refdef.viewaxis[0][0]=backEnd.refdef.viewaxis[1][1]=0;
  backEnd.refdef.viewaxis[0][1]=1;backEnd.refdef.viewaxis[1][0]=-1;
- rtxRtCpuGeometry_t facing{};assert(vk_rt_append_md3_entity_geometry(&facing,&entity));
+ vkRtCpuGeometry_t facing{};assert(vk_rt_append_md3_entity_geometry(&facing,&entity));
  for(const auto &v:facing.vertices)assert(v.xyz[0]==14&&v.xyz[1]==1&&!v.xyz[2]);
  entity.e.q3IHV.flags=0x40;entity.e.oldframe=1;entity.e.backlerp=2;
- rtxRtCpuGeometry_t same{};assert(vk_rt_append_md3_entity_geometry(&same,&entity)&&same.vertices[0].xyz[0]==12);
+ vkRtCpuGeometry_t same{};assert(vk_rt_append_md3_entity_geometry(&same,&entity)&&same.vertices[0].xyz[0]==12);
  for(int invalid:{-1,2,INT_MAX}){
-  entity.e.frame=invalid;rtxRtCpuGeometry_t geometry{};
+  entity.e.frame=invalid;vkRtCpuGeometry_t geometry{};
   assert(vk_rt_append_md3_entity_geometry(&geometry,&entity)&&geometry.vertices[0].xyz[0]==10);
  }
  entity.e.frame=1;entity.e.oldframe=0;const uint32_t bad=0x7fc00123;memcpy(&entity.e.backlerp,&bad,4);
- rtxRtCpuGeometry_t malformed{};assert(!vk_rt_append_md3_entity_geometry(&malformed,&entity)&&!malformed.numVertices);
+ vkRtCpuGeometry_t malformed{};assert(!vk_rt_append_md3_entity_geometry(&malformed,&entity)&&!malformed.numVertices);
 }
 '''
         interaction.RTCWPlayerInteractionTests.compile_and_run(self, source)

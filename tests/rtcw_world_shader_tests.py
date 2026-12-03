@@ -83,7 +83,7 @@ class RTCWWorldShaderTests(unittest.TestCase):
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
             run = subprocess.run([str(exe)], cwd=folder, capture_output=True, text=True, timeout=15)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             root = ROOT / 'code' / renderer
             self.assertIn('FnRTCWWorldShaderDirective( ri.gameId, token, text, &shader.rtcwWorld )', (root / 'tr_shader.c').read_text())
             bsp = (root / 'tr_bsp.c').read_text()

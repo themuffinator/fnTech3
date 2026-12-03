@@ -15,7 +15,7 @@ import unittest
 from mesh_tag_tests import function
 
 ROOT = Path(__file__).resolve().parents[1]
-VULKAN = ('renderervk', 'rendererrtx')
+VULKAN = ('renderervk',)
 
 
 def read(renderer, name):

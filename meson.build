@@ -209,7 +209,8 @@ if not ['x86', 'x86_64', 'aarch64', 'arm', 'ppc64le', 'ppc64'].contains(cpu_fami
 endif
 
 use_opengl_api = build_client and (renderer_default == 'glx' or 'glx' in enabled_renderers)
-use_vulkan_api = build_client and (renderer_default in ['vk', 'rtx'] or 'vk' in enabled_renderers or 'rtx' in enabled_renderers)
+use_vulkan_api = build_client and (renderer_default == 'vk' or 'vk' in enabled_renderers)
+use_vulkan_rt = get_option('vulkan-rt')
 
 if use_opengl_api
   common_c_args += ['-DUSE_OPENGL_API']
@@ -486,13 +487,6 @@ renderer_vk_src = [
   'code/renderervk/vk_vbo.c',
   'code/renderervk/vk.c',
 ]
-
-# RTX remains a separate renderer while sharing Vulkan's file contract. Keep
-# this derived list so Vulkan-family source drift is visible at configure time.
-renderer_rtx_src = []
-foreach renderer_vk_file : renderer_vk_src
-  renderer_rtx_src += renderer_vk_file.replace('code/renderervk/', 'code/rendererrtx/')
-endforeach
 
 client_deps = []
 server_deps = []
@@ -983,28 +977,16 @@ if build_client and renderer_dlopen
   endif
 
   if 'vk' in enabled_renderers
+    renderer_vk_c_args = renderer_c_args + ['-DRENDERER_VULKAN']
+    if use_vulkan_rt
+      renderer_vk_c_args += ['-DUSE_VULKAN_RT']
+    endif
     renderer_targets += build_target(renderer_prefix + '_vk_' + renderer_arch,
       renderer_vk_src + renderer_base_src,
       target_type: renderer_module_type,
       include_directories: include_dirs,
       dependencies: renderer_deps,
-      c_args: renderer_c_args + ['-DRENDERER_VULKAN'],
-      cpp_args: renderer_cpp_args,
-      link_args: dll_link_args,
-      name_prefix: '',
-      gnu_symbol_visibility: 'hidden',
-      install: true,
-      install_dir: '.',
-    )
-  endif
-
-  if 'rtx' in enabled_renderers
-    renderer_targets += build_target(renderer_prefix + '_rtx_' + renderer_arch,
-      renderer_rtx_src + renderer_base_src,
-      target_type: renderer_module_type,
-      include_directories: include_dirs,
-      dependencies: renderer_deps,
-      c_args: renderer_c_args + ['-DRENDERER_RTX'],
+      c_args: renderer_vk_c_args,
       cpp_args: renderer_cpp_args,
       link_args: dll_link_args,
       name_prefix: '',
@@ -1040,26 +1022,14 @@ if build_client and not renderer_dlopen
       '-DRE_DrawScaledText=R_VK_DrawScaledText',
       '-DRE_MeasureScaledText=R_VK_MeasureScaledText',
     ]
+    if use_vulkan_rt
+      renderer_vk_static_c_args += ['-DUSE_VULKAN_RT']
+    endif
     static_renderer = static_library('renderer_static_vk',
       renderer_vk_src + renderer_common_src,
       include_directories: include_dirs,
       dependencies: renderer_deps,
       c_args: renderer_vk_static_c_args,
-      cpp_args: common_cpp_args,
-      install: false,
-    )
-    static_renderer_objects = [static_renderer.extract_all_objects(recursive: false)]
-  elif renderer_default == 'rtx'
-    renderer_rtx_static_c_args = common_c_args + [
-      '-DRENDERER_RTX',
-      '-DRE_DrawScaledText=R_RTX_DrawScaledText',
-      '-DRE_MeasureScaledText=R_RTX_MeasureScaledText',
-    ]
-    static_renderer = static_library('renderer_static_rtx',
-      renderer_rtx_src + renderer_common_src,
-      include_directories: include_dirs,
-      dependencies: renderer_deps,
-      c_args: renderer_rtx_static_c_args,
       cpp_args: common_cpp_args,
       install: false,
     )

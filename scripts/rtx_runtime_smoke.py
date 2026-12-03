@@ -36,12 +36,12 @@ QUAKE_LIVE_APP_ID = "282440"
 MAP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 GAME_TYPE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 RTX_MODE_RE = re.compile(
-    r"rtx_rt_mode:\s*requested=(?P<requested>\d+)\s+"
+    r"r_rt_mode:\s*requested=(?P<requested>\d+)\s+"
     r"active=(?P<active>\d+)\s+require=(?P<require>\d+)",
     re.IGNORECASE,
 )
 RTX_CAPABILITY_RE = re.compile(
-    r"RTX capability gate:\s*requested=[A-Za-z0-9_]+\s+"
+    r"Vulkan RT capability gate:\s*requested=[A-Za-z0-9_]+\s+"
     r"\((?P<requested>\d+)\),\s*active=[A-Za-z0-9_]+\s+"
     r"\((?P<active>\d+)\),\s*require=(?P<require>\d+)",
     re.IGNORECASE,
@@ -50,17 +50,17 @@ FAILURE_PATTERNS = (
     ("fatal", re.compile(r"\bERR_FATAL\b|\bfatal(?: error)?\b|\brecursive error\b", re.I)),
     ("vulkan", re.compile(r"\bVK_ERROR_[A-Z0-9_]+\b|\bdevice[- ]?lost\b", re.I)),
     ("validation", re.compile(r"\bVUID-[A-Za-z0-9_.-]+\b|\bvalidation error\b", re.I)),
-    ("renderer", re.compile(r"failed to load.*(?:rtx|renderer)|no renderer loaded", re.I)),
+    ("renderer", re.compile(r"failed to load.*(?:vk|rtx|renderer)|no renderer loaded", re.I)),
 )
 PROFILE_SPECS = {
     "raster": {
-        "description": "RTX module with hardware ray tracing disabled",
+        "description": "Vulkan module with path tracing disabled",
         "requested": 0,
         "require": 0,
     },
     "native": {
-        "description": "strict native ray-tracing pipeline",
-        "requested": 2,
+        "description": "strict Vulkan path-tracing pipeline",
+        "requested": 1,
         "require": 1,
     },
 }
@@ -219,7 +219,7 @@ def profile_cvars(profile_name: str, width: int, height: int, game_profile: str 
     spec = PROFILE_SPECS[profile_name]
     return {
         "cl_allowDownload": "0",
-        "cl_renderer": "rtx",
+        "cl_renderer": "vk",
         "cl_webuiEnable": "0",
         "com_gameProfile": game_profile,
         "com_introplayed": "1",
@@ -240,9 +240,9 @@ def profile_cvars(profile_name: str, width: int, height: int, game_profile: str 
         "r_mode": "-1",
         "r_surfaceLightProxies": "0",
         "r_vertexLight": "0",
-        "rtx_rt_async_overlap": "0",
-        "rtx_rt_mode": str(spec["requested"]),
-        "rtx_rt_require": str(spec["require"]),
+        "r_rt_async_overlap": "0",
+        "r_rt_mode": str(spec["requested"]),
+        "r_rt_require": str(spec["require"]),
         "s_initsound": "0",
     }
 

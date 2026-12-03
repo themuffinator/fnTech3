@@ -19,10 +19,9 @@ on:
       - 'misc/meson/**'
       - 'subprojects/*.wrap'
       - 'code/renderercommon/**'
-      - 'code/rendererrtx/**'
       - 'code/renderervk/**'
       - 'code/win32/win_glimp.cpp'
-      - 'docs/fnql/RTX_RENDERER.md'
+      - 'docs/fnql/VULKAN_RAYTRACING.md'
       - 'docs/fnql/TECHNICAL.md'
       - 'docs/fnql/VK_*.md'
       - 'docs/templates/README.md.in'
@@ -50,10 +49,9 @@ on:
       - 'misc/meson/**'
       - 'subprojects/*.wrap'
       - 'code/renderercommon/**'
-      - 'code/rendererrtx/**'
       - 'code/renderervk/**'
       - 'code/win32/win_glimp.cpp'
-      - 'docs/fnql/RTX_RENDERER.md'
+      - 'docs/fnql/VULKAN_RAYTRACING.md'
       - 'docs/fnql/TECHNICAL.md'
       - 'docs/fnql/VK_*.md'
       - 'docs/templates/README.md.in'
@@ -88,34 +86,34 @@ on:
           - vk-smoke
           - vk-modern
           - vk-hdr
-          - rtx-raster
-          - rtx-native
+          - vk-rt-raster
+          - vk-rt-native
       runtime_exe:
         description: Path to the built FnQL client executable on the runtime runner.
         required: false
         default: ''
         type: string
       runtime_basepath:
-        description: Retail asset root; for RTX gates this must be the legitimate Quake Live Steam install.
+        description: Retail asset root; for Vulkan RT gates this must be the legitimate Quake Live Steam install.
         required: false
         default: ''
         type: string
       runtime_map:
-        description: Retail Quake Live map name required by RTX gates.
+        description: Retail Quake Live map name required by Vulkan RT gates.
         required: false
         default: ''
         type: string
 
 jobs:
   vulkan-renderer-build:
-    name: Vulkan-family Meson renderer build (${{ matrix.renderer }})
+    name: Vulkan Meson renderer build (vulkan-rt=${{ matrix.vulkan_rt }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        renderer:
-          - vk
-          - rtx
+        vulkan_rt:
+          - 'true'
+          - 'false'
     steps:
       - uses: actions/checkout@v6
 
@@ -129,12 +127,12 @@ jobs:
             libx11-dev:i386 libxext-dev:i386 libxrandr-dev:i386 \
             libxxf86dga-dev:i386 libxxf86vm-dev:i386 mesa-common-dev:i386
 
-      - name: Verify generated RTX shaders
-        if: matrix.renderer == 'rtx'
-        run: python code/rendererrtx/shaders/build_shaders.py --check
+      - name: Verify generated Vulkan shaders
+        if: matrix.vulkan_rt == 'true'
+        run: python code/renderervk/shaders/build_shaders.py --check
 
-      - name: Run RTX source and smoke contracts
-        if: matrix.renderer == 'rtx'
+      - name: Run Vulkan RT source and smoke contracts
+        if: matrix.vulkan_rt == 'true'
         run: |
           python tests/rtx_renderer_contract_source_tests.py
           python tests/rtx_vulkan_safety_source_tests.py
@@ -143,26 +141,27 @@ jobs:
           python tests/msvc_meson_source_tests.py
           python tests/platform_port_safety_tests.py
 
-      - name: Configure focused Meson Vulkan-family build
+      - name: Configure focused Meson Vulkan build
         run: |
-          meson setup ".tmp/meson-${{ matrix.renderer }}-verification" \
+          meson setup ".tmp/meson-vk-rt-${{ matrix.vulkan_rt }}-verification" \
             --cross-file misc/meson/linux-x86.ini \
             --buildtype=debugoptimized \
             -Dsdl=disabled \
             -Dcurl=disabled \
             -Dogg-vorbis=false \
             -Drenderer-dlopen=true \
-            -Drenderer-default=${{ matrix.renderer }} \
-            -Drenderers=${{ matrix.renderer }} \
+            -Drenderer-default=vk \
+            -Drenderers=vk \
+            -Dvulkan-rt=${{ matrix.vulkan_rt }} \
             -Dbuild-client=true \
             -Dbuild-server=false \
             -Daudio-tests=false \
             -Dglx-tests=false
 
-      - name: Build Vulkan-family renderer
+      - name: Build Vulkan renderer
         run: |
-          artifact=".tmp/meson-${{ matrix.renderer }}-verification/fnql_${{ matrix.renderer }}_x86.so"
-          meson compile -C ".tmp/meson-${{ matrix.renderer }}-verification" "fnql_${{ matrix.renderer }}_x86"
+          artifact=".tmp/meson-vk-rt-${{ matrix.vulkan_rt }}-verification/fnql_vk_x86.so"
+          meson compile -C ".tmp/meson-vk-rt-${{ matrix.vulkan_rt }}-verification" "fnql_vk_x86"
           file "$artifact" | grep -F 'ELF 32-bit LSB'
           file "$artifact" | grep -F 'Intel 80386'
 
@@ -223,7 +222,7 @@ jobs:
               for name in ("FNQL_VK_RUNTIME_EXE", "FNQL_VK_RUNTIME_BASEPATH")
               if not os.environ.get(name)
           ]
-          if os.environ.get("FNQL_VK_RUNTIME_GATE", "").startswith("rtx-") and not os.environ.get("FNQL_RTX_RUNTIME_MAP"):
+          if os.environ.get("FNQL_VK_RUNTIME_GATE", "").startswith("vk-rt-") and not os.environ.get("FNQL_RTX_RUNTIME_MAP"):
               missing.append("FNQL_RTX_RUNTIME_MAP")
           if missing:
               for name in missing:
@@ -244,7 +243,7 @@ jobs:
           from pathlib import Path
 
           gate = os.environ["FNQL_VK_RUNTIME_GATE"]
-          if gate.startswith("rtx-"):
+          if gate.startswith("vk-rt-"):
               output_dir = Path(".tmp") / "rtx-runtime-smoke"
               command = [
                   sys.executable,
@@ -256,7 +255,7 @@ jobs:
                   "--map",
                   os.environ["FNQL_RTX_RUNTIME_MAP"],
                   "--profile",
-                  gate.removeprefix("rtx-"),
+                  gate.removeprefix("vk-rt-"),
                   "--output-dir",
                   str(output_dir),
               ]

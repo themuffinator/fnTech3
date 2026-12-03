@@ -52,7 +52,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory() as d:
-            for folder in ('renderer','renderervk','rendererrtx'):
+            for folder in ('renderer', 'renderervk'):
                 with self.subTest(renderer=folder):
                     source=(ROOT/'code'/folder/'tr_shader.c').read_text()
                     # One executable per build: Windows can hold the last one run.

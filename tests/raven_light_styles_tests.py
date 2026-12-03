@@ -19,7 +19,7 @@ import unittest
 from compiler_support import compiler_target_args, engine_fixture_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 PROBE = r'''
 #include "code/qcommon/q_shared.h"

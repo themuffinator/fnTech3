@@ -123,7 +123,7 @@ class STVEFScissorTests(unittest.TestCase):
     def test_every_renderer_carries_the_command(self):
         def read(path):
             return (ROOT / path).read_text(encoding='utf-8')
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 prefix = f'code/{renderer}/'
                 self.assertIn('re.SetSTVEFScissor = RE_SetSTVEFScissor;', read(prefix + 'tr_init.c'))

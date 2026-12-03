@@ -24,8 +24,8 @@ class RtxIndirectBudgetTests(unittest.TestCase):
 #include <initializer_list>
 using uint = uint32_t;
 '''
-        source += (ROOT / 'code/rendererrtx/shaders/rt_indirect_sampling.glsl').read_text()
-        source += (ROOT / 'code/rendererrtx/rt/rt_quality.h').read_text()
+        source += (ROOT / 'code/renderervk/shaders/rt_indirect_sampling.glsl').read_text()
+        source += (ROOT / 'code/renderervk/rt/rt_quality.h').read_text()
         source += r'''
 int main() {
     for (uint d=1; d<=4; ++d) {

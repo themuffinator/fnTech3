@@ -58,8 +58,8 @@ DEFAULT_DOCS = [
     (ROOT / "docs" / "fntech3" / "COMPATIBILITY.md", Path("docs") / "fntech3" / "COMPATIBILITY.md"),
     (ROOT / "docs" / "fnql" / "TECHNICAL.md", Path("docs") / "fnql" / "TECHNICAL.md"),
     (
-        ROOT / "docs" / "fnql" / "RTX_RENDERER.md",
-        Path("docs") / "fnql" / "RTX_RENDERER.md",
+        ROOT / "docs" / "fnql" / "VULKAN_RAYTRACING.md",
+        Path("docs") / "fnql" / "VULKAN_RAYTRACING.md",
     ),
     (
         ROOT / "docs" / "fnql" / "STEAM_PROVIDER_BINARY_NOTICE.txt",
@@ -70,8 +70,8 @@ DEFAULT_DOCS = [
         Path("docs") / "GLX.md",
     ),
     (
-        ROOT / "docs" / "RTX.md",
-        Path("docs") / "RTX.md",
+        ROOT / "docs" / "RAYTRACING.md",
+        Path("docs") / "RAYTRACING.md",
     ),
     (ROOT / ".install" / "README.html", Path("README.html")),
 ]
@@ -91,7 +91,6 @@ LINUX_RELEASE_EXECUTABLES = ("fntech3", "fntech3.ded")
 LINUX_RELEASE_RENDERER_MODULES = (
     "fnql_glx_x86.so",
     "fnql_vk_x86.so",
-    "fnql_rtx_x86.so",
 )
 MACOS_APP_ROOT = "FnQL.app/Contents"
 MACOS_MINIMUM_VERSION = "11.0"
@@ -128,7 +127,7 @@ RELEASE_ZIP_DATETIME = (1980, 1, 1, 0, 0, 0)
 RELEASE_FILE_MODE = 0o644
 RELEASE_EXECUTABLE_MODE = 0o755
 
-PUBLIC_RENDERERS = frozenset({"glx", "vk", "rtx"})
+PUBLIC_RENDERERS = frozenset({"glx", "vk"})
 RENDERER_MODULE_RE = re.compile(
     r"(?:^|/)fnql_(?P<renderer>[a-z0-9]+)_[^/]+\.(?:dll|so|dylib)$",
     re.IGNORECASE,
@@ -566,7 +565,7 @@ def validate_renderer_module_names(names: list[str]) -> None:
     if unsupported:
         raise ValueError(
             "release package contains unsupported renderer modules; "
-            "only glx, vk, and rtx are allowed: " + ", ".join(unsupported[:12])
+            "only glx and vk are allowed: " + ", ".join(unsupported[:12])
         )
 
 

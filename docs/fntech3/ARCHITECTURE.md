@@ -246,16 +246,17 @@ renderer commands) and its overlay through the renderers' shared 2D path.
 
 ### Renderers
 
-Three renderer modules share the ABI in
+Two renderer modules share the ABI in
 [`code/renderercommon/tr_public.h`](../../code/renderercommon/tr_public.h):
-GLx (`code/rendererglx`, with the compatibility substrate in `code/renderer`),
-Vulkan (`code/renderervk`) and RTX (`code/rendererrtx`). They learn the
+GLx (`code/rendererglx`, with the compatibility substrate in `code/renderer`)
+and unified Vulkan (`code/renderervk`, with ray/path tracing under
+`code/renderervk/rt/` gated by `-DUSE_VULKAN_RT` and `r_rt_mode`). They learn the
 active profile through their import table. Profile formats -- RTCW's fog,
 coronas and MDC/MDS models, ET's skeletal models, Raven's effects, Ritual's
 TIKI models and shaders -- are read in `code/renderercommon` and the
 renderers, and then drawn with the shared features: per-pixel and shadowed
 dynamic lights, static map lights from `.lights.json` sidecars, HDR and
-post-processing, and path tracing on RTX.
+post-processing, and path tracing in Vulkan (`r_rt_mode 1`).
 
 ### Audio
 

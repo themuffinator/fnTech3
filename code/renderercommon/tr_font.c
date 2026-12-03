@@ -81,9 +81,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <windows.h>
 #endif
 
-#if defined(RENDERER_RTX)
-#include "../rendererrtx/tr_common.h"
-#elif defined(RENDERER_VULKAN)
+#if defined(RENDERER_VULKAN)
 #include "../renderervk/tr_common.h"
 #else
 #include "../renderer/tr_common.h"
@@ -179,7 +177,7 @@ extern void RE_SetColor( const float *rgba );
 extern void RE_StretchPic( float x, float y, float w, float h,
 	float s1, float t1, float s2, float t2, qhandle_t hShader );
 
-#if ( defined( RENDERER_VULKAN ) || defined( RENDERER_RTX ) ) && defined( USE_VULKAN )
+#if defined( RENDERER_VULKAN ) && defined( USE_VULKAN )
 extern void vk_upload_image_data( image_t *image, int x, int y, int width,
 	int height, int miplevels, byte *pixels, int size, qboolean update );
 #endif
@@ -337,7 +335,7 @@ static image_t *QL_CreateHostAtlasImage( const char *name, byte *pixels,
 
 static void QL_UploadHostAtlas( image_t *image, byte *pixels, int x, int y,
 	int width, int height ) {
-#if ( defined( RENDERER_VULKAN ) || defined( RENDERER_RTX ) ) && defined( USE_VULKAN )
+#if defined( RENDERER_VULKAN ) && defined( USE_VULKAN )
 	vk_upload_image_data( image, x, y, width, height, 1, pixels,
 		width * height * 4, qtrue );
 #else

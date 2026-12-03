@@ -2223,7 +2223,7 @@ class GlxRendererSourceCoverageTests(unittest.TestCase):
         self.assertIn("capture-request", glx_module)
         self.assertIn("capture policy", glx_postprocess)
         self.assertIn("always saved as ordinary (SDR) pictures", screenshots_doc)
-        self.assertIn("`r_screenshotCaptureMode`, in GLx and RTX, records", screenshots_doc)
+        self.assertIn("`r_screenshotCaptureMode`, in GLx and Vulkan, records", screenshots_doc)
         self.assertIn("reserved for saving real HDR pictures", screenshots_doc)
         self.assertIn("reserved HDR-output request", renderer_init)
         self.assertIn("Screenshot capture/export", audit_doc)

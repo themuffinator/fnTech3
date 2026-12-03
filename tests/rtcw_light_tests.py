@@ -683,7 +683,7 @@ int main() {
     entity.e.hModel=0; assert(!RB_DlightShadowEntityCasterAllowed(0));
 }
 '''
-        for renderer in ('renderer','renderervk','rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             source=(ROOT/'code'/renderer/'tr_backend.c').read_text()
             body=''.join(function(source,name) for name in (
                 'static qboolean RB_ShadowShaderHasAlphaTest(',
@@ -695,7 +695,7 @@ int main() {
     def test_legacy_build_keeps_light_boundaries_in_ieee_mode(self):
         makefile=(ROOT/'Makefile').read_text()
         self.assertIn('RENDERER_FP_CFLAGS = $(if $(filter tr_scene.c tr_shade.c,$(notdir $<)),-fno-fast-math)',makefile)
-        for recipe in ('DO_REND_CC','DO_GLX_REND_CC','DO_RENDV_CC','DO_RENDRTX_CC'):
+        for recipe in ('DO_REND_CC','DO_GLX_REND_CC','DO_RENDV_CC'):
             body=re.search(r'define '+recipe+r'\n(.*?)\nendef',makefile,re.S)[1]
             self.assertLess(body.index('$(CFLAGS)'),body.index('$(RENDERER_FP_CFLAGS)'))
         self.compile_run(SCENE,('-O2','-ffast-math','-fno-fast-math'))
@@ -706,7 +706,7 @@ int main() {
             with self.subTest(definitions=flags): self.compile_run(BACKEND,flags)
 
     def test_profile_mode_and_model_lighting(self):
-        for renderer in ('renderer','renderervk','rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             for pmlight in (False,True):
                 flags=[]
                 if renderer=='renderer': flags+=['-DTEST_GLX']
@@ -776,11 +776,11 @@ int main() {
     }
 }
 '''
-        for renderer in ('renderer','renderervk','rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             scene=(ROOT/'code'/renderer/'tr_scene.c').read_text()
             backend=(ROOT/'code'/renderer/'tr_backend.c').read_text()
             end=function(scene,'static int R_EngineSceneLightEnd(')
-            rtx=renderer=='rendererrtx'
+            rtx=renderer=='renderervk'
             lighting=function(backend,'static void RB_LightingPass( '+(
                 'rbDrawSurfsMode_t mode, qboolean finish )\n{' if rtx else 'void )\n{'))
             run='RB_LightingPass(0,qtrue)' if rtx else 'RB_LightingPass()'
@@ -794,21 +794,18 @@ int main() {
                 self.assertLess(count,bound)
                 self.assertNotIn('if ( !R_UsesRTCWLighting() ) {\n\t\tR_Add',render)
                 for name in ('R_AddStaticMapLightsToScene','R_AddSurfaceLightProxiesToScene')+(
-                        () if renderer=='rendererrtx' else ('R_AddDlightTestLightsToScene',)):
+                        ('R_AddDlightTestLightsToScene',)):
                     self.assertIn(name+'( fd, lightEnd );',render[bound:])
                     body=function(scene,'static void '+name+'( const refdef_t *fd, int lightEnd )')
                     self.assertNotIn('ARRAY_LEN( backEndData->dlights )',body)
                 self.assertIn('r_numModuleDlights = 0;',function(scene,'void R_InitNextFrame('))
         # Portal and mirror views copy the engine's lights only within the bound.
         plan=(ROOT/'code/renderercommon/tr_portal_plan.h').read_text()
-        rtx=(ROOT/'code/rendererrtx/tr_main.c').read_text()
         self.assertIn('RTCW_PortalLightCopies( (int)plan->parentParms.num_dlights,',
                       function(plan,'static void R_PortalCopyDlightsForPlan('))
-        self.assertIn('RTCW_PortalLightCopies( (int)oldParms.num_dlights,',
-                      function(rtx,'static qboolean R_MirrorViewBySurface('))
 
     def test_material_pass_preservation(self):
-        for renderer in ('renderer','renderervk','rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer): self.compile_run(material_fixture(renderer))
 
 

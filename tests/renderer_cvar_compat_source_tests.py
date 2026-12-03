@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ("renderer", "renderervk", "rendererrtx")
+RENDERERS = ("renderer", "renderervk")
 
 
 def read(relative_path: str) -> str:
@@ -198,10 +198,7 @@ class RendererCvarCompatibilitySourceTests(unittest.TestCase):
         classic = read("code/renderer/tr_arb.c")
         vulkan_shader = read("code/renderervk/shaders/gamma.frag")
         vulkan = read("code/renderervk/vk.c")
-        rtx_shader = read("code/rendererrtx/shaders/gamma.frag")
-        rtx = read("code/rendererrtx/vk.c")
-
-        for source in (classic, vulkan_shader, vulkan, rtx_shader, rtx):
+        for source in (classic, vulkan_shader, vulkan):
             self.assertNotIn("R_QLRetailContrast", source)
             self.assertNotIn("retailContrast", source)
             self.assertNotIn("retail_contrast", source)
@@ -265,12 +262,11 @@ class RendererCvarCompatibilitySourceTests(unittest.TestCase):
     def test_fnq3_controls_exclusively_own_framebuffer_and_bloom_storage(self) -> None:
         classic = read("code/renderer/tr_arb.c")
         vulkan = read("code/renderervk/vk.c")
-        rtx = read("code/rendererrtx/vk.c")
 
         contract = read("code/renderercommon/tr_ql_cvars.h")
 
         self.assertNotIn("r_floatingPointFBOs", contract)
-        for source in (classic, vulkan, rtx):
+        for source in (classic, vulkan):
             self.assertNotIn("qlRendererCvars.floatingPointFBOs", source)
 
         fnq3_defaults = read("code/renderer/tr_init.c")

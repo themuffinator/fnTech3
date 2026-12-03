@@ -8,7 +8,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 FOG = ROOT/'code/renderercommon/tr_wolfet_global_fog.h'
 SCENE = ROOT/'code/renderercommon/tr_wolfet_global_fog_scene.h'
 RECORD = ROOT/'docs/fntech3/2026-09-18-wolfet-global-fog.md'

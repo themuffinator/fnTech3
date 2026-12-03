@@ -53,7 +53,7 @@ fill your screen. A 90-degree view on a 4:3 screen becomes about 106 degrees
 on 16:9, for example. On a 4:3 screen nothing changes, and a view the game
 crops in one direction, such as a letterboxed scene, keeps its shape. Under
 water the view still sways the way the game sways it. All
-three renderers -- GLx, Vulkan and RTX -- widen the view the same way,
+both renderers -- GLx and Vulkan (raster and ray-traced) -- widen the view the same way,
 including when you render at a different resolution.
 
 Set `r_fovCorrection 0` for a mod that already widens the view itself, or to

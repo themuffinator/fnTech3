@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ("renderer", "renderervk", "rendererrtx")
+RENDERERS = ("renderer", "renderervk")
 
 
 def read_source(path: str) -> str:
@@ -63,7 +63,7 @@ class RendererProfileClockTests(unittest.TestCase):
                     re.search(r"ri\.Milliseconds\(\)\s*-", source), renderer
                 )
                 self.assertNotIn("Msec += ri.Milliseconds()", source, renderer)
-        for path in ("code/renderervk/vk.c", "code/rendererrtx/vk.c"):
+        for path in ("code/renderervk/vk.c",):
             self.assertIn(
                 "backEnd.pc.msec = R_ProfileMilliseconds() - backEnd.pc.msec;",
                 read_source(path),
@@ -77,7 +77,6 @@ class RendererProfileClockTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_arb.c",
             "code/renderervk/vk.c",
-            "code/rendererrtx/vk.c",
         ):
             source = read_source(path)
             self.assertRegex(

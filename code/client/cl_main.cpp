@@ -3655,7 +3655,7 @@ static void CL_RendererSwitch_f( void ) {
 
 	if ( Cmd_Argc() < 2 || Cmd_Argc() > 3 ) {
 		Com_Printf( "usage: renderer_switch <renderer> [fast|keep_window|full]\n" );
-		Com_Printf( "renderers: glx, vk, rtx\n" );
+		Com_Printf( "renderers: glx, vk (deprecated alias: rtx -> vk with r_rt_mode 1)\n" );
 		Com_Printf( "current renderer: %s\n", cl_renderer->string );
 		return;
 	}
@@ -3664,6 +3664,11 @@ static void CL_RendererSwitch_f( void ) {
 	if ( !renderer[0] || !isValidRenderer( renderer ) ) {
 		Com_Printf( "renderer_switch: invalid renderer name \"%s\"\n", renderer );
 		return;
+	}
+	if ( Q_stricmp( renderer, "rtx" ) == 0 ) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: renderer \"rtx\" is deprecated; switching to \"vk\" with r_rt_mode 1.\n" );
+		Cvar_Set( "r_rt_mode", "1" );
+		renderer = "vk";
 	}
 
 	mode = Cmd_Argv( 2 );
@@ -6235,6 +6240,12 @@ static void CL_InitRef( void ) {
 #endif
 
 	requestedRenderer = cl_renderer->string;
+	if ( Q_stricmp( requestedRenderer, "rtx" ) == 0 ) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: cl_renderer \"rtx\" is deprecated; path tracing is now built into the Vulkan renderer (cl_renderer vk + r_rt_mode 1).\n" );
+		Cvar_Set( "cl_renderer", "vk" );
+		Cvar_Set( "r_rt_mode", "1" );
+		requestedRenderer = "vk";
+	}
 	Com_sprintf( dllName.data(), static_cast<int>( dllName.size() ), RENDERER_PREFIX "_%s_" REND_ARCH_STRING DLL_EXT, requestedRenderer );
 	rendererLib = CL_LoadRendererLibrary( dllName.data() );
 	if ( !rendererLib )
@@ -6860,7 +6871,7 @@ static void CL_InitGLimp_Cvars( void )
 #else
 	cl_renderer = Cvar_Get( "cl_renderer", "glx", CVAR_ARCHIVE | CVAR_LATCH );
 #endif
-	Cvar_SetDescription( cl_renderer, "Selects glx, vk, or rtx; requires \\vid_restart." );
+	Cvar_SetDescription( cl_renderer, "Selects glx or vk (deprecated alias: rtx -> vk with r_rt_mode 1); requires \\vid_restart." );
 
 	if ( !isValidRenderer( cl_renderer->string ) ) {
 		Cvar_ForceReset( "cl_renderer" );

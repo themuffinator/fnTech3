@@ -9,7 +9,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 REGISTER = re.compile(r'r_vbo = ri\.Cvar_Get\( "r_vbo", "(\d)", ([A-Z_| ]+) \);')
 
 

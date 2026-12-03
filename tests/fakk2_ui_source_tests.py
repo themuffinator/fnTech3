@@ -467,7 +467,7 @@ class Fakk2UiSourceTests(unittest.TestCase):
                      'Cmd_WriteAliases( f );', 'FS_FCloseFile( f );')
 
     def test_fakk2s_no_world_scenes_keep_the_flat_light(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             light = read(f'code/{renderer}/tr_light.c')
             body = function(light, 'void R_SetupAliceEntityLighting(')
             with self.subTest(renderer=renderer):

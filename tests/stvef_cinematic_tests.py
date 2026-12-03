@@ -272,7 +272,7 @@ static void RE_StretchPic(int,int,int,int,float,float,float,float,int){++draws;}
 '''
         checks = r'''
 int main(){
- for(auto draw:{RE_StretchRaw_glx,RE_StretchRaw_vk,RE_StretchRaw_rtx}){
+ for(auto draw:{RE_StretchRaw_glx,RE_StretchRaw_vk}){
   for(int profile=0;profile<7;++profile){ri.gameId=profile;
    for(auto dims:std::vector<std::pair<int,int>>{{512,512},{512,384},{256,192},{1,1},{0,1},{1,0},{-1,512},{512,-1},{2049,1},{1,2049},{2147483647,1}}){
     uploads=draws=0;bool rejected=false;
@@ -287,7 +287,7 @@ int main(){
 }
 '''
         bodies = ''
-        for folder, suffix in (('renderer', 'glx'), ('renderervk', 'vk'), ('rendererrtx', 'rtx')):
+        for folder, suffix in (('renderer', 'glx'), ('renderervk', 'vk')):
             text = (ROOT / 'code' / folder / 'tr_backend.c').read_text()
             bodies += function(text, 'void RE_StretchRaw(').replace('RE_StretchRaw(', f'RE_StretchRaw_{suffix}(')
         stvef_bink_tests.STVEFBinkTests().execute(host + bodies + checks)

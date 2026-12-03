@@ -47,7 +47,7 @@ examples, not limits.
 | --- | --- |
 | [TECHNICAL.md](TECHNICAL.md) | FnQL's technical notes: collision capsules, release packaging, CI, shadow mapping and the audio backend. fnTech3's own overview is the [architecture overview](../fntech3/ARCHITECTURE.md). |
 | [AUDIO_ENGINE.md](AUDIO_ENGINE.md) | The OpenAL and legacy audio backends, source layout and validation. |
-| [RTX_RENDERER.md](RTX_RENDERER.md) | The RTX renderer's module contract, defaults, build gates and runtime checks; current work is in the [RTX feature ledger](../fntech3/RTX_Q2RTX_PARITY.md). |
+| [VULKAN_RAYTRACING.md](VULKAN_RAYTRACING.md) | Unified Vulkan ray-tracing contract, zero-overhead `r_rt_mode` gating, defaults, build gates and runtime checks; current work is in the [RTX feature ledger](../fntech3/RTX_Q2RTX_PARITY.md). |
 | [GLOBAL_FOG.md](GLOBAL_FOG.md) | The optional per-map `.fog` sidecar format and its fallback rules. |
 | [LIQUID_RENDERING.md](LIQUID_RENDERING.md), [UNDERWATER_VIEW.md](UNDERWATER_VIEW.md), [MENU_SOFT_FOCUS.md](MENU_SOFT_FOCUS.md) | The optional liquid surfaces, submerged view and in-game menu blur. |
 | [DLIGHT_SHADOWMAP_ROADMAP.md](DLIGHT_SHADOWMAP_ROADMAP.md) | Dynamic-light, spot and sun shadow mapping on GLx and Vulkan. |

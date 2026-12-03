@@ -20,7 +20,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 HOST = r'''
 #include <cassert>

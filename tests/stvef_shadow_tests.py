@@ -23,7 +23,7 @@ class STVEFShadowTests(unittest.TestCase):
             '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
         expected = json.loads((ROOT / 'tests/fixtures/stvef_shadow_retail.json').read_text())
         creation = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             source = (ROOT / f'code/{renderer}/tr_shadows.c').read_text()
             # Run the complete production setup/extrusion before its GL/Vulkan
             # dispatch, and the complete projection deformation function.

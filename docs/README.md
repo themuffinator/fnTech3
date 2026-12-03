@@ -2,7 +2,7 @@
 
 fnTech3 is a unified, engine-only source port for id Tech 3 games and the
 Ritual engine that grew from it. One distribution -- one client, one dedicated
-server and three renderer modules -- aims to run Quake III Arena, Quake Live,
+server and two renderer modules (`glx` and `vk`, with Vulkan ray tracing built into `vk`) -- aims to run Quake III Arena, Quake Live,
 Return to Castle Wolfenstein, Wolfenstein: Enemy Territory, Star Trek Voyager:
 Elite Force, Star Wars Jedi Knight: Jedi Academy, Star Wars Jedi Knight II:
 Jedi Outcast, American McGee's Alice, Heavy Metal: F.A.K.K.2 and Medal of
@@ -47,7 +47,7 @@ Release packages include them as web pages in their `manual` folder, built by
   watermarks, map previews and cube maps.
 - [GLx Renderer](GLX.md) -- the default renderer, fixing picture problems and
   what to include in a report.
-- [RTX Renderer](RTX.md) -- ray tracing: what you need, turning it on, tuning
+- [Ray Tracing](RAYTRACING.md) -- Vulkan path-traced lighting: what you need, turning it on, tuning
   it and troubleshooting.
 - [Entity Editor](ENTITY_EDITOR.md) -- the in-game editor of a map's
   entities, and the `maps/<map>.ent` overrides it saves and every game loads.
@@ -308,6 +308,9 @@ Release packages include them as web pages in their `manual` folder, built by
 - [RTX physically based materials](fntech3/2026-11-05-rtx-pbr-materials.md)
   -- a texture pack's material words and maps: normals, height, gloss,
   metalness, occlusion and glow, with retail-safe names.
+- [Vulkan ray tracing merge and overhaul](fntech3/2026-12-03-vulkan-rt-merge-and-overhaul.md)
+  -- merging path tracing into `code/renderervk` with zero-overhead `r_rt_mode 0`
+  gating, vendor-neutral `r_rt_*` naming, VRAM/CPU/GPU optimizations, and quality upgrades.
 - [Liquid feeds for every profile](fntech3/2026-10-22-liquid-feeds-all-profiles.md)
   -- each game's water, slime, lava and moving entities supplied to the
   shared underwater effects, ripples and spatial audio.

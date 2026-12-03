@@ -24,7 +24,7 @@ from compiler_support import compiler_target_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def read(relative: str) -> str:
@@ -331,7 +331,7 @@ class SpotConeRendererTests(unittest.TestCase):
         self.assertIn('zeroVec, zeroVec, zeroVec, zeroVec, texFactors, zeroVec,', read('code/rendererglx/glx_module.cpp'))
 
     def test_vulkan_and_rtx_light_shaders_take_the_cone_only_for_a_spot(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 fragment = read(f'code/{renderer}/shaders/light_frag.tmpl')
                 ubo = fragment[fragment.index('uniform UBO {'):fragment.index('};')]
@@ -358,7 +358,7 @@ class SpotConeRendererTests(unittest.TestCase):
 
     def test_embedded_vulkan_light_spirv_matches_its_source(self):
         # the four light-pass variants compile.bat builds from light_frag.tmpl;
-        # rendererrtx's are checked by its own build_shaders.py --check
+        # renderervk's ray-tracing shaders are checked by build_shaders.py --check
         glslang = None
         sdk = os.environ.get('VULKAN_SDK')
         for candidate in ([Path(sdk) / 'Bin' / 'glslangValidator.exe', Path(sdk) / 'bin' / 'glslangValidator']
@@ -386,7 +386,7 @@ class SpotConeRendererTests(unittest.TestCase):
                     self.assertEqual(embedded, out.read_bytes())
 
     def test_path_tracer_lights_a_spot_from_its_origin_inside_its_cone(self):
-        backend = read('code/rendererrtx/rt/rt_backend.c')
+        backend = read('code/renderervk/rt/rt_backend.c')
         spot = function(backend, 'static void RT_SpotDlight( const dlight_t *dl, rtGpuLight_t *light )')
         for line in ('VectorCopy( dl->origin, light->position );',
                      'light->position[3] = dl->radius + length;',
@@ -400,7 +400,7 @@ class SpotConeRendererTests(unittest.TestCase):
         self.assertLess(upload.index('Com_Memset( light, 0, sizeof( *light ) );'),
                         upload.index('if ( dl->spot ) {\n\t\t\tRT_SpotDlight( dl, light );'))
         self.assertLess(upload.index('light->position[3] = dl->radius;'), upload.index('RT_SpotDlight( dl, light );'))
-        lighting = function(read('code/rendererrtx/shaders/rt_lighting.glsl'), 'bool rt_light_eval(')
+        lighting = function(read('code/renderervk/shaders/rt_lighting.glsl'), 'bool rt_light_eval(')
         dlight = lighting[lighting.index('if (type == RT_LIGHT_DLIGHT) {'):]
         dlight = dlight[:dlight.index('return true;')]
         branch = dlight[dlight.index('if (light.dir.w > 0.0) {'):dlight.index('float falloff = 1.0 - d2 / (r * r);')]

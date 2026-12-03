@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ("code/renderer", "code/renderervk", "code/rendererrtx")
+RENDERERS = ("code/renderer", "code/renderervk")
 
 
 def read_text(relative_path):
@@ -166,7 +166,6 @@ class DlightShadowStabilityTests(unittest.TestCase):
         receiver_paths = (
             "code/renderer/tr_arb.c",
             "code/renderervk/tr_shade.c",
-            "code/rendererrtx/tr_shade.c",
         )
 
         for renderer in RENDERERS:
@@ -433,13 +432,6 @@ class DlightShadowStabilityTests(unittest.TestCase):
             "tr.shadowCorrectnessDebug = parentCorrectnessDebug;",
             shared,
         )
-
-        rtx = read_text("code/rendererrtx/tr_main.c")
-        self.assertIn("newParms.dlights = NULL;", rtx)
-        self.assertIn("newParms.num_dlights = 0;", rtx)
-        self.assertIn("oldShadowManager = tr.shadowManager;", rtx)
-        self.assertIn("tr.shadowManager = oldShadowManager;", rtx)
-        self.assertIn("tr.csm = oldCsm;", rtx)
 
         for renderer in RENDERERS:
             with self.subTest(renderer=renderer):
@@ -806,7 +798,7 @@ class DlightShadowStabilityTests(unittest.TestCase):
                     header,
                 )
 
-                if renderer == "code/rendererrtx":
+                if renderer == "code/renderervk":
                     self.assertIn(
                         "dl->castsRtShadows = shadowEligible;",
                         scene,

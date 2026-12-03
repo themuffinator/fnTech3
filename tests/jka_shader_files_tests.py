@@ -141,7 +141,7 @@ class JkaShaderFilesTests(unittest.TestCase):
         scratch = ROOT / ".tmp"
         scratch.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="jka-shader-files-", dir=scratch) as folder:
-            for backend in ("renderer", "renderervk", "rendererrtx"):
+            for backend in ("renderer", "renderervk"):
                 with self.subTest(backend=backend):
                     source = (ROOT / "code" / backend / "tr_shader.c").read_text(encoding="utf-8")
                     fixture = Path(folder) / "collection.cpp"

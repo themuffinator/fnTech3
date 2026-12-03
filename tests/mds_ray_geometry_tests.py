@@ -9,7 +9,7 @@ from compiler_support import compiler_target_args
 from mds_renderer_tests import ROOT, renderer_fixture
 from mdc_ray_geometry_tests import FIXTURE as MDC_FIXTURE
 
-CALLBACKS = MDC_FIXTURE[MDC_FIXTURE.index('enum { RTX_RT_MATFLAG_MASKED'):MDC_FIXTURE.index('int main()')].replace('tr_mdc_ray_geometry.h', 'tr_mds_ray_geometry.h')
+CALLBACKS = MDC_FIXTURE[MDC_FIXTURE.index('enum { VK_RT_MATFLAG_MASKED'):MDC_FIXTURE.index('int main()')].replace('tr_mdc_ray_geometry.h', 'tr_mds_ray_geometry.h')
 
 CHECKS = r'''
 int main() {
@@ -19,7 +19,7 @@ int main() {
         ri.gameId = game;
         for (int frame : {-1, 0, 1, 2, INT_MAX}) {
             for (int wrap : {0, RF_WRAP_FRAMES}) {
-                rtxRtCpuGeometry_t geometry{};
+                vkRtCpuGeometry_t geometry{};
                 entity.e.renderfx = wrap; entity.e.frame = frame;
                 auto input = entity.e;
                 assert(vk_rt_append_mds_entity_geometry(&geometry, &entity));
@@ -45,7 +45,7 @@ int main() {
         }
     }
     entity.e.frame = 1; entity.e.oldframe = 0; entity.e.renderfx = RF_FIRST_PERSON;
-    rtxRtCpuGeometry_t geometry{};
+    vkRtCpuGeometry_t geometry{};
     assert(vk_rt_append_mds_entity_geometry(&geometry, &entity) && materialHandle == 7);
     entity.e.customSkin = 1; entity.e.rtcw.blink = qtrue; skin.numSurfaces = 2;
     skin.surfaces[0] = {"surface", &shaderTable[8]}; skin.surfaces[1] = {"surface_b", &shaderTable[9]};
@@ -84,7 +84,7 @@ class MdsRayGeometryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='mds-ray-', dir=ROOT / '.tmp') as temp:
             folder = Path(temp)
             source, executable = folder / 'probe.cpp', folder / ('probe.exe' if os.name == 'nt' else 'probe')
-            source.write_text(renderer_fixture('rendererrtx') + CALLBACKS + CHECKS, encoding='utf-8')
+            source.write_text(renderer_fixture('renderervk') + CALLBACKS + CHECKS, encoding='utf-8')
             build = subprocess.run([compiler, *target, '-std=c++17', '-fno-operator-names', '-I', str(ROOT), str(source),
                 '-o', str(executable)], cwd=ROOT, capture_output=True, text=True, timeout=90)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)

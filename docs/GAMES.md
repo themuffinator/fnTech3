@@ -33,9 +33,10 @@ and the
 [compatibility ledger](fntech3/COMPATIBILITY.md) records what has been tested
 so far.
 
-RTX's new liquid reflections and refraction have been compared on Quake
-III's `q3dm12`. The shared path is available to the other games, whose liquid
-materials still need their own checks; see the [RTX guide](RTX.md#what-you-will-see).
+Vulkan path tracing's liquid reflections and refraction have been compared on
+Quake III's `q3dm12`. The shared path is available to the other games, whose
+liquid materials still need their own checks; see the
+[Ray Tracing guide](RAYTRACING.md#what-you-will-see).
 
 The optional underwater view and ripple effects now use every game's own
 water, slime and lava. They are available in all games; fog and scene limits
@@ -185,7 +186,7 @@ These files from the download stay beside `fntech3.exe`:
   so no game sees another's. It never holds any game's original files. Its
   layout is described in the [package reference](fntech3/PACKAGES.md).
 - `fnql-web.pak`, fnTech3's extra settings pages for Quake Live's menus.
-- The renderers `fnql_glx_x86`, `fnql_vk_x86` and `fnql_rtx_x86`.
+- The renderers `fnql_glx_x86` and `fnql_vk_x86` (Vulkan includes optional ray tracing).
 
 ## What fnTech3 adds to every game
 
@@ -196,10 +197,10 @@ sounds* is
 fnTech3's own, and every game gets the same features, using that game's own
 maps, models and sounds:
 
-- three renderers -- GLx, Vulkan and RTX -- with HDR, anti-aliasing, render
-  scaling, glow, smooth per-pixel lights with shadows, lights for each map's
-  own lamps, and more ([Graphics guide](DISPLAY.md),
-  [RTX guide](RTX.md));
+- two renderers -- GLx and Vulkan (with built-in optional path tracing) --
+  with HDR, anti-aliasing, render scaling, glow, smooth per-pixel lights with
+  shadows, lights for each map's own lamps, and more ([Graphics guide](DISPLAY.md),
+  [Ray Tracing guide](RAYTRACING.md));
 - 3D sound, with distance, sounds muffled by walls, room echo, sound zones
   and headphone surround, tuned to each game's own sound ranges
   ([Sound guide](AUDIO.md));
@@ -511,8 +512,8 @@ Single player needs Windows.
   installation. The whole campaign plays through, from the first mission to
   the closing movie and credits, and so do the holodeck programmes and the
   Virtual Voyager tour. Your saves list the same settings an original save
-  does. Side by side with the original, the picture matches closely on all
-  three renderers, once you leave out the glow (bloom) Vulkan and RTX add
+  does. Side by side with the original, the picture matches closely on both
+  renderers, once you leave out the glow (bloom) Vulkan adds
   by default; light flares, when you turn them on, still look a little
   different. An exact match is not claimed.
 - **Holomatch** runs the original game code and plays the original demos.
@@ -524,10 +525,10 @@ Single player needs Windows.
   asks the community list Lilium Voyager uses, `efmaster.tjps.eu`: choose
   INTERNET2 as the server source in the multiplayer menu to see its games.
   A server you host is announced to both lists.
-- Both modes run faster than the original game with GLx, Vulkan and RTX's
-  normal drawing. RTX's ray tracing draws them too, more slowly, including
-  the holodeck room you stand in when you join a Holomatch game
-  ([RTX guide](RTX.md)).
+- Both modes run faster than the original game with GLx and Vulkan normal
+  drawing (`r_rt_mode 0`). Vulkan ray tracing (`r_rt_mode 1`) draws them too,
+  more slowly, including the holodeck room you stand in when you join a
+  Holomatch game ([Ray Tracing guide](RAYTRACING.md)).
 
 See the [Elite Force details](fntech3/COMPATIBILITY.md#elite-force-gate-matrix).
 
@@ -757,7 +758,7 @@ and `base/cgamex86.dll`.
 
 **Status:** experimental, in the Windows download. The original game code runs. The opening logos
 lead to the menus, New Game plays the opening movie into the first level, and
-the garden draws Alice and her HUD in all three renderers. Games save and
+the garden draws Alice and her HUD in both renderers. Games save and
 load, and demos record and play back. Nothing has yet been swapped with the
 original game -- no saves, demos or online games -- and no picture has been
 compared with the original's. See the
@@ -850,9 +851,9 @@ against the original game. See the
   the engine, as in the original.
 - fnTech3 brings a sound zone and map lights for each of the 54 maps.
 - Barrel explosions, their smoke and flying debris, and other hidden
-  emitters now draw in GL, Vulkan and RTX; no extra setting is needed
+  emitters now draw in GLx and Vulkan; no extra setting is needed
   ([effects details](fntech3/2026-10-11-mohaa-effects.md)).
-- RTX path tracing includes the game's terrain and static scenery,
+- Vulkan path tracing (`r_rt_mode 1`) includes the game's terrain and static scenery,
   correcting holes in the ground on `m1l1` and the same omission elsewhere
   ([terrain details](fntech3/2026-10-11-mohaa-rtx-world.md)). Since
   2026-10-28 it lights each level with all of its lamps, and lamps the
@@ -862,7 +863,7 @@ against the original game. See the
   2026-10-29 it traces the characters, vehicles, weapons and props too, so
   they cast shadows and show in reflections; a vehicle you ride in is drawn
   the normal way in your view. On the heaviest scenes, such as the truck
-  ride, RTX draws about a quarter fewer frames a second for it
+  ride, path tracing draws about a quarter fewer frames a second for it
   ([details](fntech3/2026-10-29-mohaa-rtx-tiki-models.md)).
 - Busy scenes with lit models, such as the truck ride at the start of
   `m1l1`, draw several times faster than before 2026-10-25, which keeps the

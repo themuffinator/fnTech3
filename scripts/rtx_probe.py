@@ -19,8 +19,8 @@ Example::
     python scripts/rtx_probe.py --client .tmp/meson-q3-rtx-x64/fntech3-q3.exe \
         --installation "C:/Program Files (x86)/Steam/steamapps/common/Quake 3 Arena" \
         --output .tmp/rtx-probe/example --demo four --advance 400 \
-        --startup rtx_rt_mode=2 --startup rtx_rt_require=1 \
-        --capture native --capture "debug:rtx_rt_debug_visualizer=4"
+        --startup r_rt_mode=1 --startup r_rt_require=1 \
+        --capture native --capture "debug:r_rt_debug_visualizer=4"
 """
 from __future__ import annotations
 
@@ -46,15 +46,15 @@ STARTUP_KEYS = {
     'r_customwidth', 'r_customheight', 'r_windowedMode', 'r_windowedWidth',
     'r_windowedHeight', 'in_mouse', 'in_nograb', 'in_joystick', 's_initsound',
     'cl_renderer', 'cl_webuiEnable', 'logfile', 'developer', 'com_steamIntegration',
-    'fs_skipWorkshop', 'net_ip', 'com_introplayed', 'rtx_debug_vk_validation',
+    'fs_skipWorkshop', 'net_ip', 'com_introplayed', 'r_vk_debug_validation',
     'com_hunkMegs', 'com_zoneMegs',
 }
 MAX_STARTUP_BYTES = 1023
 MAX_PLUS_COMMANDS = 31
 VALIDATION_RE = re.compile(r'Vulkan validation \((?P<layer>[^)]*)\): (?P<message>.*)')
 VUID_RE = re.compile(r'VUID-[A-Za-z0-9_.-]+')
-MODE_RE = re.compile(r'RTX capability gate:\s*requested=\w+\s+\((\d+)\),\s*active=\w+\s+\((\d+)\),\s*require=(\d+)', re.I)
-DISPATCH_MARKER = 'RTX RT primary dispatch validation'
+MODE_RE = re.compile(r'Vulkan RT capability gate:\s*requested=\w+\s+\((\d+)\),\s*active=\w+\s+\((\d+)\),\s*require=(\d+)', re.I)
+DISPATCH_MARKER = 'Vulkan RT primary dispatch validation'
 FATAL_RE = re.compile(r'\bERR_FATAL\b|\bfatal error\b|\brecursive error\b|VK_ERROR_[A-Z_]+|device lost', re.I)
 
 
@@ -108,7 +108,7 @@ def build_plan(args: argparse.Namespace, home: Path) -> tuple[list[str], str]:
         'r_fullscreen': '0', 'r_mode': '-1', 'r_customwidth': str(width), 'r_customheight': str(height),
         'r_windowedMode': '-1', 'r_windowedWidth': str(width), 'r_windowedHeight': str(height),
         'in_mouse': '0', 'in_nograb': '1', 'in_joystick': '0', 's_initsound': '0',
-        'cl_renderer': 'rtx', 'cl_webuiEnable': '0', 'logfile': '2', 'developer': '1',
+        'cl_renderer': 'vk', 'cl_webuiEnable': '0', 'logfile': '2', 'developer': '1',
         'com_steamIntegration': '0', 'fs_skipWorkshop': '1', 'net_ip': '127.0.0.1',
         'com_introplayed': '1',
     }
@@ -134,7 +134,7 @@ def build_plan(args: argparse.Namespace, home: Path) -> tuple[list[str], str]:
         lines += [f'{command}' for command in args.command]
     if args.demo:
         lines += [f'{command}' for command in args.command]
-    lines += ['rtx_caps_report 2']
+    lines += ['r_rt_caps_report 2']
     for step in args.capture:
         for action in step['actions']:
             if action[0] == 'set':
@@ -224,7 +224,7 @@ def main() -> int:
     (home / 'baseq3' / 'q3config.cfg').write_text('// rtx_probe: defaults only\n', encoding='ascii')
     for pak in args.pak:
         shutil.copyfile(pak, home / 'baseq3' / pak.name)
-    renderer_dlls = sorted(args.client.parent.glob('fnql_rtx_*.dll'))
+    renderer_dlls = sorted(args.client.parent.glob('fnql_vk_*.dll'))
     manifest = dict(
         command=command, script=script,
         utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),

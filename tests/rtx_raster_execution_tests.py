@@ -19,7 +19,7 @@ def function(source: str, signature: str) -> str:
 
 class RtxRasterExecutionTests(unittest.TestCase):
     def test_depth_base_preserves_cutouts_and_equal_depth_dependencies(self):
-        shade = (ROOT / 'code/rendererrtx/tr_shade.c').read_text()
+        shade = (ROOT / 'code/renderervk/tr_shade.c').read_text()
         fixture = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -38,6 +38,7 @@ static struct {struct {int portalView;} viewParms;} backEnd;
 static Vk_Pipeline_Def sourceDef, boundDef;
 static int draws, attributes;
 static int RB_AliceSkipStage(const shaderStage_t *s) {return s->skip;}
+static qboolean R_ViewPassIsMirror(const void *vp) {(void)vp; return backEnd.viewParms.portalView == PV_MIRROR;}
 static uint32_t vk_find_pipeline_ext(int, const Vk_Pipeline_Def *d, int) {boundDef=*d;return 1;}
 static void vk_get_pipeline_def(uint32_t, Vk_Pipeline_Def *d) {*d=sourceDef;}
 static void vk_bind_pipeline(uint32_t) {}
@@ -89,12 +90,12 @@ int main(void) {
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_personal_shadow_models_never_enter_color_batches_or_liquid_snapshots(self) -> None:
-        source = (ROOT / "code/rendererrtx/tr_backend.c").read_text(encoding="utf-8")
-        header = (ROOT / "code/rendererrtx/tr_local.h").read_text(encoding="utf-8")
+        source = (ROOT / "code/renderervk/tr_backend.c").read_text(encoding="utf-8")
+        header = (ROOT / "code/renderervk/tr_local.h").read_text(encoding="utf-8")
         flag = re.search(r"^#define DSF_SHADOW_CASTER_ONLY .+$", header, re.M).group(0)
         mode = source[source.index("typedef enum {\n\tRB_DRAWSURFS_ALL"):
                       source.index("} rbDrawSurfsMode_t;") + len("} rbDrawSurfsMode_t;")]
-        vk_header = (ROOT / "code/rendererrtx/vk.h").read_text(encoding="utf-8")
+        vk_header = (ROOT / "code/renderervk/vk.h").read_text(encoding="utf-8")
         owner = vk_header[vk_header.index("typedef enum {\n\tRT_SURFACE_RASTER"):
                           vk_header.index("} rtSurfaceOwner_t;") + len("} rtSurfaceOwner_t;")]
         fog_overlay = re.search(r"^static qboolean rb_rtFogOverlay;$", source, re.M).group(0)
@@ -103,6 +104,7 @@ int main(void) {
 #include <limits.h>
 #include <string.h>
 #define USE_VULKAN
+#define USE_VULKAN_RT 1
 #define Com_Memcpy memcpy
 #define MAX_UINT UINT_MAX
 #define QSORT_REFENTITYNUM_MASK 255u
@@ -126,7 +128,11 @@ typedef struct {
     int intShaderTime;
     struct { int renderfx; union { int i; float f; } shaderTime; } e;
 } entity_t;
-typedef struct { orientation_t world; } viewParms_t;
+typedef struct {
+    orientation_t world;
+    int viewportX, viewportY, viewportWidth, viewportHeight;
+} viewParms_t;
+static struct { int vidWidth, vidHeight; } glConfig = { 800, 600 };
 static struct {
     struct { double floatTime; entity_t entities[4]; int num_entities; } refdef;
     entity_t *currentEntity; viewParms_t viewParms; orientation_t or;
@@ -146,6 +152,9 @@ static void R_DecomposeSort(unsigned sort, int *entity, shader_t **shader, int *
     ++decompositions; *entity = sort & 255; *shader = &shaders[sort >> 8]; *fog = 0; *dlight = 0;
 }
 static int RB_ShaderNeedsLiquidSnapshot(const shader_t *shader) { ++snapshotChecks; return shader->liquid; }
+static int R_LiquidViewportCoversTarget(int x, int y, int w, int h, int vw, int vh) {
+    (void)x; (void)y; (void)w; (void)h; (void)vw; (void)vh; return 1;
+}
 static int RB_IsPrimaryFullView(void) { return 1; }
 static int vk_depth_fade_ready(void) { return 0; }
 static int depthFadeAvailable, depthFadeCopies;
@@ -183,7 +192,7 @@ static rtSurfaceOwner_t vk_rt_surface_owner(int entityNum, const shader_t *shade
 ''' + '\n'.join(function(source, signature) for signature in (
             "static qboolean RB_DrawSurfIncluded(",
             "static qboolean RB_DrawSurfListNeedsLiquidSnapshot(",
-            "static void RB_RenderDrawSurfList(")) + r'''
+            "static qboolean RB_RenderDrawSurfList(")) + r'''
 static void Expect(drawSurf_t *draws, int count, rbDrawSurfsMode_t mode, const int *ids, int numIds) {
     int i;
     renderedCount = 0;
@@ -267,7 +276,7 @@ int main(void) {
         self.run_fixture(fixture)
 
     def test_uniform_exhaustion_preserves_binding_and_requests_recovery(self) -> None:
-        source = (ROOT / "code/rendererrtx/tr_shade.c").read_text(encoding="utf-8")
+        source = (ROOT / "code/renderervk/tr_shade.c").read_text(encoding="utf-8")
         fixture = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -444,7 +453,7 @@ int main(void) {
     return 0;
 }
 '''
-        for renderer in ("renderervk", "rendererrtx"):
+        for renderer in ("renderervk",):
             with self.subTest(renderer=renderer):
                 source = (ROOT / "code" / renderer / "vk.c").read_text(encoding="utf-8")
                 self.run_fixture(harness + '\n'.join(function(source, signature) for signature in (

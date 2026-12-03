@@ -243,7 +243,7 @@ class JKAParticleDynamicsTests(unittest.TestCase):
         # word; without it every glow shader (small_fire's flames) defaulted.
         branch = ('else if ( !Q_stricmp( token, "glow" ) && ( ri.gameId == COM_GAME_JKA_SP || '
                   'ri.gameId == COM_GAME_JKA_MP ) )')
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 text = (ROOT / 'code' / renderer / 'tr_shader.c').read_text(encoding='utf-8')
                 self.assertEqual(text.count(branch), 1)

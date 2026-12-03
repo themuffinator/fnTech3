@@ -281,7 +281,7 @@ class CGameNativeBridgeSourceTests(unittest.TestCase):
             tr_public,
         )
 
-        for renderer in ("renderer", "renderervk", "rendererrtx"):
+        for renderer in ("renderer", "renderervk"):
             tr_init = read_repo_file(f"code/{renderer}/tr_init.c")
             self.assertIn("tr.viewParms.world.modelMatrix", tr_init)
             self.assertIn("tr.viewParms.projectionMatrix", tr_init)

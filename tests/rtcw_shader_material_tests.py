@@ -12,7 +12,7 @@ from model_shader_tests import common
 from rtcw_shader_text_tests import tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 HOST = r'''
 static cvar_t compression{};static cvar_t *r_ext_compressed_textures=&compression;
@@ -146,10 +146,10 @@ class RTCWShaderMaterialTests(unittest.TestCase):
                     # All map, clampmap, animmap, sky and implicit-image paths
                     # must use the policy, not just the UI path in the live probe.
                     self.assertEqual(source.count('R_FindImageFile('), 1)
-                    # rendererrtx also finds the path tracer's companion
+                    # renderervk also finds the path tracer's companion
                     # material maps, the images its material words name and
                     # the compilers' light images through the policy
-                    self.assertEqual(source.count('R_FindShaderImage('), 12 if renderer == 'rendererrtx' else 8)
+                    self.assertEqual(source.count('R_FindShaderImage('), 12 if renderer == 'renderervk' else 8)
                     parser = function(source, 'static qboolean ParseShader(')
                     self.assertIn('R_RTCWShaderCompressionDirective( token, &shader.rtcwCompression )', parser)
                     initializer = function(source, 'static void InitShader(')

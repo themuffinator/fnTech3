@@ -23,7 +23,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 HOST = r'''
 #include <cassert>
@@ -107,9 +107,7 @@ class RitualAdditiveLightTests(unittest.TestCase):
         self.assertIn('if ( RB_RitualAdditiveWorldLight( tess.light ) ) {\n\t\tGL_Bind( tr.whiteImage );', vbo)
         vk = function(read('code', 'renderervk', 'tr_shade.c'), 'void VK_LightingPass( void )')
         self.assertIn('RB_RitualAdditiveWorldLight( tess.light ) ?\n\t\t\tR_ImageDescriptor( tr.whiteImage ) :', vk)
-        rtx = function(read('code', 'rendererrtx', 'tr_shade.c'), 'void VK_LightingPass( void )')
-        self.assertIn(gl_routed, rtx)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             self.assertIn('#include "../renderercommon/tr_ritual_additive_light.h"',
                           read('code', renderer, 'tr_shade.c'))
 

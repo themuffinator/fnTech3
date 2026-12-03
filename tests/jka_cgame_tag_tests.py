@@ -116,7 +116,7 @@ class JKACgameTagTests(unittest.TestCase):
         scratch=ROOT/'.tmp/tests/jka-cgame-tag';scratch.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(dir=scratch) as folder:
             directory=Path(folder)
-            for backend in ('renderer','renderervk','rendererrtx'):
+            for backend in ('renderer', 'renderervk'):
                 source=directory/(backend+'.cpp');source.write_text(fixture(backend))
                 for fast in (False,True):
                     with self.subTest(backend=backend,fast_math=fast):

@@ -21,7 +21,7 @@ from compiler_support import compiler_target_args
 from model_shader_tests import common
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 OTHERS = ('COM_GAME_QUAKE3', 'COM_GAME_QUAKELIVE', 'COM_GAME_Q3TEST', 'COM_GAME_RTCW_SP',
           'COM_GAME_RTCW_MP', 'COM_GAME_WOLFET', 'COM_GAME_STVEF_MP', 'COM_GAME_JKA_MP')
 
@@ -115,13 +115,11 @@ class Q3IHVStagelessPortalTests(unittest.TestCase):
 
     def test_each_portal_path_uses_the_original_range_and_roll(self):
         shared = (ROOT / 'code/renderercommon/tr_portal_plan.h').read_text()
-        rtx = (ROOT / 'code/rendererrtx/tr_main.c').read_text()
         self.assertIn('#include "tr_q3_ihv_portal.h"', shared)
-        self.assertIn('#include "../renderercommon/tr_q3_ihv_portal.h"', rtx)
         for renderer in ('renderer', 'renderervk'):
             self.assertIn('#include "../renderercommon/tr_portal_plan.h"',
                           (ROOT / 'code' / renderer / 'tr_main.c').read_text())
-        for name, source, entity in (('shared', shared, 'entity->e'), ('rtx', rtx, 'e->e')):
+        for name, source, entity in (('shared', shared, 'entity->e'),):
             with self.subTest(path=name):
                 self.assertEqual(source.count('Q3IHV_PortalRanged( ri.gameId ) &&'), 1)
                 ranged = source.index('Q3IHV_PortalRanged( ri.gameId ) &&')

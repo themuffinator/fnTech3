@@ -294,7 +294,7 @@ class SkinModelTests(unittest.TestCase):
         elif os.name != 'nt':
             target = ['-m32']
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(prefix='skin-model-', dir=ROOT / '.tmp') as temp:
                 folder = Path(temp)
                 source, executable = folder / 'probe.cpp', folder / ('probe.exe' if os.name == 'nt' else 'probe')

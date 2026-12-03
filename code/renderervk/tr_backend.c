@@ -29,6 +29,180 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 backEndData_t	*backEndData;
 backEndState_t	backEnd;
 
+typedef enum {
+	VK_FRAME_STAGE_IDLE = 0,
+	VK_FRAME_STAGE_SETUP,
+	VK_FRAME_STAGE_SCENE,
+	VK_FRAME_STAGE_POST,
+	VK_FRAME_STAGE_PRESENT
+} vkFrameStage_t;
+
+typedef enum {
+	VK_FRAME_PASS_DRAW_BUFFER = 0,
+	VK_FRAME_PASS_CLEAR_COLOR,
+	VK_FRAME_PASS_CLEAR_DEPTH,
+	VK_FRAME_PASS_DRAW_SURFS,
+	VK_FRAME_PASS_RT_TRACE,
+	VK_FRAME_PASS_UI_2D,
+	VK_FRAME_PASS_FINISH_BLOOM,
+	VK_FRAME_PASS_SWAP_BUFFERS,
+	VK_FRAME_PASS_COUNT
+} vkFramePass_t;
+
+typedef struct {
+	vkFrameStage_t	stage;
+	unsigned int	passMask;
+	char			passSequence[192];
+} vkFrameGraphState_t;
+
+static vkFrameGraphState_t s_frameGraph;
+
+static int RB_FrameGraph_DebugLevel( void )
+{
+	if ( !r_vk_debug_framegraph ) {
+		return 0;
+	}
+	return r_vk_debug_framegraph->integer;
+}
+
+static const char *RB_FrameGraph_StageName( vkFrameStage_t stage )
+{
+	switch ( stage ) {
+	case VK_FRAME_STAGE_IDLE: return "idle";
+	case VK_FRAME_STAGE_SETUP: return "setup";
+	case VK_FRAME_STAGE_SCENE: return "scene";
+	case VK_FRAME_STAGE_POST: return "post";
+	case VK_FRAME_STAGE_PRESENT: return "present";
+	default: return "unknown";
+	}
+}
+
+static const char *RB_FrameGraph_PassName( vkFramePass_t pass )
+{
+	switch ( pass ) {
+	case VK_FRAME_PASS_DRAW_BUFFER: return "draw_buffer";
+	case VK_FRAME_PASS_CLEAR_COLOR: return "clear_color";
+	case VK_FRAME_PASS_CLEAR_DEPTH: return "clear_depth";
+	case VK_FRAME_PASS_DRAW_SURFS: return "draw_surfs";
+	case VK_FRAME_PASS_RT_TRACE: return "rt_trace";
+	case VK_FRAME_PASS_UI_2D: return "ui_2d";
+	case VK_FRAME_PASS_FINISH_BLOOM: return "finish_bloom";
+	case VK_FRAME_PASS_SWAP_BUFFERS: return "swap_buffers";
+	default: return "unknown";
+	}
+}
+
+static vkFrameStage_t RB_FrameGraph_PassStage( vkFramePass_t pass )
+{
+	switch ( pass ) {
+	case VK_FRAME_PASS_DRAW_BUFFER:
+	case VK_FRAME_PASS_CLEAR_COLOR:
+	case VK_FRAME_PASS_CLEAR_DEPTH:
+		return VK_FRAME_STAGE_SETUP;
+	case VK_FRAME_PASS_DRAW_SURFS:
+	case VK_FRAME_PASS_RT_TRACE:
+	case VK_FRAME_PASS_UI_2D:
+		return VK_FRAME_STAGE_SCENE;
+	case VK_FRAME_PASS_FINISH_BLOOM:
+		return VK_FRAME_STAGE_POST;
+	case VK_FRAME_PASS_SWAP_BUFFERS:
+		return VK_FRAME_STAGE_PRESENT;
+	default:
+		return VK_FRAME_STAGE_IDLE;
+	}
+}
+
+static void RB_FrameGraph_Reset( void )
+{
+	s_frameGraph.stage = VK_FRAME_STAGE_IDLE;
+	s_frameGraph.passMask = 0;
+	s_frameGraph.passSequence[0] = '\0';
+}
+
+static void RB_FrameGraph_AppendPass( vkFramePass_t pass )
+{
+	const unsigned int passBit = 1u << (unsigned int)pass;
+
+	if ( s_frameGraph.passMask & passBit ) {
+		return;
+	}
+
+	if ( s_frameGraph.passSequence[0] ) {
+		Q_strcat( s_frameGraph.passSequence, sizeof( s_frameGraph.passSequence ), " -> " );
+	}
+	Q_strcat( s_frameGraph.passSequence, sizeof( s_frameGraph.passSequence ), RB_FrameGraph_PassName( pass ) );
+	s_frameGraph.passMask |= passBit;
+}
+
+static void RB_FrameGraph_NotePass( vkFramePass_t pass )
+{
+	const int debugLevel = RB_FrameGraph_DebugLevel();
+	vkFrameStage_t nextStage;
+
+	if ( debugLevel <= 0 ) {
+		return;
+	}
+
+	nextStage = RB_FrameGraph_PassStage( pass );
+
+	if ( pass == VK_FRAME_PASS_DRAW_BUFFER ) {
+		if ( s_frameGraph.passMask != 0 && debugLevel >= 1 ) {
+			ri.Printf( PRINT_WARNING, "Vulkan frame graph: restarting lifecycle at draw_buffer (stage: %s)\n",
+				RB_FrameGraph_StageName( s_frameGraph.stage ) );
+		}
+		RB_FrameGraph_Reset();
+	}
+
+	if ( s_frameGraph.stage == VK_FRAME_STAGE_IDLE && pass != VK_FRAME_PASS_DRAW_BUFFER && debugLevel >= 1 ) {
+		ri.Printf( PRINT_WARNING, "Vulkan frame graph: pass '%s' occurred before draw_buffer\n",
+			RB_FrameGraph_PassName( pass ) );
+	}
+
+	if ( nextStage < s_frameGraph.stage && debugLevel >= 1 ) {
+		ri.Printf( PRINT_WARNING, "Vulkan frame graph: out-of-order pass transition %s -> %s (%s)\n",
+			RB_FrameGraph_StageName( s_frameGraph.stage ),
+			RB_FrameGraph_StageName( nextStage ),
+			RB_FrameGraph_PassName( pass ) );
+	}
+
+	if ( nextStage > s_frameGraph.stage ) {
+		s_frameGraph.stage = nextStage;
+	}
+
+	RB_FrameGraph_AppendPass( pass );
+}
+
+static void RB_FrameGraph_EndLifecycle( qboolean completed )
+{
+	const int debugLevel = RB_FrameGraph_DebugLevel();
+	const unsigned int drawBufferBit = 1u << (unsigned int)VK_FRAME_PASS_DRAW_BUFFER;
+	const unsigned int swapBuffersBit = 1u << (unsigned int)VK_FRAME_PASS_SWAP_BUFFERS;
+
+	if ( debugLevel <= 0 || s_frameGraph.passMask == 0 ) {
+		return;
+	}
+
+	if ( debugLevel >= 1 ) {
+		if ( !( s_frameGraph.passMask & drawBufferBit ) ) {
+			ri.Printf( PRINT_WARNING, "Vulkan frame graph: lifecycle missing draw_buffer pass\n" );
+		}
+
+		if ( completed ) {
+			if ( !( s_frameGraph.passMask & swapBuffersBit ) ) {
+				ri.Printf( PRINT_WARNING, "Vulkan frame graph: completed lifecycle missing swap_buffers pass\n" );
+			}
+		} else {
+			ri.Printf( PRINT_WARNING, "Vulkan frame graph: command list ended before swap_buffers\n" );
+		}
+	}
+
+	if ( debugLevel >= 2 && s_frameGraph.passSequence[0] ) {
+		ri.Printf( PRINT_DEVELOPER, "Vulkan frame graph: %s\n", s_frameGraph.passSequence );
+	}
+
+	RB_FrameGraph_Reset();
+}
+
 #ifndef USE_VULKAN
 static const float s_flipMatrix[16] = {
 	// convert from our coordinate system (looking down X)
@@ -613,8 +787,19 @@ static void RB_BeginDrawingView( void ) {
 	backEnd.skyRenderedThisView = qfalse;
 }
 
+typedef enum {
+	RB_DRAWSURFS_ALL,
+	RB_DRAWSURFS_RT_BASE,
+	RB_DRAWSURFS_RT_OVERLAY
+} rbDrawSurfsMode_t;
+
+static qboolean rb_rtCompositionActive;
+
 #ifdef USE_PMLIGHT
-static void RB_LightingPass( void );
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+static qboolean RB_RTNeedsShadowPass( shadowManagerPass_t pass, drawSurf_t *drawSurfs, int numDrawSurfs );
+#endif
+static void RB_LightingPass( rbDrawSurfsMode_t mode, qboolean finish );
 static void RB_CSMShadowReceiverPass( drawSurf_t *drawSurfs, int numDrawSurfs );
 static void RB_RenderCSMShadowAtlas( drawSurf_t *drawSurfs, int numDrawSurfs );
 static void RB_RenderDlightShadowAtlas( void );
@@ -690,13 +875,76 @@ static void RB_RunScheduledShadowManagerPreMainPasses( drawSurf_t *drawSurfs, in
 		if ( !RB_ShadowManagerPreMainPass( passOrder[i] ) ) {
 			continue;
 		}
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+		if ( rb_rtCompositionActive && !RB_RTNeedsShadowPass( passOrder[i], drawSurfs, numDrawSurfs ) ) {
+			continue;
+		}
+#endif
 		RB_RunScheduledShadowManagerPass( passOrder[i], drawSurfs, numDrawSurfs );
 	}
 	R_DisableLegacyShadowsForShadowMaps( &tr.shadowManager );
 }
 #endif
 
+// The trace completed this view: its fogged surfaces take their fog passes
+// in the overlay (set only around the overlay's draw list).
+static qboolean rb_rtFogOverlay;
+
+static qboolean RB_DrawSurfIncluded( int entityNum, const shader_t *shader, int fogNum,
+	const surfaceType_t *surface, rbDrawSurfsMode_t mode, qboolean *fogOnly )
+{
+	if ( fogOnly ) {
+		*fogOnly = qfalse;
+	}
+	if ( mode == RB_DRAWSURFS_ALL ) {
+		return qtrue;
+	}
+
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	{
+		/*
+		 * The base pass draws what the path tracer owns, for depth (its colour is
+		 * replaced), and the sky and portals, whose raster colour is kept. The
+		 * overlay pass after the trace draws every other surface exactly once:
+		 * blended, additive and decal materials, fog, particles, effects, and
+		 * anything whose geometry the trace does not reproduce. A traced surface
+		 * inside a fog volume also returns to the overlay for its fog pass alone
+		 * (fogOnly). A failed trace redraws the complete list with raster shading.
+		 * Lighting passes never take these fog-only surfaces.
+		 */
+		const rtSurfaceOwner_t owner = vk_rt_surface_owner( entityNum, shader, fogNum,
+			surface ? (int)*surface : (int)SF_BAD );
+		if ( mode == RB_DRAWSURFS_RT_BASE ) {
+			return owner != RT_SURFACE_RASTER ? qtrue : qfalse;
+		}
+		if ( owner == RT_SURFACE_TRACED_FOGGED && fogOnly && rb_rtFogOverlay ) {
+			*fogOnly = qtrue;
+			return qtrue;
+		}
+		return owner == RT_SURFACE_RASTER ? qtrue : qfalse;
+	}
+#else
+	(void)entityNum;
+	(void)shader;
+	(void)fogNum;
+	(void)surface;
+	return qtrue;
+#endif
+}
+
 #ifdef USE_VULKAN
+static qboolean RB_IsPrimaryFullView( void )
+{
+	return ( ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) == 0 &&
+		!R_ViewPassIsPortal( &backEnd.viewParms ) &&
+		!backEnd.screenshotCubeActive && !backEnd.screenshotCubeFrontPending &&
+		backEnd.viewParms.stereoFrame == STEREO_CENTER &&
+		R_LiquidViewportCoversTarget( backEnd.viewParms.viewportX,
+			backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
+			backEnd.viewParms.viewportHeight, glConfig.vidWidth, glConfig.vidHeight ) ) ?
+			qtrue : qfalse;
+}
+
 /* Whether the snapshot behind the current distortion copy was captured. */
 static qboolean rb_entityRefractionReady;
 
@@ -706,18 +954,17 @@ qboolean RB_EntityRefractionReady( void )
 }
 
 /* Whether this view can serve the entity refraction pass at all
- * (renderercommon/tr_entity_refraction.h). */
-static qboolean RB_EntityRefractionViewActive( void )
+ * (renderercommon/tr_entity_refraction.h). In RT composition the copy is
+ * raster's (rt_backend.c) and refracts in the overlay list, after the trace
+ * has produced the scene behind it. */
+static qboolean RB_EntityRefractionViewActive( rbDrawSurfsMode_t mode )
 {
-	return vk.fboActive && vk.liquidSnapshot.color_descriptor != VK_NULL_HANDLE &&
+	return mode != RB_DRAWSURFS_RT_BASE &&
+		vk.fboActive && vk.liquidSnapshot.color_descriptor != VK_NULL_HANDLE &&
 		r_entityRefraction && r_entityRefraction->value > 0.0f &&
-		vk.renderPassIndex == RENDER_PASS_MAIN &&
-		R_LiquidViewportCoversTarget( backEnd.viewParms.viewportX,
-			backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
-			backEnd.viewParms.viewportHeight, glConfig.vidWidth, glConfig.vidHeight ) &&
-		!( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) &&
-		!backEnd.screenshotCubeActive && !backEnd.screenshotCubeFrontPending &&
-		!R_ViewPassIsPortal( &backEnd.viewParms ) && !glConfig.stereoEnabled ? qtrue : qfalse;
+		( vk.renderPassIndex == RENDER_PASS_MAIN ||
+		  vk.renderPassIndex == RENDER_PASS_POST_BLOOM ) &&
+		RB_IsPrimaryFullView() && !glConfig.stereoEnabled ? qtrue : qfalse;
 }
 
 static qboolean RB_ShaderNeedsLiquidSnapshot( const shader_t *shader )
@@ -733,7 +980,7 @@ static qboolean RB_ShaderNeedsLiquidSnapshot( const shader_t *shader )
 	/* The refraction underlay and the sheen's screen-space reflection both
 	 * sample the snapshot, so either active pass justifies the capture. */
 	if ( !R_LiquidShaderSupported( state ) ||
-		!r_liquid ||
+		!r_liquid || r_liquid->integer <= 0 ||
 		( ( !r_liquidRefraction || r_liquidRefraction->value <= 0.0f ) &&
 		  ( !r_liquidReflection || r_liquidReflection->value <= 0.0f ) ) ||
 		!R_LiquidContentsEnabled( shader->contentFlags | state->contentFlags,
@@ -741,17 +988,16 @@ static qboolean RB_ShaderNeedsLiquidSnapshot( const shader_t *shader )
 		return qfalse;
 	}
 	if ( !vk.fboActive || backEnd.liquidScreenMapDone ||
-		vk.renderPassIndex != RENDER_PASS_MAIN ||
-		( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ||
-		backEnd.screenshotCubeActive || backEnd.screenshotCubeFrontPending ||
-		R_ViewPassIsPortal( &backEnd.viewParms ) || glConfig.stereoEnabled ) {
+		( vk.renderPassIndex != RENDER_PASS_MAIN &&
+		  vk.renderPassIndex != RENDER_PASS_POST_BLOOM ) ||
+		!RB_IsPrimaryFullView() || glConfig.stereoEnabled ) {
 		return qfalse;
 	}
 	return qtrue;
 }
 
 static qboolean RB_DrawSurfListNeedsLiquidSnapshot( drawSurf_t *drawSurfs,
-	int numDrawSurfs )
+	int numDrawSurfs, rbDrawSurfsMode_t mode )
 {
 	int i;
 
@@ -774,6 +1020,9 @@ static qboolean RB_DrawSurfListNeedsLiquidSnapshot( drawSurf_t *drawSurfs,
 			continue;
 		}
 		R_DecomposeSort( drawSurfs[i].sort, &entityNum, &shader, &fogNum, &dlighted );
+		if ( !RB_DrawSurfIncluded( entityNum, shader, fogNum, drawSurfs[i].surface, mode, NULL ) ) {
+			continue;
+		}
 		if ( RB_ShaderNeedsLiquidSnapshot( shader ) ) {
 			return qtrue;
 		}
@@ -787,11 +1036,11 @@ static qboolean RB_DrawSurfListNeedsLiquidSnapshot( drawSurf_t *drawSurfs,
 RB_RenderDrawSurfList
 ==================
 */
-static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
-	shader_t		*shader, *oldShader;
-	int				fogNum;
-	int				entityNum, oldEntityNum;
-	int				dlighted;
+static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs, rbDrawSurfsMode_t mode ) {
+	shader_t		*shader = NULL, *oldShader;
+	int				fogNum = 0;
+	int				entityNum = REFENTITYNUM_WORLD, oldEntityNum;
+	int				dlighted = 0;
 	qboolean		depthRange, isCrosshair;
 #ifndef USE_VULKAN
 	qboolean		oldDepthRange, wasCrosshair;
@@ -799,6 +1048,9 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 	int				i;
 	drawSurf_t		*drawSurf;
 	unsigned int	oldSort;
+	qboolean		sortDecomposed;
+	qboolean		fogOnly;
+	qboolean		depthOnly;
 #ifdef USE_PMLIGHT
 	float			oldShaderSort;
 	qboolean		csmReceiverDrawn;
@@ -814,12 +1066,6 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 
 	// save original time for entity shader offsets
 	originalTime = backEnd.refdef.floatTime;
-	if ( vk.renderPassIndex == RENDER_PASS_MAIN &&
-		!( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) &&
-		!R_ViewPassIsPortal( &backEnd.viewParms ) &&
-		!backEnd.screenshotCubeActive && !backEnd.screenshotCubeFrontPending ) {
-		backEnd.liquidScreenMapDone = qfalse;
-	}
 
 	// draw everything
 	oldEntityNum = -1;
@@ -832,45 +1078,77 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 	oldSort = MAX_UINT;
 #ifdef USE_PMLIGHT
 	oldShaderSort = -1;
-	csmReceiverDrawn = qfalse;
+	csmReceiverDrawn = ( mode == RB_DRAWSURFS_RT_BASE ) ? qtrue : qfalse;
 #endif
 #ifdef USE_VULKAN
-	depthFadeSnapshot = qfalse;
+	depthFadeSnapshot = vk_depth_fade_ready();
 	worldCelOutlineDrawn = qfalse;
 	liquidSnapshotPending = RB_DrawSurfListNeedsLiquidSnapshot( drawSurfs,
-		numDrawSurfs );
+		numDrawSurfs, mode );
 	liquidDepthPending = liquidSnapshotPending;
 	refractionEntityNum = -1;
 	rb_entityRefractionReady = qfalse;
 #endif
 	depthRange = qfalse;
 
-	backEnd.pc.c_surfaces += numDrawSurfs;
+	if ( mode != RB_DRAWSURFS_RT_OVERLAY ) {
+		backEnd.pc.c_surfaces += numDrawSurfs;
+	}
 
 	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
 		if ( drawSurf->flags & DSF_SHADOW_CASTER_ONLY ) {
 			continue;
 		}
-		if ( drawSurf->sort == oldSort ) {
+		sortDecomposed = qfalse;
+		fogOnly = qfalse;
+		depthOnly = qfalse;
+		if ( mode != RB_DRAWSURFS_ALL ) {
+			R_DecomposeSort( drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted );
+			sortDecomposed = qtrue;
+			if ( !RB_DrawSurfIncluded( entityNum, shader, fogNum, drawSurf->surface, mode, &fogOnly ) ) {
+				continue;
+			}
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+			if ( mode == RB_DRAWSURFS_RT_BASE ) {
+				const rtSurfaceOwner_t owner = vk_rt_surface_owner( entityNum, shader, fogNum, (int)*drawSurf->surface );
+				depthOnly = ( owner == RT_SURFACE_TRACED || owner == RT_SURFACE_TRACED_FOGGED ) ? qtrue : qfalse;
+			}
+#endif
+		}
+		if ( drawSurf->sort == oldSort
+#ifdef USE_VULKAN
+			&& tess.rtDepthOnly == depthOnly && tess.rtFogOnly == fogOnly
+#endif
+		) {
 			// fast path, same as previous sort
 			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
 			continue;
 		}
 
-		R_DecomposeSort( drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted );
+		if ( !sortDecomposed ) {
+			R_DecomposeSort( drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted );
+		}
 #ifdef USE_VULKAN
 		if ( vk.renderPassIndex == RENDER_PASS_SCREENMAP && entityNum != REFENTITYNUM_WORLD && backEnd.refdef.entities[ entityNum ].e.renderfx & RF_DEPTHHACK ) {
 			continue;
 		}
-		if ( !depthFadeSnapshot && shader && shader->sort > SS_OPAQUE &&
-			( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) == 0 &&
-			vk.renderPassIndex == RENDER_PASS_MAIN && vk_depth_fade_available() ) {
+		/* In RT composition the overlay list, after the trace, takes the
+		 * depth-fade snapshot: taken in the base pass (at an alpha-tested
+		 * surface the tracer owns) it would leave the post-bloom pass open,
+		 * and the trace refuses the view. */
+		if ( !depthFadeSnapshot && mode != RB_DRAWSURFS_RT_BASE && shader && shader->sort > SS_OPAQUE &&
+			RB_IsPrimaryFullView() &&
+			( vk.renderPassIndex == RENDER_PASS_MAIN ||
+			  vk.renderPassIndex == RENDER_PASS_POST_BLOOM ) &&
+			vk_depth_fade_available() ) {
 			RB_EndSurfaceWithSTVEFAlpha();
 			vk_copy_depth_fade();
-			depthFadeSnapshot = qtrue;
-			oldShader = NULL;
-			oldSort = MAX_UINT;
-			oldEntityNum = -1;
+			depthFadeSnapshot = vk_depth_fade_ready();
+			if ( depthFadeSnapshot ) {
+				oldShader = NULL;
+				oldSort = MAX_UINT;
+				oldEntityNum = -1;
+			}
 		}
 		/* A distortion copy bends the scene drawn before it. Retail copies
 		 * the screen once per posted entity (jamp.exe 0x48af26); Fn captures
@@ -884,7 +1162,7 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 			oldShader = NULL;
 			refractionEntityNum = entityNum;
 			rb_entityRefractionReady = qfalse;
-			if ( RB_EntityRefractionViewActive() ) {
+			if ( RB_EntityRefractionViewActive( mode ) ) {
 				if ( !vk_depth_fade_ready() ) {
 					vk_copy_depth_fade();
 				}
@@ -899,29 +1177,40 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 		// a "entityMergable" shader is a shader that can have surfaces from separate
 		// entities merged into a single batch, like smoke and blood puff sprites
 		if ( ( (oldSort ^ drawSurf->sort ) & ~QSORT_REFENTITYNUM_MASK )
+#ifdef USE_VULKAN
+			|| tess.rtDepthOnly != depthOnly || tess.rtFogOnly != fogOnly
+#endif
 			|| ( !qlRendererCvars.forceMergeEntities->integer && !shader->entityMergable ) ) {
 			//if ( oldShader != NULL ) {
 				RB_EndSurfaceWithSTVEFAlpha();
 			//}
+#ifdef USE_VULKAN
+			// the fog-only state belongs to one batch of this list; it lasts
+			// through the batch's own restarts (VBO transitions, overflow)
+			// but not into the passes interleaved below
+			tess.rtFogOnly = qfalse;
+			tess.rtDepthOnly = qfalse;
+#endif
 #ifdef USE_PMLIGHT
 			#define INSERT_POINT SS_FOG
-			if ( backEnd.refdef.numLitSurfs && oldShaderSort < INSERT_POINT && shader->sort >= INSERT_POINT ) {
+			if ( !csmReceiverDrawn && oldShaderSort < INSERT_POINT && shader->sort >= INSERT_POINT ) {
+				RB_RunScheduledShadowManagerPass( SHADOW_MANAGER_PASS_CSM_RECEIVER,
+					drawSurfs, numDrawSurfs );
+				csmReceiverDrawn = qtrue;
+				oldEntityNum = -1;
+			}
+			if ( mode != RB_DRAWSURFS_RT_BASE &&
+				backEnd.refdef.numLitSurfs && oldShaderSort < INSERT_POINT && shader->sort >= INSERT_POINT ) {
 				//RB_BeginDrawingLitSurfs(); // no need, already setup in RB_BeginDrawingView()
-				if ( !csmReceiverDrawn ) {
-					RB_RunScheduledShadowManagerPass( SHADOW_MANAGER_PASS_CSM_RECEIVER,
-						drawSurfs, numDrawSurfs );
-					csmReceiverDrawn = qtrue;
-					oldEntityNum = -1;
-				}
 #ifdef USE_VULKAN
-				RB_LightingPass();
+				RB_LightingPass( mode, qtrue );
 #else
 				if ( depthRange ) {
 					qglDepthRange( 0, 1 );
-					RB_LightingPass();
+					RB_LightingPass( mode, qtrue );
 					qglDepthRange( 0, 0.3 );
 				} else {
-					RB_LightingPass();
+					RB_LightingPass( mode, qtrue );
 				}
 #endif
 				oldEntityNum = -1; // force matrix setup
@@ -931,7 +1220,7 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 #ifdef USE_VULKAN
 			// Limit the world outline depth snapshot to opaque world geometry so
 			// view-facing see-through/autosprite passes stay above it.
-			if ( shader->sort > SS_OPAQUE ) {
+			if ( mode != RB_DRAWSURFS_RT_BASE && shader->sort > SS_OPAQUE ) {
 				RB_DrawWorldCelOutlineForScene( &worldCelOutlineDrawn );
 			}
 			/* Opaque depth for the waterline rejection is copied at the fixed
@@ -939,7 +1228,7 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 			 * solid scene, and it has to precede the color capture because the
 			 * copy only runs inside the primary main pass. */
 			if ( liquidDepthPending && shader->sort >= SS_FOG ) {
-				if ( !vk_depth_fade_ready() ) {
+				if ( !vk_depth_fade_ready() && vk_depth_fade_available() ) {
 					vk_copy_depth_fade();
 				}
 				liquidDepthPending = qfalse;
@@ -956,11 +1245,16 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 				if ( vk_capture_liquid_scene() ) {
 					oldSort = MAX_UINT;
 					oldEntityNum = -1;
+					oldShader = NULL;
 				}
 				liquidSnapshotPending = qfalse;
 			}
 #endif
 			RB_BeginSurface( shader, fogNum );
+#ifdef USE_VULKAN
+			tess.rtFogOnly = fogOnly;
+			tess.rtDepthOnly = depthOnly;
+#endif
 			oldShader = shader;
 		}
 
@@ -1092,11 +1386,20 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 	if ( oldShader != NULL ) {
 		RB_EndSurface();
 	}
+#ifdef USE_VULKAN
+	tess.rtFogOnly = qfalse;
+	tess.rtDepthOnly = qfalse;
+#endif
 
 #ifdef USE_PMLIGHT
 	if ( !csmReceiverDrawn ) {
 		RB_RunScheduledShadowManagerPass( SHADOW_MANAGER_PASS_CSM_RECEIVER,
 			drawSurfs, numDrawSurfs );
+	}
+#endif
+#ifdef USE_VULKAN
+	if ( mode != RB_DRAWSURFS_RT_BASE && !worldCelOutlineDrawn ) {
+		RB_DrawWorldCelOutlineForScene( &worldCelOutlineDrawn );
 	}
 #endif
 
@@ -1151,16 +1454,17 @@ static void RB_BeginDrawingLitSurfs( void )
 RB_RenderLitSurfList
 ==================
 */
-static void RB_RenderLitSurfList( dlight_t* dl ) {
-	shader_t		*shader, *oldShader;
-	int				fogNum;
-	int				entityNum, oldEntityNum;
+static void RB_RenderLitSurfList( dlight_t* dl, rbDrawSurfsMode_t mode ) {
+	shader_t		*shader = NULL, *oldShader;
+	int				fogNum = 0;
+	int				entityNum = REFENTITYNUM_WORLD, oldEntityNum;
 #ifndef USE_VULKAN
 	qboolean		oldDepthRange, wasCrosshair;
 #endif
 	qboolean		depthRange, isCrosshair;
 	const litSurf_t	*litSurf;
 	unsigned int	oldSort;
+	qboolean		sortDecomposed;
 	double			originalTime; // -EC-
 
 	// save original time for entity shader offsets
@@ -1183,6 +1487,14 @@ static void RB_RenderLitSurfList( dlight_t* dl ) {
 		if ( litSurf->flags & LSF_SHADOW_CASTER_ONLY ) {
 			continue;
 		}
+		sortDecomposed = qfalse;
+		if ( mode != RB_DRAWSURFS_ALL ) {
+			R_DecomposeLitSort( litSurf->sort, &entityNum, &shader, &fogNum );
+			sortDecomposed = qtrue;
+			if ( !RB_DrawSurfIncluded( entityNum, shader, fogNum, litSurf->surface, mode, NULL ) ) {
+				continue;
+			}
+		}
 		//if ( litSurf->sort == sort ) {
 		if ( litSurf->sort == oldSort ) {
 			// fast path, same as previous sort
@@ -1190,7 +1502,9 @@ static void RB_RenderLitSurfList( dlight_t* dl ) {
 			continue;
 		}
 
-		R_DecomposeLitSort( litSurf->sort, &entityNum, &shader, &fogNum );
+		if ( !sortDecomposed ) {
+			R_DecomposeLitSort( litSurf->sort, &entityNum, &shader, &fogNum );
+		}
 #ifdef USE_VULKAN
 		if ( vk.renderPassIndex == RENDER_PASS_SCREENMAP && entityNum != REFENTITYNUM_WORLD && backEnd.refdef.entities[ entityNum ].e.renderfx & RF_DEPTHHACK ) {
 			continue;
@@ -1519,6 +1833,7 @@ static const void *RB_SetColor( const void *data ) {
 	const setColorCommand_t	*cmd;
 
 	cmd = (const setColorCommand_t *)data;
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_UI_2D );
 	if ( RB_AliceBatchReadsColor( cmd->color ) ) {
 		RB_EndSurface();
 	}
@@ -1542,6 +1857,7 @@ static const void *RB_StretchPic( const void *data ) {
 	shader_t *shader;
 
 	cmd = (const stretchPicCommand_t *)data;
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_UI_2D );
 
 	shader = cmd->shader;
 	if ( shader != tess.shader ) {
@@ -1603,10 +1919,14 @@ static qboolean RB_DlightShadowsNeeded( void )
 void RE_DrawWebUISurface( int x, int y, int w, int h, int cols, int rows,
 	const byte *data, qboolean dirty ) {
 	image_t *image;
+	int uploadBytes;
 
-	if ( !tr.registered || !data || cols <= 0 || rows <= 0 ) {
+	if ( !tr.registered || !data || cols <= 0 || rows <= 0 ||
+		cols > 4096 || rows > 4096 ) {
 		return;
 	}
+
+	uploadBytes = cols * rows * 4;
 
 	if ( !tr.webUIImage ) {
 		tr.webUIImage = R_CreateImage(
@@ -1627,7 +1947,7 @@ void RE_DrawWebUISurface( int x, int y, int w, int h, int cols, int rows,
 #ifdef USE_VULKAN
 		vk_create_image( image, cols, rows, 1 );
 		vk_upload_image_data( image, 0, 0, cols, rows, 1,
-			(byte *)data, cols * rows * 4, qfalse );
+			(byte *)data, uploadBytes, qfalse );
 #else
 		GL_Bind( image );
 		qglTexImage2D( GL_TEXTURE_2D, 0, image->internalFormat,
@@ -1640,7 +1960,7 @@ void RE_DrawWebUISurface( int x, int y, int w, int h, int cols, int rows,
 	} else if ( dirty ) {
 #ifdef USE_VULKAN
 		vk_upload_image_data( image, 0, 0, cols, rows, 1,
-			(byte *)data, cols * rows * 4, qtrue );
+			(byte *)data, uploadBytes, qtrue );
 #else
 		GL_Bind( image );
 		qglTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0,
@@ -3079,6 +3399,44 @@ static void RB_RenderCSMShadowAtlas( drawSurf_t *drawSurfs, int numDrawSurfs )
 	}
 }
 
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+/* An RT view only consumes raster shadow maps on its raster-owned surfaces.
+ * Keep all casters in an atlas that is needed; ownership filters receivers,
+ * never the bodies that can shadow them. A permissive fallback clears this
+ * filter before preparing its full set of maps. */
+static qboolean RB_RTNeedsShadowPass( shadowManagerPass_t pass, drawSurf_t *drawSurfs, int numDrawSurfs )
+{
+	int i;
+	if ( pass == SHADOW_MANAGER_PASS_POINT_ATLAS ) {
+		for ( i = 0; i < backEnd.viewParms.num_dlights; ++i ) {
+			const litSurf_t *s;
+			for ( s = backEnd.viewParms.dlights[i].head; s; s = s->next ) {
+				shader_t *shader;
+				int entityNum, fogNum;
+				if ( s->flags & LSF_SHADOW_CASTER_ONLY ) continue;
+				R_DecomposeLitSort( s->sort, &entityNum, &shader, &fogNum );
+				if ( RB_DrawSurfIncluded( entityNum, shader, fogNum, s->surface, RB_DRAWSURFS_RT_OVERLAY, NULL ) ) return qtrue;
+			}
+		}
+		return qfalse;
+	}
+	for ( i = 0; i < numDrawSurfs; ++i ) {
+		shader_t *shader;
+		int entityNum, fogNum, dlighted;
+		const drawSurf_t *s = &drawSurfs[i];
+		if ( s->flags & DSF_SHADOW_CASTER_ONLY ) continue;
+		R_DecomposeSort( s->sort, &entityNum, &shader, &fogNum, &dlighted );
+		if ( !RB_DrawSurfIncluded( entityNum, shader, fogNum, s->surface, RB_DRAWSURFS_RT_OVERLAY, NULL ) ) continue;
+		if ( pass == SHADOW_MANAGER_PASS_CSM_ATLAS ) {
+			if ( RB_CSMShadowEntityAllowed( entityNum ) && RB_CSMShadowSurfaceAllowed( shader, s->surface ) ) return qtrue;
+		} else if ( dlighted || ( shader && shader->lightingStage >= 0 ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+#endif
+
 static void RB_CSMShadowReceiverPass( drawSurf_t *drawSurfs, int numDrawSurfs )
 {
 	const csmCascadePlan_t *cascade;
@@ -3129,6 +3487,10 @@ static void RB_CSMShadowReceiverPass( drawSurf_t *drawSurfs, int numDrawSurfs )
 				continue;
 			}
 			R_DecomposeSort( drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted );
+			if ( rb_rtCompositionActive && !RB_DrawSurfIncluded( entityNum, shader, fogNum,
+				drawSurf->surface, RB_DRAWSURFS_RT_OVERLAY, NULL ) ) {
+				continue;
+			}
 			if ( !RB_CSMShadowEntityAllowed( entityNum ) ||
 				!RB_CSMShadowSurfaceAllowed( shader, drawSurf->surface ) ) {
 				continue;
@@ -3832,7 +4194,7 @@ static void RB_RenderDlightShadowAtlas( void )
 }
 
 
-static void RB_LightingPass( void )
+static void RB_LightingPass( rbDrawSurfsMode_t mode, qboolean finish )
 {
 	dlight_t	*dl;
 	int	i;
@@ -3852,13 +4214,15 @@ static void RB_LightingPass( void )
 		if ( dl->head )
 		{
 			tess.light = dl;
-			RB_RenderLitSurfList( dl );
+			RB_RenderLitSurfList( dl, mode );
 		}
 	}
 
 	tess.dlightPass = qfalse;
 
-	backEnd.viewParms.num_dlights = 0;
+	if ( finish ) {
+		backEnd.viewParms.num_dlights = 0;
+	}
 }
 #endif
 
@@ -4020,11 +4384,18 @@ static void RB_PreparePostProcessForHud3D( const trRefdef_t *refdef ) {
 static const void *RB_DrawSurfs( const void *data ) {
 	const drawSurfsCommand_t *cmd;
 #ifdef USE_VULKAN
-	qboolean worldCelOutlineDrawn;
+	qboolean worldCelOutlineDrawn = qfalse;
+	qboolean rtComposition = qfalse;
+#ifdef USE_VULKAN_RT
+	qboolean rtTraceCompleted = qfalse;
+	qboolean requiredPrimaryTrace = qfalse;
+#endif
 #endif
 #ifdef USE_PMLIGHT
 	const csmPlan_t *managerCSM;
 #endif
+
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_DRAW_SURFS );
 
 	cmd = (const drawSurfsCommand_t *)data;
 
@@ -4047,6 +4418,11 @@ static const void *RB_DrawSurfs( const void *data ) {
 	VBO_UnBind();
 #endif
 
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	rtComposition = vk_rt_primary_view_eligible();
+	rb_rtCompositionActive = rtComposition;
+#endif
+
 #ifdef USE_PMLIGHT
 	RB_RunScheduledShadowManagerPreMainPasses( cmd->drawSurfs, cmd->numDrawSurfs );
 #endif
@@ -4055,12 +4431,48 @@ static const void *RB_DrawSurfs( const void *data ) {
 	RB_BeginDrawingView();
 
 #ifdef USE_VULKAN
-	worldCelOutlineDrawn =
+	if ( RB_IsPrimaryFullView() && !glConfig.stereoEnabled ) {
+		backEnd.liquidScreenMapDone = qfalse;
+	}
+	worldCelOutlineDrawn = RB_RenderDrawSurfList(
+		cmd->drawSurfs,
+		cmd->numDrawSurfs,
+		rtComposition ? RB_DRAWSURFS_RT_BASE : RB_DRAWSURFS_ALL );
+#else
+	RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs, RB_DRAWSURFS_ALL );
 #endif
-		RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs );
 
 #ifdef USE_VBO
 	VBO_UnBind();
+#endif
+
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	if ( rtComposition ) {
+		requiredPrimaryTrace = ( r_rt_require && r_rt_require->integer && rtComposition ) ? qtrue : qfalse;
+		RB_FrameGraph_NotePass( VK_FRAME_PASS_RT_TRACE );
+		rtTraceCompleted = vk_rt_trace_frame();
+		if ( requiredPrimaryTrace && !rtTraceCompleted ) {
+			ri.Error( ERR_FATAL,
+				"Vulkan RT: r_rt_require 1 primary-view dispatch or scene-color copy failed; refusing silent raster fallback" );
+		}
+
+		if ( !rtTraceCompleted ) {
+			/* Failure is known before the trace ends the raster pass. Its base
+			 * contains depth, sky and portals, so prepare any skipped atlases and
+			 * redraw ALL colour/fog/lighting; do not submit a second overlay. */
+			rb_rtCompositionActive = qfalse;
+			rtComposition = qfalse;
+#ifdef USE_PMLIGHT
+			RB_RunScheduledShadowManagerPreMainPasses( cmd->drawSurfs, cmd->numDrawSurfs );
+#endif
+			RB_BeginDrawingView();
+			worldCelOutlineDrawn = RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs, RB_DRAWSURFS_ALL );
+		} else {
+			rb_rtFogOverlay = qtrue;
+			worldCelOutlineDrawn = RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs, RB_DRAWSURFS_RT_OVERLAY );
+			rb_rtFogOverlay = qfalse;
+		}
+	}
 #endif
 
 	if ( r_drawSun->integer ) {
@@ -4078,9 +4490,13 @@ static const void *RB_DrawSurfs( const void *data ) {
 	RB_AliceLensFlares();
 
 #ifdef USE_PMLIGHT
-	if ( backEnd.refdef.numLitSurfs ) {
+	if ( backEnd.refdef.numLitSurfs && backEnd.viewParms.num_dlights ) {
 		RB_BeginDrawingLitSurfs();
-		RB_LightingPass();
+#ifdef USE_VULKAN
+		RB_LightingPass( rtComposition ? RB_DRAWSURFS_RT_OVERLAY : RB_DRAWSURFS_ALL, qtrue );
+#else
+		RB_LightingPass( RB_DRAWSURFS_ALL, qtrue );
+#endif
 	}
 #endif
 
@@ -4125,9 +4541,11 @@ static const void *RB_DrawSurfs( const void *data ) {
 #endif
 
 	//TODO Maybe check for rdf_noworld stuff but q3mme has full 3d ui
+	rb_rtCompositionActive = qfalse;
 	backEnd.doneSurfaces = qtrue; // for bloom
 #ifdef USE_VULKAN
-	if ( vk.renderPassIndex == RENDER_PASS_MAIN &&
+	if ( ( vk.renderPassIndex == RENDER_PASS_MAIN ||
+			vk.renderPassIndex == RENDER_PASS_POST_BLOOM ) &&
 		!( cmd->refdef.rdflags & RDF_NOWORLDMODEL ) ) {
 		vk_motion_blur();
 	}
@@ -4155,6 +4573,7 @@ static const void *RB_DrawBuffer( const void *data ) {
 	const drawBufferCommand_t	*cmd;
 
 	cmd = (const drawBufferCommand_t *)data;
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_DRAW_BUFFER );
 
 #ifdef USE_VULKAN
 	vk_begin_frame();
@@ -4339,6 +4758,7 @@ RB_ColorMask
 static const void *RB_ColorMask( const void *data )
 {
 	const colorMaskCommand_t *cmd = data;
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_UI_2D );
 #ifdef USE_VULKAN
 	// TODO: implement! ZZZZZZZZZZZ
 #else
@@ -4357,6 +4777,7 @@ RB_ClearDepth
 static const void *RB_ClearDepth( const void *data )
 {
 	const clearDepthCommand_t *cmd = data;
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_CLEAR_DEPTH );
 
 	RB_EndSurface();
 
@@ -4383,6 +4804,7 @@ static const void *RB_ClearColor( const void *data )
 	if ( r_fastsky->integer ) {
 		R_QLFastSkyColor( clearColor );
 	}
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_CLEAR_COLOR );
 
 #ifdef USE_VULKAN
 	backEnd.projection2D = qtrue;
@@ -4408,6 +4830,7 @@ RB_FinishBloom
 static const void *RB_FinishBloom( const void *data )
 {
 	const finishBloomCommand_t *cmd = data;
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_FINISH_BLOOM );
 
 	RB_EndSurface();
 
@@ -4491,7 +4914,8 @@ static qboolean RB_SaveCubemapScreenshots( void )
 
 static const void *RB_SwapBuffers( const void *data ) {
 
-	const swapBuffersCommand_t	*cmd;
+	const swapBuffersCommand_t	*cmd = (const swapBuffersCommand_t *)data;
+	RB_FrameGraph_NotePass( VK_FRAME_PASS_SWAP_BUFFERS );
 
 	// finish any 2D drawing if needed
 	RB_EndSurface();
@@ -4500,8 +4924,6 @@ static const void *RB_SwapBuffers( const void *data ) {
 	if ( r_showImages->integer && !backEnd.drawConsole ) {
 		RB_ShowImages();
 	}
-
-	cmd = (const swapBuffersCommand_t *)data;
 
 	tr.needScreenMap = 0;
 
@@ -4525,26 +4947,26 @@ static const void *RB_SwapBuffers( const void *data ) {
 		&& tr.frameCount > 1 ) {
 #endif
 		if ( backEnd.screenshotMask & SCREENSHOT_PNG && backEnd.screenshotPNG[0] ) {
-			RB_TakeScreenshotPNG( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotPNG );
-			if ( !backEnd.screenShotPNGsilent ) {
+			if ( RB_TakeScreenshotPNG( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotPNG ) &&
+				!backEnd.screenShotPNGsilent ) {
 				ri.Printf( PRINT_ALL, "Wrote %s\n", backEnd.screenshotPNG );
 			}
 		}
 		if ( backEnd.screenshotMask & SCREENSHOT_TGA && backEnd.screenshotTGA[0] ) {
-			RB_TakeScreenshot( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotTGA );
-			if ( !backEnd.screenShotTGAsilent ) {
+			if ( RB_TakeScreenshot( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotTGA ) &&
+				!backEnd.screenShotTGAsilent ) {
 				ri.Printf( PRINT_ALL, "Wrote %s\n", backEnd.screenshotTGA );
 			}
 		}
 		if ( backEnd.screenshotMask & SCREENSHOT_JPG && backEnd.screenshotJPG[0] ) {
-			RB_TakeScreenshotJPEG( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotJPG );
-			if ( !backEnd.screenShotJPGsilent ) {
+			if ( RB_TakeScreenshotJPEG( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotJPG ) &&
+				!backEnd.screenShotJPGsilent ) {
 				ri.Printf( PRINT_ALL, "Wrote %s\n", backEnd.screenshotJPG );
 			}
 		}
 		if ( backEnd.screenshotMask & SCREENSHOT_BMP && ( backEnd.screenshotBMP[0] || ( backEnd.screenshotMask & SCREENSHOT_BMP_CLIPBOARD ) ) ) {
-			RB_TakeScreenshotBMP( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotBMP, backEnd.screenshotMask & SCREENSHOT_BMP_CLIPBOARD );
-			if ( !backEnd.screenShotBMPsilent ) {
+			if ( RB_TakeScreenshotBMP( 0, 0, gls.captureWidth, gls.captureHeight, backEnd.screenshotBMP, backEnd.screenshotMask & SCREENSHOT_BMP_CLIPBOARD ) &&
+				!backEnd.screenShotBMPsilent ) {
 				ri.Printf( PRINT_ALL, "Wrote %s\n", backEnd.screenshotBMP );
 			}
 		}
@@ -4594,7 +5016,10 @@ static const void *RB_SwapBuffers( const void *data ) {
 	backEnd.drawConsole = qfalse;
 #ifdef USE_VULKAN
 	backEnd.doneBloom = qfalse;
+	backEnd.doneMotionBlur = qfalse;
+	backEnd.doneUnderwater = qfalse;
 #endif
+	RB_FrameGraph_EndLifecycle( qtrue );
 
 	return (const void *)(cmd + 1);
 }
@@ -4785,6 +5210,7 @@ static void RB_ExecuteRenderCommandsInternal( const void *data, qboolean finishF
 		case RC_END_OF_LIST:
 		default:
 			// stop rendering
+			if ( finishFrame ) RB_FrameGraph_EndLifecycle( qfalse );
 #ifdef USE_VULKAN
 			if ( finishFrame ) vk_end_frame();
 			else RB_EndSurface();

@@ -152,8 +152,10 @@
         replacesRetailColumn: true,
         settings: [
           { name: 'cl_renderer', title: 'Renderer', type: 'select', restart: 'video', options: [
-            ['glx', 'GLx'], ['vk', 'Vulkan'], ['rtx', 'RTX']
+            ['glx', 'GLx'], ['vk', 'Vulkan']
           ], help: 'An unavailable renderer falls back to GLx.' },
+          { name: 'r_rt_mode', title: 'Vulkan Path Tracing', type: 'bool', restart: 'video',
+            help: 'Enables ray/path-traced lighting inside the Vulkan renderer.' },
           modeRow('r_windowedMode', 'Windowed Resolution', 'Used while Play Fullscreen is off.'),
           { name: 'r_windowedWidth', title: 'Windowed Custom Width', type: 'text', restart: 'video',
             help: 'Used by the Custom resolution windowed mode.' },

@@ -51,9 +51,9 @@ class GlobalFogSourceTests(unittest.TestCase):
 
             preflight = loader.index("ri.FS_ReadFile( filename, NULL )")
             buffered = loader.index("ri.FS_ReadFile( filename, &buffer.v )")
-            first_limit = loader.index("size > GLOBAL_FOG_SIDECAR_MAX_BYTES")
+            first_limit = loader.index("> GLOBAL_FOG_SIDECAR_MAX_BYTES")
             second_limit = loader.index(
-                "size > GLOBAL_FOG_SIDECAR_MAX_BYTES", first_limit + 1
+                "> GLOBAL_FOG_SIDECAR_MAX_BYTES", first_limit + 1
             )
             self.assertLess(preflight, first_limit)
             self.assertLess(first_limit, buffered)
@@ -181,7 +181,7 @@ class GlobalFogSourceTests(unittest.TestCase):
             arb,
         )
 
-        for renderer in ("renderervk", "rendererrtx"):
+        for renderer in ("renderervk",):
             vk = read(f"code/{renderer}/vk.c")
             draw_start = vk.index("void vk_draw_global_fog( void )")
             draw = vk[draw_start:draw_start + 4000]

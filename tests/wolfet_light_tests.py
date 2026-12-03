@@ -9,7 +9,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def function(text, signature):
@@ -397,9 +397,9 @@ class WolfETLightTests(unittest.TestCase):
                       function(local, 'static ID_INLINE qboolean R_UsesRTCWLighting(') +
                       function(local, 'static ID_INLINE qboolean R_ReservesModuleLights(') +
                       function(scene, 'static int R_EngineSceneLightEnd(') +
-                      (copy if renderer != 'rendererrtx' else '') +
+                      copy +
                       RENDERER_CHECKS.replace('CLEAR_CONDITION', clear[1]))
-            definitions = ('-DCHECK_PORTAL_PLAN',) if renderer != 'rendererrtx' else ()
+            definitions = ('-DCHECK_PORTAL_PLAN',)
             with self.subTest(renderer=renderer):
                 self.assertIn('ok', self.compile_run(source.replace('ID_INLINE', 'inline'), definitions))
                 # ET's light submission counts on the frame's module counter,
@@ -407,11 +407,6 @@ class WolfETLightTests(unittest.TestCase):
                 self.assertIn('r_numModuleDlights = 0;', function(scene, 'void R_InitNextFrame('))
                 self.assertLess(scene.index('int\t\t\tr_numModuleDlights;'),
                                 scene.index('#include "../renderercommon/tr_wolfet_light_scene.h"'))
-        # The RTX mirror view copies lights under the same rule as the others.
-        mirror = function((ROOT / 'code/rendererrtx/tr_main.c').read_text(), 'static qboolean R_MirrorViewBySurface(')
-        self.assertIn('if ( R_ReservesModuleLights() ) {', mirror)
-        self.assertIn('RTCW_EngineLightEnd( (int)ARRAY_LEN( backEndData->dlights ), r_numModuleDlights, r_numdlights )',
-                      mirror)
 
 
 if __name__ == '__main__':

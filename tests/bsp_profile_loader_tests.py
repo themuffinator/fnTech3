@@ -350,7 +350,7 @@ static void Load(Loader loader, bool success, const char *error = nullptr) {
 }
 int main() {
     ri.AliceLoadingStage = Com_AliceLoadingStage;
-    for (auto loader : {Collision, RE_LoadWorldMap_GLx, RE_LoadWorldMap_VK, RE_LoadWorldMap_RTX}) {
+    for (auto loader : {Collision, RE_LoadWorldMap_GLx, RE_LoadWorldMap_VK}) {
         for (auto id : {COM_GAME_QUAKE3, COM_GAME_QUAKELIVE, COM_GAME_RTCW_SP, COM_GAME_RTCW_MP}) {
             profile = Com_GameProfileById(id);
             const bool rtcw = profile->titleId == COM_GAME_TITLE_RTCW;
@@ -487,7 +487,7 @@ class BspProfileLoaderTests(unittest.TestCase):
         source += '\n#define Com_GameBspFormat Format\n'
         source += function((ROOT / 'code/qcommon/cm_load.c').read_text(), 'void CM_LoadMap(')
         source += '\n#undef Com_GameBspFormat\n'
-        for directory, suffix in [('renderer', 'GLx'), ('renderervk', 'VK'), ('rendererrtx', 'RTX')]:
+        for directory, suffix in [('renderer', 'GLx'), ('renderervk', 'VK')]:
             loader = function((ROOT / f'code/{directory}/tr_bsp.c').read_text(), 'void RE_LoadWorldMap( const char *name ) {')
             source += '\n' + loader.replace('void RE_LoadWorldMap(', f'void RE_LoadWorldMap_{suffix}(', 1)
         self.run_cpp(source + '\n' + HARNESS, manager=True)
@@ -515,7 +515,7 @@ static void QDECL Print(printParm_t, const char *, ...) { ++messages; }
 static comGameBspFormat_t Format(int) { return COM_GAME_BSP_RTCW; }
 static void GLX_CompatSetImports(const refimport_t *value) { assert(value == &ri); ++publications; }
 '''
-        for renderer in ['renderer', 'renderervk', 'rendererrtx']:
+        for renderer in ['renderer', 'renderervk']:
             code = (ROOT / f'code/{renderer}/tr_init.c').read_text()
             start = code.index('\tstatic refexport_t\tre;', code.index('refexport_t *GetRefAPI ('))
             end = code.index('// the RE_ functions', start)
@@ -528,7 +528,7 @@ int main() {
     // full-table read before version rejection, even if no field is then used.
     auto *legacy = (refimport_t *)std::calloc(1, legacyBytes); assert(legacy);
     const auto print = &Print; std::memcpy(legacy, &print, sizeof(print));
-    for (auto probe : {Probe_renderer, Probe_renderervk, Probe_rendererrtx}) {
+    for (auto probe : {Probe_renderer, Probe_renderervk}) {
         ri = {}; ri.GameBspFormat = Format;
         const auto previous = ri;
         publications = messages = 0;

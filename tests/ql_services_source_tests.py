@@ -10,7 +10,6 @@ class QLServicesSourceTests(unittest.TestCase):
         for relative in (
             "code/renderer/tr_bsp.c",
             "code/renderervk/tr_bsp.c",
-            "code/rendererrtx/tr_bsp.c",
         ):
             source = (ROOT / relative).read_text(encoding="utf-8")
             self.assertIn('../qcommon/ql_bsp.h', source)

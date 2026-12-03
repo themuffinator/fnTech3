@@ -34,7 +34,7 @@ import unittest
 from compiler_support import engine_fixture_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 PROGRAM = r'''
 #include "code/qcommon/q_shared.h"

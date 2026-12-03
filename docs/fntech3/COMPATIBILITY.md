@@ -59,6 +59,8 @@ contract; RTCW SP additionally requires campaign, AI, and save/load evidence.
 
 ## Status
 
+As of 2026-12-03, the former standalone `rtx` renderer (`code/rendererrtx/`) is merged into the unified Vulkan renderer (`code/renderervk/`) under clean compile-time (`-DUSE_VULKAN_RT` / `-Dvulkan-rt=true`) and runtime (`r_rt_mode 0` zero-overhead default, `r_rt_mode 1` path tracing) gating, with vendor-neutral `r_rt_*` / `r_vk_debug_*` naming and `cl_renderer rtx` kept as a deprecated alias; see the [Vulkan RT merge and overhaul record](2026-12-03-vulkan-rt-merge-and-overhaul.md). No compatibility gate closes from this refactor alone.
+
 The ledger now has a [gate sign-off convention](#gate-status-and-sign-off):
 a gate passes for a profile only with evidence at its required level over
 its whole scope, damaged input included, nothing open in its row but

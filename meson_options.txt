@@ -70,15 +70,20 @@ option('renderer-dlopen',
 
 option('renderers',
   type: 'array',
-  choices: ['glx', 'vk', 'rtx'],
-  value: ['glx', 'vk', 'rtx'],
+  choices: ['glx', 'vk'],
+  value: ['glx', 'vk'],
   description: 'Renderer modules to build when renderer-dlopen is enabled')
 
 option('renderer-default',
   type: 'combo',
-  choices: ['glx', 'vk', 'rtx'],
+  choices: ['glx', 'vk'],
   value: 'glx',
   description: 'Default cl_renderer value, or the linked renderer for static renderer builds')
+
+option('vulkan-rt',
+  type: 'boolean',
+  value: true,
+  description: 'Compile ray/path tracing support into the Vulkan renderer (gated at runtime by r_rt_mode)')
 
 option('sdl',
   type: 'feature',

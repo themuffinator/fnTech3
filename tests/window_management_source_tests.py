@@ -199,7 +199,6 @@ class WindowManagementSourceTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_init.c",
             "code/renderervk/tr_init.c",
-            "code/rendererrtx/tr_init.c",
         ):
             with self.subTest(path=path):
                 source = read_text(path)

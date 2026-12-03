@@ -33,7 +33,7 @@ class VisualStudioMesonBridgeTests(unittest.TestCase):
         self.assertIn('"-Db_vscrt=static_from_buildtype"', driver)
         self.assertIn('"-Dzlib:default_library=static"', driver)
         self.assertIn(
-            'DEFAULT_RENDERERS = ("glx", "vk", "rtx")',
+            'DEFAULT_RENDERERS = ("glx", "vk")',
             driver,
         )
         self.assertIn("SUPPORTED_RENDERERS = DEFAULT_RENDERERS", driver)
@@ -88,7 +88,6 @@ class VisualStudioMesonBridgeTests(unittest.TestCase):
             "fnql-ded.vcxproj",
             "rendererglx.vcxproj",
             "renderervk.vcxproj",
-            "rendererrtx.vcxproj",
         )
 
         for name in component_projects:

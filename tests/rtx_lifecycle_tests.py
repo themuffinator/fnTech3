@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VK_SOURCE = ROOT / "code/rendererrtx/vk.c"
+VK_SOURCE = ROOT / "code/renderervk/vk.c"
 PREAMBLE = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -53,29 +53,27 @@ class RtxLifecycleTests(unittest.TestCase):
 
     def test_partial_initialization_shutdown_uses_only_available_resources(self):
         source = VK_SOURCE.read_text(encoding="utf-8")
-        release = function(source, "void vk_release_resources( refShutdownCode_t code )")
+        release = function(source, "void vk_release_resources( void ) {")
         fixture = r'''
+#define USE_VULKAN_RT 1
 #define NUM_COMMAND_BUFFERS 3
 #define RENDER_PASS_COUNT 3
 #define IMAGE_CHUNK_SIZE 1024
 #define VK_CHECK(expression) assert((expression) == VK_SUCCESS)
-typedef enum { REF_KEEP_CONTEXT, REF_DESTROY_WINDOW } refShutdownCode_t;
 typedef struct { unsigned buf_offset[4], vbo_offset[4]; } command_t;
 static struct {
-    VkDevice device; VkDescriptorPool descriptor_pool; VkCommandBuffer staging_command_buffer;
+    VkDevice device; VkDescriptorPool descriptor_pool;
     int pipelines_world_base, pipelines_count, pipeline_create_count, image_chunk_size;
     struct { VkPipeline handle[RENDER_PASS_COUNT]; unsigned key; } pipelines[4];
     struct { unsigned uniform_read_offset, vertex_buffer_offset; } tess[NUM_COMMAND_BUFFERS];
     command_t *cmd;
-    unsigned stats[4];
 } vk;
 static struct {
-    int num_image_chunks, num_samplers;
-    struct { VkDeviceMemory memory; unsigned used; } image_chunks[3];
-    VkSampler samplers[3];
+    int num_image_chunks;
+    struct { VkDeviceMemory allocation; unsigned used; } image_chunks[3];
 } vk_world;
-static unsigned calls, waits, poolResets, memoryFrees, samplerFrees, pipelineFrees;
-static unsigned rtShutdowns, stagingCleans, stagingWaits, commandResets, syncDestroys, syncCreates;
+static unsigned calls, waits, poolResets, memoryFrees, pipelineFrees;
+static unsigned rtShutdowns, stagingCleans, statsResets;
 static VkResult VKAPI_PTR wait_device(VkDevice device) {
     assert(device != VK_NULL_HANDLE); ++calls; ++waits; return VK_SUCCESS;
 }
@@ -86,17 +84,9 @@ static void vk_wait_idle(void) {
 }
 static void vk_rt_shutdown(void) { ++calls; ++rtShutdowns; }
 static void vk_clean_staging_buffer(void) { ++calls; ++stagingCleans; }
-static void vk_wait_staging_buffer(void) { ++calls; ++stagingWaits; }
-static void vk_destroy_sync_primitives(void) { ++calls; ++syncDestroys; }
-static void vk_create_sync_primitives(void) { ++calls; ++syncCreates; }
-static VkResult qvkResetCommandBuffer(VkCommandBuffer command, VkCommandBufferResetFlags flags) {
-    assert(command != VK_NULL_HANDLE && flags == 0); ++calls; ++commandResets; return VK_SUCCESS;
-}
-static void qvkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *allocator) {
-    assert(device == vk.device && memory != VK_NULL_HANDLE && allocator == NULL); ++calls; ++memoryFrees;
-}
-static void qvkDestroySampler(VkDevice device, VkSampler sampler, const VkAllocationCallbacks *allocator) {
-    assert(device == vk.device && sampler != VK_NULL_HANDLE && allocator == NULL); ++calls; ++samplerFrees;
+static void vk_reset_transient_stats(void) { ++calls; ++statsResets; }
+static void vk_free_memory_allocation(VkDeviceMemory *allocation) {
+    assert(*allocation != VK_NULL_HANDLE); *allocation = VK_NULL_HANDLE; ++calls; ++memoryFrees;
 }
 static void qvkDestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator) {
     assert(device == vk.device && pipeline != VK_NULL_HANDLE && allocator == NULL);
@@ -109,14 +99,12 @@ static VkResult qvkResetDescriptorPool(VkDevice device, VkDescriptorPool pool, V
 ''' + release + r'''
 static void configure(void) {
     memset(&vk, 0, sizeof(vk)); memset(&vk_world, 0, sizeof(vk_world));
-    calls = waits = poolResets = memoryFrees = samplerFrees = pipelineFrees = 0;
-    rtShutdowns = stagingCleans = stagingWaits = commandResets = syncDestroys = syncCreates = 0;
+    calls = waits = poolResets = memoryFrees = pipelineFrees = 0;
+    rtShutdowns = stagingCleans = statsResets = 0;
     vk.device = (VkDevice)(uintptr_t)1; qvkDeviceWaitIdle = wait_device;
-    vk.staging_command_buffer = (VkCommandBuffer)(uintptr_t)2;
     for (unsigned i = 0; i < NUM_COMMAND_BUFFERS; ++i) {
         vk.tess[i].uniform_read_offset = 7; vk.tess[i].vertex_buffer_offset = 9;
     }
-    memset(vk.stats, 1, sizeof(vk.stats));
 }
 static void check_zero(const void *memory, size_t size) {
     const unsigned char *bytes = memory;
@@ -126,62 +114,55 @@ int main(void) {
     // Capability rejection can occur before either the device or its dispatch
     // table exists. Repeated shutdown must make no Vulkan calls or state edits.
     for (int missing = 1; missing < 4; ++missing) {
-        for (int mode = REF_KEEP_CONTEXT; mode <= REF_DESTROY_WINDOW; ++mode) {
-            configure();
-            if (missing & 1) vk.device = VK_NULL_HANDLE;
-            if (missing & 2) qvkDeviceWaitIdle = NULL;
-            unsigned char before[sizeof(vk)]; memcpy(before, &vk, sizeof(vk));
-            vk_release_resources(mode); vk_release_resources(mode);
-            assert(calls == 0 && memcmp(before, &vk, sizeof(vk)) == 0);
-        }
+        configure();
+        if (missing & 1) vk.device = VK_NULL_HANDLE;
+        if (missing & 2) qvkDeviceWaitIdle = NULL;
+        unsigned char before[sizeof(vk)]; memcpy(before, &vk, sizeof(vk));
+        vk_release_resources(); vk_release_resources();
+        assert(calls == 0 && memcmp(before, &vk, sizeof(vk)) == 0);
     }
     // A valid device can precede descriptor-pool and active-command creation.
     // Test each independently, then verify full cleanup retains base pipelines.
     for (int resources = 0; resources < 4; ++resources) {
-        for (int mode = REF_KEEP_CONTEXT; mode <= REF_DESTROY_WINDOW; ++mode) {
-            configure();
-            command_t command; memset(&command, 3, sizeof(command));
-            if (resources & 1) vk.descriptor_pool = 3;
-            if (resources & 2) vk.cmd = &command;
-            vk_world.num_image_chunks = 2; vk_world.num_samplers = 2;
-            vk_world.image_chunks[0].memory = 4; vk_world.image_chunks[1].memory = 5;
-            vk_world.samplers[0] = 6; vk_world.samplers[1] = 7;
-            vk.pipelines_world_base = 1; vk.pipelines_count = 3; vk.pipeline_create_count = 4;
-            vk.pipelines[0].handle[0] = 11; vk.pipelines[1].handle[0] = 12;
-            vk.pipelines[1].handle[2] = 13; vk.pipelines[2].handle[1] = 14;
-            vk_release_resources(mode);
-            assert(waits == 1 && rtShutdowns == 1 && stagingCleans == 1);
-            assert(poolResets == ((resources & 1) != 0));
-            assert(memoryFrees == 2 && samplerFrees == 2 && pipelineFrees == 3);
-            assert(vk.pipelines_count == 1 && vk.pipeline_create_count == 1);
-            assert(vk.pipelines[0].handle[0] == 11 && vk.image_chunk_size == 2 * IMAGE_CHUNK_SIZE);
-            check_zero(&vk_world, sizeof(vk_world)); check_zero(vk.tess, sizeof(vk.tess));
-            check_zero(vk.stats, sizeof(vk.stats));
-            check_zero(&vk.pipelines[1], 2 * sizeof(vk.pipelines[1]));
-            if (resources & 2) check_zero(&command, sizeof(command));
-#ifdef USE_UPLOAD_QUEUE
-            assert(stagingWaits == (mode == REF_KEEP_CONTEXT));
-            assert(commandResets == (mode == REF_KEEP_CONTEXT));
-            assert(syncDestroys == (mode == REF_KEEP_CONTEXT) && syncCreates == (mode == REF_KEEP_CONTEXT));
-#else
-            assert(stagingWaits == 0 && commandResets == 0 && syncDestroys == 0 && syncCreates == 0);
-#endif
-        }
+        configure();
+        command_t command; memset(&command, 3, sizeof(command));
+        if (resources & 1) vk.descriptor_pool = 3;
+        if (resources & 2) vk.cmd = &command;
+        vk_world.num_image_chunks = 2;
+        vk_world.image_chunks[0].allocation = 4; vk_world.image_chunks[1].allocation = 5;
+        vk.pipelines_world_base = 1; vk.pipelines_count = 3; vk.pipeline_create_count = 4;
+        vk.pipelines[0].handle[0] = 11; vk.pipelines[1].handle[0] = 12;
+        vk.pipelines[1].handle[2] = 13; vk.pipelines[2].handle[1] = 14;
+        vk_release_resources();
+        assert(waits == 1 && rtShutdowns == 1 && stagingCleans == 1 && statsResets == 1);
+        assert(poolResets == ((resources & 1) != 0));
+        assert(memoryFrees == 2 && pipelineFrees == 3);
+        assert(vk.pipelines_count == 1 && vk.pipeline_create_count == 1);
+        assert(vk.pipelines[0].handle[0] == 11 && vk.image_chunk_size == 2 * IMAGE_CHUNK_SIZE);
+        check_zero(&vk_world, sizeof(vk_world)); check_zero(vk.tess, sizeof(vk.tess));
+        check_zero(&vk.pipelines[1], 2 * sizeof(vk.pipelines[1]));
+        if (resources & 2) check_zero(&command, sizeof(command));
     }
     return 0;
 }
 '''
-        for upload_queue in (False, True):
-            with self.subTest(upload_queue=upload_queue):
-                self.run_c(("#define USE_UPLOAD_QUEUE\n" if upload_queue else "") + fixture)
+        self.run_c(fixture)
 
     def test_every_combined_depth_stencil_attachment_transitions_both_aspects(self):
         source = VK_SOURCE.read_text(encoding="utf-8")
         transition = function(source, "static void record_image_layout_transition(")
         self.run_c(r'''
 enum { ERR_DROP = 1 };
-static struct { VkFormat depth_format; VkImage depth_image;
-    struct { VkImage image; } liquidDepth; } vk;
+static struct { int stencilBits; } glConfig = { 8 };
+static struct {
+    VkFormat depth_format;
+    VkImage depth_image, depth_fade_image, dlight_shadow_image, spot_shadow_image, csm_shadow_image;
+    int synchronization2;
+    struct { uint32_t sync2_barriers, legacy_barriers; } stats;
+} vk;
+static void (*qvkCmdPipelineBarrier2KHR)(VkCommandBuffer, const VkDependencyInfoKHR *) = NULL;
+static VkPipelineStageFlags2 vk_pipeline_stage_flags2(VkPipelineStageFlags s) { return s; }
+static VkAccessFlags2 vk_access_flags2(VkAccessFlags a) { return a; }
 static void fail(int level, const char *message, ...) {
     (void)level; (void)message; assert(!"unexpected layout rejection");
 }
@@ -213,45 +194,34 @@ static void check(VkImage image, VkImageAspectFlags requested, VkImageAspectFlag
     assert(observed.subresourceRange.layerCount == VK_REMAINING_ARRAY_LAYERS);
 }
 int main(void) {
-    const VkFormat formats[] = {VK_FORMAT_D16_UNORM_S8_UINT,
-        VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT};
     const VkImage images[] = {11, 12, 101, 102, 103};
     const VkImageAspectFlags depth = VK_IMAGE_ASPECT_DEPTH_BIT;
     const VkImageAspectFlags both = depth | VK_IMAGE_ASPECT_STENCIL_BIT;
-    vk.depth_image = 11; vk.liquidDepth.image = 12;
-    for (unsigned f = 0; f < ARRAY_LEN(formats); ++f) {
-        vk.depth_format = formats[f];
-        // Arbitrary point, spot and cascade image handles matter: checking
-        // only the two global depth handles caused the native validation fault.
-        for (unsigned i = 0; i < ARRAY_LEN(images); ++i) {
-            check(images[i], depth, both, VK_IMAGE_LAYOUT_UNDEFINED,
-                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-            assert(observed.srcAccessMask == VK_ACCESS_NONE);
-            assert(observed.dstAccessMask & VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-            check(images[i], depth, both, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            assert(observed.srcAccessMask & VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-            assert(observed.dstAccessMask & VK_ACCESS_SHADER_READ_BIT);
-            assert(observedSourceStage & VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
-            assert(observedDestinationStage == VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-            check(images[i], both, both, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-        }
-        check(201, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
-            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    }
-    const VkFormat depthOnly[] = {VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT};
-    for (unsigned f = 0; f < ARRAY_LEN(depthOnly); ++f) {
-        vk.depth_format = depthOnly[f];
-        check(101, depth, depth, VK_IMAGE_LAYOUT_UNDEFINED,
+    vk.depth_image = 11; vk.depth_fade_image = 12;
+    vk.dlight_shadow_image = 101; vk.spot_shadow_image = 102; vk.csm_shadow_image = 103;
+    glConfig.stencilBits = 8;
+    for (unsigned i = 0; i < ARRAY_LEN(images); ++i) {
+        check(images[i], depth, both, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        assert(observed.srcAccessMask == VK_ACCESS_NONE);
+        assert(observed.dstAccessMask & VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        check(images[i], depth, both, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        assert(observed.srcAccessMask & VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        assert(observed.dstAccessMask & VK_ACCESS_SHADER_READ_BIT);
+        assert(observedSourceStage & VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
+        assert(observedDestinationStage == VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        check(images[i], both, both, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     }
+    check(201, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    glConfig.stencilBits = 0;
+    check(101, depth, depth, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     return 0;
 }
 ''')
-
-    def test_descriptor_pool_recreation_never_writes_retained_freed_handles(self):
-        self.check_descriptor_recreation("rendererrtx")
 
     def test_vk_descriptor_pool_recreation_never_writes_retained_freed_handles(self):
         self.check_descriptor_recreation("renderervk")

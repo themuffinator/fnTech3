@@ -16,7 +16,7 @@ RT_AnimateLights, rt_backend.c RT_UploadLights). A q3map surface light
 follows its surface as drawn lit, a glowing shader its glow.
 
 The functions under test are compiled from the renderer's sources into
-C++ harnesses; the enums come from code/rendererrtx/tr_local.h.
+C++ harnesses; the enums come from code/renderervk/tr_local.h.
 """
 from pathlib import Path
 import re
@@ -75,15 +75,15 @@ def evaluate(expression):
     return eval(expression, {'__builtins__': {}})  # literal shifts and hex only
 
 
-LOCAL = read('code/rendererrtx/tr_local.h')
-MATERIAL = read('code/rendererrtx/rt/rt_material.c')
-LIGHTS = read('code/rendererrtx/rt/rt_lights.c')
-BACKEND = read('code/rendererrtx/rt/rt_backend.c')
-GLSL = read('code/rendererrtx/shaders/rt_material.glsl')
-GEOMETRY = read('code/rendererrtx/shaders/rt_geometry.glsl')
-COMMON = read('code/rendererrtx/shaders/rt_common.glsl')
-GPU = read('code/rendererrtx/rt/rt_gpu.h')
-SHADE = read('code/rendererrtx/tr_shade.c')
+LOCAL = read('code/renderervk/tr_local.h')
+MATERIAL = read('code/renderervk/rt/rt_material.c')
+LIGHTS = read('code/renderervk/rt/rt_lights.c')
+BACKEND = read('code/renderervk/rt/rt_backend.c')
+GLSL = read('code/renderervk/shaders/rt_material.glsl')
+GEOMETRY = read('code/renderervk/shaders/rt_geometry.glsl')
+COMMON = read('code/renderervk/shaders/rt_common.glsl')
+GPU = read('code/renderervk/rt/rt_gpu.h')
+SHADE = read('code/renderervk/tr_shade.c')
 
 ENGINE_TYPES = (
     '\n'.join(re.findall(r'^#define\s+GLS_\w+\s+[^\n]+', LOCAL, re.M)) + '\n' +
@@ -118,12 +118,13 @@ static void RT_HostFree( void *p ) { free( p ); }
 #define FUNCTABLE_SIZE 1024
 #define FUNCTABLE_MASK ( FUNCTABLE_SIZE - 1 )
 #define LIGHTMAP_BY_VERTEX -3
+#define MAX_DRAWIMAGES 2048
 #define LIGHTMAP_INDEX_NONE 0
 #define IMGFLAG_LIGHTMAP 0x80
 #define PRINT_DEVELOPER 1
 #define RT_STAGE_MAX_ANIMATIONS 64
 #define RT_STAGE_MAX_TEXMODS 5
-#include "code/rendererrtx/rt/rt_gpu.h"
+#include "code/renderervk/rt/rt_gpu.h"
 '''
 
 # The fixture's stage source: the fields the functions under test read.
@@ -167,14 +168,14 @@ class RtxAnimatedSurfaceTests(unittest.TestCase):
                      'index = bundle->numImageAnimations - 1;',
                      'index %= bundle->numImageAnimations;'):
             self.assertIn(line, bind)
-        snapshot = function(read('code/rendererrtx/tr_shader.c'), 'static void R_RtSnapshotStages( int numStages )')
+        snapshot = function(read('code/renderervk/tr_shader.c'), 'static void R_RtSnapshotStages( int numStages )')
         for line in ('source->numImages = MAX( 1, MIN( bundle->numImageAnimations, RT_STAGE_MAX_ANIMATIONS ) );',
                      'source->animPhase = bundle->mohaaAnimPhase;',
                      'source->animHoldLast = ( bundle->aliceAnimMapOnce || bundle->jkaOneShotAnimMap ) ? qtrue : qfalse;',
                      'source->animFrameFromEntity = bundle->aliceFrameFromEntity ? qtrue : qfalse;'):
             self.assertIn(line, snapshot)
         self.assertIn('#define RT_STAGE_MAX_ANIMATIONS MAX_IMAGE_ANIMATIONS',
-                      read('code/rendererrtx/rt/rt_stage_source.h'))
+                      read('code/renderervk/rt/rt_stage_source.h'))
         self.assertIn('#define MAX_IMAGE_ANIMATIONS\t\t64', LOCAL)
 
     def test_glsl_and_c_agree_on_the_frame_bits(self):
@@ -616,7 +617,8 @@ int main()
     def test_the_lights_take_their_shaders_stages_each_frame(self):
         surface = function(LIGHTS, 'static void RT_AddSurfaceLights( void )')
         # a surface light follows its surface lit, the shader it draws
-        self.assertEqual(surface.count('RT_AnimateNewLights( RT_ResolveShader( shader ), 1.0f, firstLight );'), 2)
+        self.assertIn('const shader_t *shader = surface->shader ? RT_ResolveShader( surface->shader ) : NULL;', surface)
+        self.assertEqual(surface.count('RT_AnimateNewLights( shader, 1.0f, firstLight );'), 2)
         self.assertIn('const uint32_t firstLight = s_rtLights.numLights;', surface)
         emissive = function(LIGHTS, 'static void RT_AddEmissiveSurfaces( void )')
         # a glowing shader's light is its glow
@@ -631,17 +633,17 @@ int main()
         self.assertIn('VectorScale( s_rtLights.lights[ animated->light ].color,\n'
                       '\t\t\t\t\tanimate ? s_rtLights.animations[ animated->animation ].scale : 1.0f, dst[ animated->light ].color );',
                       upload)
-        # rtx_rt_animated_lights 0 keeps each light at its mean; a change
+        # r_rt_animated_lights 0 keeps each light at its mean; a change
         # starts the denoiser's history over
-        self.assertIn('const qboolean animate = ( !rtx_rt_animated_lights || rtx_rt_animated_lights->integer ) ? qtrue : qfalse;',
+        self.assertIn('const qboolean animate = ( !r_rt_animated_lights || r_rt_animated_lights->integer ) ? qtrue : qfalse;',
                       upload)
         settings = function(BACKEND, 'static int RT_TraceSettingsCount( void )')
-        self.assertIn('rtx_rt_animated_lights', settings)
-        init = read('code/rendererrtx/tr_init.c')
-        self.assertIn('rtx_rt_animated_lights = ri.Cvar_Get( "rtx_rt_animated_lights", "1", CVAR_ARCHIVE_ND );', init)
-        self.assertIn('ri.Cvar_CheckRange( rtx_rt_animated_lights, "0", "1", CV_INTEGER );', init)
-        self.assertIn('extern\tcvar_t\t*rtx_rt_animated_lights;', LOCAL)
-        self.assertIn('`rtx_rt_animated_lights`', read('docs/RTX.md'))
+        self.assertIn('r_rt_animated_lights', settings)
+        init = read('code/renderervk/tr_init.c')
+        self.assertIn('r_rt_animated_lights = ri.Cvar_Get( "r_rt_animated_lights", "1", CVAR_ARCHIVE_ND );', init)
+        self.assertIn('ri.Cvar_CheckRange( r_rt_animated_lights, "0", "1", CV_INTEGER );', init)
+        self.assertIn('extern\tcvar_t\t*r_rt_animated_lights;', LOCAL)
+        self.assertIn('`r_rt_animated_lights`', read('docs/RAYTRACING.md') if (ROOT / 'docs/RAYTRACING.md').exists() else read('docs/RTX.md'))
         # a still view is averaged only while its clock stands still, when the
         # stages hold still too
         uniforms = BACKEND[BACKEND.index('s_rt.accumulateTime == backEnd.refdef.floatTime && s_rt.historyValid )') - 200:]

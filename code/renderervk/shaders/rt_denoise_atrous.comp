@@ -1,0 +1,208 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Denoiser, step 2: one iteration of the edge-avoiding a-trous wavelet
+// filter (Dammertz et al. 2010), with SVGF's variance-guided luminance stop.
+// Carries standard deviations in u_filter*.a to prevent fp16 underflow,
+// symmetrizes the luminance edge stop to eliminate dark-attractor bias, and
+// reconstructs uninitialized indirect pixels (-1.0 sentinel) without bleeding
+// black holes into lit neighbors.
+
+#include "rt_common.glsl"
+#include "rt_denoise_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float kernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+
+// An 8x8 group shares a one-pixel halo. The 3x3 std-dev blur otherwise
+// rereads the same three images nine times per output pixel, per pass.
+const int RT_VARIANCE_TILE = 10;
+shared vec3 s_variance[RT_VARIANCE_TILE * RT_VARIANCE_TILE];
+
+void cache_variance(uint src)
+{
+	ivec2 origin = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(1);
+	for (uint index = gl_LocalInvocationIndex; index < 100u; index += 64u) {
+		ivec2 q = origin + ivec2(int(index) % RT_VARIANCE_TILE, int(index) / RT_VARIANCE_TILE);
+		s_variance[index] = in_trace(q) ? vec3(imageLoad(u_filterDiffuse[src], q).a,
+			imageLoad(u_filterSpecular[src], q).a, imageLoad(u_filterIndirect[src], q).a) : vec3(-1.0);
+	}
+	barrier();
+}
+
+// 3x3 Gaussian over per-pixel standard deviations, skipping sky/unowned and
+// uninitialized indirect sentinel (< 0) taps so silhouettes stay properly guided.
+vec3 blurred_variance(ivec2 p)
+{
+	const float g[2] = float[2](1.0 / 4.0, 1.0 / 8.0);
+	ivec2 local = ivec2(gl_LocalInvocationID.xy) + ivec2(1);
+	vec3 sum = vec3(0.0);
+	vec3 wsum = vec3(0.0);
+	for (int dy = -1; dy <= 1; dy++) {
+		for (int dx = -1; dx <= 1; dx++) {
+			ivec2 q = p + ivec2(dx, dy);
+			if (!in_trace(q)) {
+				continue;
+			}
+			float w = g[abs(dx)] * g[abs(dy)];
+			vec3 v = s_variance[(local.y + dy) * RT_VARIANCE_TILE + local.x + dx];
+			vec3 valid = vec3(greaterThanEqual(v, vec3(0.0)));
+			sum += max(v, vec3(0.0)) * (w * valid);
+			wsum += w * valid;
+		}
+	}
+	return sum / max(wsum, vec3(1e-6));
+}
+
+bool rt_direct_filter_support(uint iteration, float reactiveTime, float variance, float mean)
+{
+	if (reactiveTime <= 0.0 || iteration < 2u) return true;
+	// A dynamic caster can be a stationary tree. Its response flag alone
+	// does not make the receiver's sampled light trustworthy. Give uncertain
+	// direct light one more existing pass, while settled shadow edges keep
+	// their narrow support. Relative variance makes this exposure invariant.
+	return iteration == 2u && variance > 0.05 * mean * mean;
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	uint cur = pc.state.x & 1u;
+	uint iteration = pc.state.y;
+	int stepSize = int(pc.state.z);
+	uint src = iteration & 1u;
+	uint dst = src ^ 1u;
+	// All invocations must reach the cache barrier, including the lanes
+	// outside a partial edge group and pixels owned by the raster pass.
+	cache_variance(src);
+	if (!in_trace(p)) {
+		return;
+	}
+	uint info = imageLoad(u_info[cur], p).r;
+	if ((info & RT_PIXEL_OWNED) == 0u) {
+		imageStore(u_filterDiffuse[dst], p, vec4(0.0));
+		imageStore(u_filterSpecular[dst], p, vec4(0.0));
+		imageStore(u_filterIndirect[dst], p, vec4(0.0));
+		return;
+	}
+
+	vec4 cD = imageLoad(u_filterDiffuse[src], p);
+	vec4 cS = imageLoad(u_filterSpecular[src], p);
+	vec4 cI = imageLoad(u_filterIndirect[src], p);
+	float reactiveTime = imageLoad(u_histDiffuse[cur], p).a;
+
+	vec4 nd = read_normal_depth(cur, p);
+	vec3 n = oct_decode(nd.xy);
+	float z = nd.z;
+	vec2 depthGradient = denoise_depth_gradient(cur, p, n, z);
+	float lD = denoise_luminance(cD.rgb);
+	float lS = denoise_luminance(cS.rgb);
+	float lI = denoise_luminance(cI.rgb);
+	float sigmaL = pc.params.y;
+	vec3 blurredStd = blurred_variance(p);
+	float phiD = sigmaL * max(blurredStd.x, 1e-5);
+	float phiS = sigmaL * max(blurredStd.y, 1e-5);
+	float phiI = sigmaL * max(blurredStd.z, 1e-5);
+	bool filterDirect = rt_direct_filter_support(iteration, reactiveTime, blurredStd.x * blurredStd.x, lD);
+	bool filterSpec = !((info & RT_PIXEL_LIQUID) != 0u && iteration >= 3u);
+	bool uninitI = cI.a < 0.0;
+	float normalPower = pc.params.z;
+	// Plane-distance residual already accounts for linear perspective slope;
+	// scale mildly by iteration for curvature instead of linearly by stepSize.
+	float depthScale = pc.params.w * (1.0 + 0.25 * float(iteration)) * max(abs(z), 1.0) * 0.01 + 1e-3;
+	uint material = denoise_material(info);
+	float roughness = denoise_roughness(info);
+	uint classMask = RT_PIXEL_LIQUID | RT_PIXEL_WEAPON;
+	uint pixelClass = info & classMask;
+
+	float k0 = kernel[0] * kernel[0];
+	vec3 sumD = cD.rgb * k0;
+	vec3 sumS = cS.rgb * k0;
+	float varD = (cD.a * k0) * (cD.a * k0);
+	float varS = (cS.a * k0) * (cS.a * k0);
+	float wD = k0;
+	float wS = k0;
+
+	vec3 sumI = uninitI ? vec3(0.0) : cI.rgb * k0;
+	float varI = uninitI ? 0.0 : (cI.a * k0) * (cI.a * k0);
+	float wI = uninitI ? 0.0 : k0;
+
+	for (int dy = -2; dy <= 2; dy++) {
+		for (int dx = -2; dx <= 2; dx++) {
+			if (dx == 0 && dy == 0) {
+				continue;
+			}
+			ivec2 q = p + ivec2(dx, dy) * stepSize;
+			if (!in_trace(q)) {
+				continue;
+			}
+			uint qinfo = imageLoad(u_info[cur], q).r;
+			if ((qinfo & RT_PIXEL_OWNED) == 0u || (qinfo & classMask) != pixelClass) {
+				continue;
+			}
+			vec4 qnd = read_normal_depth(cur, q);
+			float wn = pow(max(dot(n, oct_decode(qnd.xy)), 0.0), normalPower);
+			float depthError = rt_depth_plane_distance(z, qnd.z, dot(depthGradient, vec2(q - p)));
+			float wz = exp(-depthError / depthScale);
+			float k = kernel[abs(dx)] * kernel[abs(dy)];
+			float wGeom = k * wn * wz;
+			if (wGeom <= 1e-6) {
+				continue;
+			}
+
+			if (filterDirect) {
+				vec4 qD = imageLoad(u_filterDiffuse[src], q);
+				// Symmetric edge stop max(phi_p, phi_q) prevents dark-attractor energy drain.
+				float phiDsym = max(phiD, sigmaL * max(qD.a, 1e-5));
+				float w1 = wGeom * exp(-abs(lD - denoise_luminance(qD.rgb)) / (phiDsym + 1e-6));
+				sumD += qD.rgb * w1;
+				float sd = qD.a * w1;
+				varD += sd * sd;
+				wD += w1;
+			}
+			if (filterSpec && denoise_material(qinfo) == material) {
+				// Only enforce a roughness edge stop on smooth/mirror surfaces
+				// so textured rough PBR roughness maps denoise cleanly without speckles.
+				if (roughness >= 0.35 || abs(denoise_roughness(qinfo) - roughness) < 0.25) {
+					vec4 qS = imageLoad(u_filterSpecular[src], q);
+					float phiSsym = max(phiS, sigmaL * max(qS.a, 1e-5));
+					float w2 = wGeom * exp(-abs(lS - denoise_luminance(qS.rgb)) / (phiSsym + 1e-6));
+					sumS += qS.rgb * w2;
+					float ss = qS.a * w2;
+					varS += ss * ss;
+					wS += w2;
+				}
+			}
+			vec4 qI = imageLoad(u_filterIndirect[src], q);
+			if (qI.a >= 0.0) {
+				float w3;
+				if (uninitI) {
+					w3 = wGeom;
+				} else {
+					float phiIsym = max(phiI, sigmaL * max(qI.a, 1e-5));
+					w3 = wGeom * exp(-abs(lI - denoise_luminance(qI.rgb)) / (phiIsym + 1e-6));
+				}
+				sumI += qI.rgb * w3;
+				float si = qI.a * w3;
+				varI += si * si;
+				wI += w3;
+			}
+		}
+	}
+
+	vec4 outD = vec4(sumD / wD, sqrt(max(varD, 0.0)) / wD);
+	vec4 outS = vec4(sumS / wS, sqrt(max(varS, 0.0)) / wS);
+	vec4 outI = wI > 1e-6 ? vec4(sumI / wI, sqrt(max(varI, 0.0)) / wI) : vec4(0.0, 0.0, 0.0, -1.0);
+	imageStore(u_filterDiffuse[dst], p, outD);
+	imageStore(u_filterSpecular[dst], p, outS);
+	imageStore(u_filterIndirect[dst], p, outI);
+
+	if (iteration == 0u && (pc.state.w & RT_DENOISE_FLAG_WRITE_HISTORY) != 0u) {
+		float len = imageLoad(u_histSpecular[cur], p).a;
+		imageStore(u_histDiffuse[cur], p, vec4(outD.rgb, reactiveTime));
+		imageStore(u_histSpecular[cur], p, vec4(outS.rgb, len));
+		float lenI = imageLoad(u_histIndirect[cur], p).a;
+		imageStore(u_histIndirect[cur], p, vec4(outI.rgb, lenI));
+	}
+}

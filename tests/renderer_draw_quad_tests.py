@@ -65,7 +65,7 @@ static void Overflow(int vertices, int indexes) {
     if (tess.numVertexes + vertices > 8 || tess.numIndexes + indexes > 12) RB_EndSurface();
 }
 #define RB_CHECKOVERFLOW Overflow
-enum { SF_TRIANGLES = 42, GLX_DYNAMIC_CATEGORY_MASK_UI = 8, RTX_FRAME_PASS_UI_2D = 12 };
+enum { SF_TRIANGLES = 42, GLX_DYNAMIC_CATEGORY_MASK_UI = 8, VK_FRAME_PASS_UI_2D = 12 };
 static void VBO_Flush() { ++vboFlushes; }
 static void VBO_UnBind() { ++vboUnbinds; }
 static void R_BloomScreen() { ++blooms; }
@@ -187,7 +187,7 @@ class RendererDrawQuadTests(unittest.TestCase):
         elif os.name != 'nt':
             target = ['-m32']
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(prefix='render-quads-', dir=ROOT / '.tmp') as temp:
                 folder = ROOT / 'code' / renderer
                 local = (folder / 'tr_local.h').read_text(encoding='utf-8')
@@ -206,7 +206,7 @@ class RendererDrawQuadTests(unittest.TestCase):
                 self.assertIn('re.DrawQuad = RE_DrawQuad;', (folder / 'tr_init.c').read_text(encoding='utf-8'))
                 config = ('#define USE_VBO 1\n#define USE_FBO 1\n#define EXPECT_UI_NOTES 1\n#define EXPECT_FRAME_NOTES 0\n'
                           if renderer == 'renderer' else
-                          '#define USE_VBO 1\n#define USE_VULKAN 1\n#define EXPECT_UI_NOTES 0\n#define EXPECT_FRAME_NOTES ' + ('1' if renderer == 'rendererrtx' else '0') + '\n')
+                          '#define USE_VBO 1\n#define USE_VULKAN 1\n#define EXPECT_UI_NOTES 0\n#define EXPECT_FRAME_NOTES 1\n')
                 text = config + PRELUDE + '\n'.join(declarations) + HARNESS
                 text += function(cmds, 'void RE_StretchPic(')
                 text += function(surface, 'void RB_AddQuadStamp2(')

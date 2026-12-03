@@ -45,8 +45,8 @@ enum { RT_PART_OPAQUE, RT_PART_MASKED, RT_PART_NOSHADOW_OPAQUE, RT_PART_NOSHADOW
 #define RT_MARK_NOSHADOW 1
 #define RT_MARK_FILTER 2
 typedef enum { RT_OWNER_TRACED, RT_OWNER_BASE_RASTER, RT_OWNER_RASTER } rtOwner_t;
-struct rtxRtPackedVertex_t { float xyz[4]; float normal[4]; float lightmapData[4]; uint32_t materialIndex; };
-struct rtxRtCpuGeometry_t { rtxRtPackedVertex_t *vertices; uint32_t *indices; uint32_t numVertices, numIndices,
+struct vkRtPackedVertex_t { float xyz[4]; float normal[4]; float lightmapData[4]; uint32_t materialIndex; };
+struct vkRtCpuGeometry_t { vkRtPackedVertex_t *vertices; uint32_t *indices; uint32_t numVertices, numIndices,
     indexCapacity; };
 static std::vector<rtOwner_t> owners;
 static std::vector<int> masked;
@@ -55,7 +55,7 @@ static qboolean RT_MaterialMasked( uint32_t m ) { return m < masked.size() && ma
 static int failAlloc, failReserve;
 static void *RT_HostAlloc( int bytes ) { return failAlloc ? NULL : malloc( (size_t)bytes ); }
 static void RT_HostFree( void *p ) { free( p ); }
-static qboolean vk_rt_cpu_geometry_reserve( rtxRtCpuGeometry_t *g, uint32_t v, uint32_t i ) {
+static qboolean vk_rt_cpu_geometry_reserve( vkRtCpuGeometry_t *g, uint32_t v, uint32_t i ) {
     (void)v;
     if ( failReserve ) return qfalse;
     if ( g->numIndices + i > g->indexCapacity ) {
@@ -69,7 +69,7 @@ static struct { uint32_t *partition; byte *partitionCodes; uint32_t partitionCap
 
 CHECKS = r'''
 /* The rule the partition replaced: one walk of every triangle per partition. */
-static void Reference( const rtxRtCpuGeometry_t *g, qboolean world, std::vector<uint32_t> &out, uint32_t counts[6] ) {
+static void Reference( const vkRtCpuGeometry_t *g, qboolean world, std::vector<uint32_t> &out, uint32_t counts[6] ) {
     memset( counts, 0, 6 * sizeof( counts[0] ) );
     out.clear();
     if ( g->numIndices < 3 ) return;
@@ -100,8 +100,8 @@ static void Reference( const rtxRtCpuGeometry_t *g, qboolean world, std::vector<
 static uint32_t seed = 2463534242u;
 static uint32_t Next() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
 
-static void Build( rtxRtCpuGeometry_t &g, uint32_t verts, uint32_t indexes ) {
-    g.vertices = (rtxRtPackedVertex_t *)calloc( verts ? verts : 1, sizeof( rtxRtPackedVertex_t ) );
+static void Build( vkRtCpuGeometry_t &g, uint32_t verts, uint32_t indexes ) {
+    g.vertices = (vkRtPackedVertex_t *)calloc( verts ? verts : 1, sizeof( vkRtPackedVertex_t ) );
     g.numVertices = verts;
     for ( uint32_t v = 0; v < verts; v++ ) {
         g.vertices[v].materialIndex = Next() % 9;            // past the table: raster's
@@ -129,7 +129,7 @@ int main() {
         const uint32_t verts = Next() % 300;
         uint32_t indexes = ( Next() % 400 ) * 3 + ( round % 7 == 0 ? Next() % 3 : 0 );  // ragged now and then
         if ( round % 50 == 0 ) indexes = Next() % 3;                                   // too few to make one
-        rtxRtCpuGeometry_t g = {}, h = {};
+        vkRtCpuGeometry_t g = {}, h = {};
         Build( g, verts, indexes );
         h = g;
         h.indices = (uint32_t *)malloc( g.indexCapacity * sizeof( uint32_t ) );
@@ -156,7 +156,7 @@ int main() {
     // and growth refused
     for ( int refuse = 1; refuse >= 0; refuse-- ) {
         // a hundred traced triangles that all filter: each is written twice
-        rtxRtCpuGeometry_t g = {};
+        vkRtCpuGeometry_t g = {};
         Build( g, 64, 300 );
         for ( uint32_t v = 0; v < g.numVertices; v++ ) {
             g.vertices[v].materialIndex = 0;
@@ -181,7 +181,7 @@ int main() {
     // no scratch to be had: refused, the geometry left as it was
     {
         free( s_rt.partition ); s_rt.partition = NULL; s_rt.partitionCodes = NULL; s_rt.partitionCapacity = 0;
-        rtxRtCpuGeometry_t g = {};
+        vkRtCpuGeometry_t g = {};
         Build( g, 16, 30 );
         uint32_t got[6];
         failAlloc = 1;
@@ -208,7 +208,7 @@ int main() {
 
 class RtxPartitionTests(unittest.TestCase):
     def test_one_judgement_a_triangle_writes_the_old_partitions_exactly(self):
-        backend = (ROOT / 'code/rendererrtx/rt/rt_backend.c').read_text(encoding='utf-8').replace('\r\n', '\n')
+        backend = (ROOT / 'code/renderervk/rt/rt_backend.c').read_text(encoding='utf-8').replace('\r\n', '\n')
         source = HARNESS
         source += section(backend, 'static qboolean RT_EnsurePartitionScratch( uint32_t count )', '\n}\n')
         source += section(backend, '#define RT_PART_CODE_FILTER', '\n')
@@ -216,7 +216,7 @@ class RtxPartitionTests(unittest.TestCase):
         compile_run(self, source + CHECKS)
 
     def test_each_triangle_is_judged_once(self):
-        backend = (ROOT / 'code/rendererrtx/rt/rt_backend.c').read_text(encoding='utf-8').replace('\r\n', '\n')
+        backend = (ROOT / 'code/renderervk/rt/rt_backend.c').read_text(encoding='utf-8').replace('\r\n', '\n')
         partition = section(backend, 'static qboolean RT_PartitionTriangles(', '\n}\n')
         # one walk to judge, one to write: no walk per partition
         self.assertNotIn('for ( pass = 0; pass < RT_WORLD_PARTS; pass++ )', partition)

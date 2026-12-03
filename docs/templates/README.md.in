@@ -43,7 +43,7 @@ the Quake III era. You keep your own copy of the game; ${project_name_short}
 takes the place of the program that runs it, with sharper graphics, 3D sound,
 widescreen support and many small comforts -- and each game still plays the
 way it always did, online and off. One download -- one program, one dedicated
-server and three renderers -- aims to run ten games:
+server and two renderers (`glx` and `vk`, with Vulkan ray tracing built into `vk`) -- aims to run ten games:
 
 - **Quake III Arena**, from its 1999 test versions to 1.32 and ioquake3,
   including playing online with the original 1.29 to 1.32 releases and
@@ -63,16 +63,16 @@ server and three renderers -- aims to run ten games:
 
 | Game | Name to start it | Status |
 | --- | --- | --- |
-| Quake III Arena | `quake3` (`q3`) | **Playable** in the normal download, on Windows and Linux. Plays online with 1.32, ioquake3 and the original 1.29 to 1.31 releases, and plays demos back to 1.11 ([versions](docs/GAMES.md#quake-iii-arena-quake3)). RTX liquid reflections and refraction tested on `q3dm12` ([guide](docs/RTX.md#what-you-will-see)). |
+| Quake III Arena | `quake3` (`q3`) | **Playable** in the normal download, on Windows and Linux. Plays online with 1.32, ioquake3 and the original 1.29 to 1.31 releases, and plays demos back to 1.11 ([versions](docs/GAMES.md#quake-iii-arena-quake3)). Vulkan path-traced liquid reflections and refraction tested on `q3dm12` ([guide](docs/RAYTRACING.md#what-you-will-see)). |
 | Quake Live | `quakelive` (`ql`) | **Playable** in the normal download. The client needs Windows, where Quake Live's own game code runs. |
-| Return to Castle Wolfenstein | `rtcw-sp`, `rtcw-mp` | Experimental; available in every build. Characters cast and receive sun shadows in all three renderers ([shadow notes](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). |
+| Return to Castle Wolfenstein | `rtcw-sp`, `rtcw-mp` | Experimental; available in every build. Characters cast and receive sun shadows in both renderers ([shadow notes](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). |
 | Wolfenstein: Enemy Territory | `wolfet` (`et`) | Experimental: available in every build. Soldiers support dynamic-light and sun shadows ([guide](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). |
 | Star Trek Voyager: Elite Force | `stvef-sp`, `stvef-mp` | Experimental; available in every build; single player on Windows only. |
 | Star Wars Jedi Knight: Jedi Academy | `jka-sp`, `jka-mp` | Experimental and early: available in every build. A multiplayer server runs, the client joins original servers, and local hosting reaches its player menu and restarts with sound enabled. Local siege rounds with a bot now pass player entry on `mp/siege_hoth` and `mp/siege_desert` ([record](docs/fntech3/2026-10-22-jka-g2-surfaces.md)). Single player's own menus run; the campaign, full graphics and complete play are still to come. |
 | Star Wars Jedi Knight II: Jedi Outcast | `jk2-sp`, `jk2-mp` | Experimental and early: available in every build. A multiplayer server runs with tested bot saber combat, a local multiplayer game draws its level, weapon and HUD, and single player's own menus run; client gameplay is still incomplete. |
 | American McGee's Alice | `alice` | Experimental, Windows: available in every build. Characters support dynamic-light shadows and each level's own sun ([guide](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). |
 | Heavy Metal: F.A.K.K.2 | `fakk2` | Experimental, Windows: available in every build. Characters support dynamic-light shadows and each level's own sun ([guide](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). |
-| Medal of Honor: Allied Assault | `mohaa` | Experimental, Windows: available in every build. Characters support dynamic-light shadows and each level's own sun ([guide](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). RTX traces terrain and static map scenery ([details](docs/fntech3/2026-10-11-mohaa-rtx-world.md)). |
+| Medal of Honor: Allied Assault | `mohaa` | Experimental, Windows: available in every build. Characters support dynamic-light shadows and each level's own sun ([guide](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). Vulkan path tracing traces terrain and static map scenery ([details](docs/fntech3/2026-10-11-mohaa-rtx-world.md)). |
 | Quake III Arena IHV Test | `q3-ihv` | Experimental, Windows: available in every build. A server that takes original IHV Test players, and a client that plays the test's demo and joins original IHV servers. |
 | Quake III Arena Q3Test 1.02 to 1.08 | `q3test` | Experimental, Windows: available in every build. |
 
@@ -111,9 +111,10 @@ Workshop features belong to Quake Live alone.
   Lutris, disc installs and the usual game folders, lists every installation
   with its icon, store and folder, and starts the one you click, in the mode
   and with the mod you choose.
-- **Fast, modern hardware rendering** -- three renderers in every game,
-  **GLx**, **Vulkan** and **RTX**, built to make the most of today's graphics
-  cards. RTX ray traces each map with light from its own lamps, sky and sun.
+- **Fast, modern hardware rendering** -- two renderers in every game,
+  **GLx** and **Vulkan**, built to make the most of today's graphics cards.
+  Vulkan includes optional path-traced lighting (`r_rt_mode 1`) that lights
+  each map from its own lamps, sky and sun with zero overhead when off.
 - **Modern visual upgrades** -- optional HDR, smoother edges, sharper
   textures, glow, smooth lights with real shadows, lights for each map's own
   lamps, motion blur, lens flares, softer smoke, livelier water, an underwater
@@ -245,8 +246,8 @@ The [documentation index](docs/README.md) lists everything. The main entries:
   watermarks, map previews and cube maps.
 - [GLx Renderer Guide](docs/GLX.md) for the default renderer and fixing
   picture problems.
-- [RTX Renderer Guide](docs/RTX.md) for ray tracing: what you need, turning it
-  on and tuning it.
+- [Ray Tracing Guide](docs/RAYTRACING.md) for Vulkan path tracing: what you
+  need, turning it on and tuning it.
 - [Entity Editor Guide](docs/ENTITY_EDITOR.md) for editing a map's entities
   in the game and the `.ent` overrides the server loads.
 
@@ -269,7 +270,7 @@ built from the same files by
   preparing a version.
 - [Project mission and contributor rules](AGENTS.md) for the shared-engine
   invariants and non-regression requirements.
-- [RTX Renderer Contract](docs/fnql/RTX_RENDERER.md) for the renderer's module
+- [Vulkan Ray Tracing Contract](docs/fnql/VULKAN_RAYTRACING.md) for the unified Vulkan ray tracer's module
   boundary, conservative defaults, build gates and runtime validation.
 - [FnQL baseline documents](docs/fnql/README.md) for the Quake Live profile's
   engine contracts -- [WebUI](docs/fnql/WEBUI_BACKEND.md),

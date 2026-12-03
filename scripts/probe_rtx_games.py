@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Path-trace each game's content with the RTX renderer, then draw the same
+"""Path-trace each game's content with the Vulkan renderer, then draw the same
 frame with its raster renderer.
 
 For each profile it is given, the probe loads one map with `devmap` in an
 isolated home on a private desktop (windowed, no keyboard or mouse input).
 Once the player is in view it freezes the game clock with `timescale 0`,
-restarts the renderer, lets the path tracer (`rtx_rt_mode 2`) accumulate, and
+restarts the renderer, lets the path tracer (`r_rt_mode 1`) accumulate, and
 writes the engine's own `screenshotPNG`; then it restarts the renderer in
-raster mode (`rtx_rt_mode 0; vid_restart`) and captures the same frozen frame.
+raster mode (`r_rt_mode 0; vid_restart`) and captures the same frozen frame.
 Both captures follow a restart because a restart reloads the client game,
 which rebuilds its scene from the frozen clock: RTCW's restarts its flickering
 lights dark until the clock moves, so a frame taken before a restart and one
@@ -44,9 +44,9 @@ from windows_private_process import WindowsPrivateProcess
 
 ERRORS = re.compile(r'^.*(?:ERROR:|Sys_Error|fatal crashed|recursive error|Server crashed).*$', re.M | re.I)
 VALIDATION = re.compile(r'^.*Vulkan validation.*$', re.M)
-GATE = re.compile(r'RTX capability gate: requested=\w+ \((\d+)\), active=\w+ \((\d+)\), require=(\d+), backend=(\w+)')
-TRACING = re.compile(r'RTX RT primary dispatch validation: .*tracing=(\w+)')
-TIMING = re.compile(r'^RTX RT timing: .*$', re.M)
+GATE = re.compile(r'Vulkan RT capability gate: requested=\w+ \((\d+)\), active=\w+ \((\d+)\), require=(\d+), backend=(\w+)')
+TRACING = re.compile(r'Vulkan RT primary dispatch validation: .*tracing=(\w+)')
+TIMING = re.compile(r'^Vulkan RT timing: .*$', re.M)
 
 # How each profile reaches a view of the world, and gets it back once the
 # raster restart has reloaded the cgame. RTCW MP opens its limbo menu on
@@ -124,19 +124,19 @@ def probe(client, profile, installation, output, args):
         # demo is frozen leaves it on its loading screen)
         action = (f'wait {args.demo_advance}; cl_freezeDemo 1; timescale 0; {extra}wait {args.accumulate}; '
                   'screenshotPNG rt; '
-                  f'wait 3; rtx_rt_mode 0; vid_restart; wait {args.settle}; screenshotPNG raster; wait 5; quit')
+                  f'wait 3; r_rt_mode 0; vid_restart; wait {args.settle}; screenshotPNG raster; wait 5; quit')
     else:
         rejoin = spec['rejoin']
         if (args.map.get(profile) or spec['map'])[0] in spec.get('limbo', ()):
             rejoin += 'openlimbomenu; wait 30; '
         action = (spec['join'] + spec.get('freeze', 'timescale 0; ') + 'vid_restart; wait 30; ' + rejoin +
                   f'{extra}wait {args.accumulate}; screenshotPNG rt; wait 3; '
-                  'rtx_rt_mode 0; vid_restart; wait 30; ' + rejoin +
+                  'r_rt_mode 0; vid_restart; wait 30; ' + rejoin +
                   f'wait {args.settle}; screenshotPNG raster; wait 5; quit')
     values = dict(developer='0', sv_autoRecordDemos='0', cl_autoRecordDemos='0', cl_allowDownload='0',
                   com_introplayed='1', com_maxfps='60', com_maxfpsUnfocused='60', com_maxfpsMinimized='60',
                   con_notifytime='-1', cg_lagometer='0', cg_drawFPS='0', sv_pure='0',
-                  rtx_rt_perf_timing='1', rtx_rt_perf_interval='100', activeAction=action)
+                  r_rt_perf_timing='1', r_rt_perf_interval='100', activeAction=action)
     for number in range(1, 6):
         values[f'sv_master{number}'] = ''
     for item in args.set:
@@ -151,8 +151,8 @@ def probe(client, profile, installation, output, args):
                    fs_game='', r_fullscreen='0', r_mode='-1', r_customWidth=str(args.width),
                    r_customHeight=str(args.height), in_mouse='0', in_joystick='0', in_nograb='1',
                    s_initsound='0', com_steamIntegration='0', fs_skipWorkshop='1', cl_webuiEnable='0',
-                   cl_renderer='rtx', logfile='2', net_ip='127.0.0.1', net_port='0', net_ip6='::1',
-                   net_port6='0', rtx_rt_mode='2', rtx_rt_require='1', rtx_debug_vk_validation='1',
+                   cl_renderer='vk', logfile='2', net_ip='127.0.0.1', net_port='0', net_ip6='::1',
+                   net_port6='0', r_rt_mode='1', r_rt_require='1', r_vk_debug_validation='1',
                    com_recommendedSet='1', **spec['startup'])
     for item in args.startup:
         name, _, value = item.partition('=')
@@ -193,7 +193,7 @@ def probe(client, profile, installation, output, args):
                   gates=[dict(requested=int(g[0]), active=int(g[1]), require=int(g[2]), backend=g[3])
                          for g in GATE.findall(text)],
                   tracing=TRACING.findall(text), timing=TIMING.findall(text)[-3:],
-                  rtLines=[line for line in text.splitlines() if line.startswith('RTX RT: ')][:8],
+                  rtLines=[line for line in text.splitlines() if line.startswith('Vulkan RT: ')][:8],
                   screenshots={})
     for name in ('rt', 'raster'):
         capture = next(home.rglob(f'{name}.png'), None)
@@ -223,7 +223,7 @@ def main():
                         help='play this demo file (copied into the isolated home) instead of loading a map')
     parser.add_argument('--demo-advance', type=int, default=120, help='frames a demo plays before it freezes')
     parser.add_argument('--command', action='append', default=[],
-                        help='console command run once the view freezes (rtx_rt_pick, rtx_rt_lightinfo ...)')
+                        help='console command run once the view freezes (r_rt_pick, r_rt_lightinfo ...)')
     parser.add_argument('--startup', action='append', default=[], metavar='NAME=VALUE',
                         help='set on the command line (latched renderer variables)')
     parser.add_argument('--set', action='append', default=[], metavar='NAME=VALUE',
@@ -262,10 +262,10 @@ def main():
                   commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
                   worktreeDirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT)),
                   client=str(client), clientSha256=sha(client),
-                  renderer=str(client.parent / 'fnql_rtx_x86.dll'), results=[])
-    renderer = client.parent / 'fnql_rtx_x86.dll'
+                  renderer=str(client.parent / 'fnql_vk_x86.dll'), results=[])
+    renderer = client.parent / 'fnql_vk_x86.dll'
     if not renderer.exists():
-        renderer = client.parent / 'fnql_rtx_x86_64.dll'
+        renderer = client.parent / 'fnql_vk_x86_64.dll'
     report['renderer'] = str(renderer)
     report['rendererSha256'] = sha(renderer) if renderer.exists() else None
     for profile, installation in games:

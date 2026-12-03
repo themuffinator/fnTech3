@@ -818,7 +818,9 @@ static void RB_FogPass( qboolean rebindIndex ) {
 		vk_bind_index();
 	}
 	VK_SetFogParams( &uniform, &fog_stage );
-	VK_PushUniform( &uniform );
+	if ( VK_PushUniform( &uniform ) == ~0U ) {
+		return;
+	}
 	{
 		vk_material_t material;
 
@@ -1327,6 +1329,7 @@ static qboolean RB_DepthFadeActive( const shaderStage_t *pStage )
 static void RB_SetDepthFade( const shaderStage_t *pStage, vk_material_t *material, qboolean *pushUniform )
 {
 	const byte scaleAndBias = r_depthFadeScaleAndBias[tess.shader->dfType];
+	float zNear;
 	float zFar;
 	int i;
 
@@ -1340,8 +1343,16 @@ static void RB_SetDepthFade( const shaderStage_t *pStage, vk_material_t *materia
 		return;
 	}
 
+	zNear = r_znear ? r_znear->value : 4.0f;
 	zFar = backEnd.viewParms.zFar;
-	uniform.depthFadeInfo[0] = zFar / r_znear->value;
+	if ( zNear <= 0.0f || zFar <= zNear ) {
+		Com_Memset( uniform.depthFadeInfo, 0, sizeof( uniform.depthFadeInfo ) );
+		vk_material_set_descriptor( material, VK_DESC_DEPTH_FADE, vk.depth_fade_descriptor );
+		*pushUniform = qtrue;
+		return;
+	}
+
+	uniform.depthFadeInfo[0] = zFar / zNear;
 	uniform.depthFadeInfo[1] = zFar;
 	uniform.depthFadeInfo[2] = tess.shader->dfInvDist;
 	uniform.depthFadeInfo[3] = tess.shader->dfBias;
@@ -1373,6 +1384,7 @@ static uint32_t VK_ShadowCasterPipeline( uint32_t pipeline )
 		CT_TWO_SIDED : tess.shadowCasterCullType;
 	if ( tess.csmCasterPass ) {
 		def.state_bits &= ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+		def.depth_only = qtrue;
 		def.fog_stage = 0;
 		def.depth_fade = 0;
 	}
@@ -1461,6 +1473,47 @@ static qboolean VK_JKATintPipeline( uint32_t pipeline, const shaderStage_t *pSta
 	return qtrue;
 }
 
+#ifdef USE_VULKAN_RT
+/* Opaque coverage needs only position. Alpha-tested coverage uses the original
+ * stage expression (including animated UVs/entity alpha) with colour masked;
+ * a sprite depthFragment pipeline is unsuitable because it changes depth. */
+static qboolean VK_RTDepthOpaque( void )
+{
+	int stage;
+	for ( stage = 0; stage < MAX_SHADER_STAGES && tess.xstages[stage]; ++stage ) {
+		const shaderStage_t *s = tess.xstages[stage];
+		Vk_Pipeline_Def def;
+		if ( !( s->stateBits & GLS_DEPTHMASK_TRUE ) ||
+			( s->stateBits & ( GLS_ATEST_BITS | GLS_ALICE_ATEST_BITS | GLS_DEPTHFUNC_EQUAL ) ) ||
+			RB_AliceSkipStage( s ) ) continue;
+		Com_Memset( &def, 0, sizeof( def ) );
+		def.shader_type = TYPE_COLOR_WHITE;
+		def.state_bits = s->stateBits & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+		def.face_culling = tess.shader->cullType;
+		def.polygon_offset = tess.shader->polygonOffset;
+		def.mirror = R_ViewPassIsMirror( &backEnd.viewParms );
+		def.depth_only = qtrue;
+		vk_bind_pipeline( vk_find_pipeline_ext( 0, &def, qfalse ) );
+		vk_bind_index();
+		vk_bind_geometry( TESS_XYZ );
+		vk_draw_geometry( tess.depthRange, qtrue );
+		return qtrue;
+	}
+	return qfalse;
+}
+
+static uint32_t VK_RTDepthPipeline( uint32_t pipeline )
+{
+	Vk_Pipeline_Def def;
+	vk_get_pipeline_def( pipeline, &def );
+	def.state_bits &= ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+	def.depth_only = qtrue;
+	def.fog_stage = 0;
+	def.depth_fade = 0;
+	return vk_find_pipeline_ext( 0, &def, qfalse );
+}
+#endif
+
 static void RB_IterateStagesGeneric( const shaderCommands_t *input, qboolean fogCollapse )
 #else
 static void RB_IterateStagesGeneric( const shaderCommands_t *input )
@@ -1510,6 +1563,10 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 		// Alice's per-draw skips; the stage adds no tessellation flags
 		if ( RB_AliceSkipStage( pStage ) )
 			continue;
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+		if ( tess.rtDepthOnly && !( pStage->stateBits & GLS_DEPTHMASK_TRUE ) )
+			continue;
+#endif
 
 #ifdef USE_VBO
 		tess.vboStage = stage;
@@ -1577,7 +1634,10 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 
 			if ( pushUniform ) {
 				pushUniform = qfalse;
-				VK_PushUniform( &uniform );
+				if ( VK_PushUniform( &uniform ) == ~0U ) {
+					GL_SelectTexture( 0 );
+					return;
+				}
 			}
 
 			GL_SelectTexture( 0 );
@@ -1603,12 +1663,20 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 #ifdef USE_PMLIGHT
 			pipeline = VK_ShadowCasterPipeline( pipeline );
 #endif
+#ifdef USE_VULKAN_RT
+			if ( tess.rtDepthOnly ) {
+				pipeline = VK_RTDepthPipeline( pipeline );
+			}
+#endif
 
 			vk_bind_pipeline( pipeline );
 			vk_bind_geometry( tess_flags );
 			vk_draw_geometry( tess.depthRange, qtrue );
 
 			if ( pStage->depthFragment && !forced
+#ifdef USE_VULKAN_RT
+				&& !tess.rtDepthOnly
+#endif
 #ifdef USE_PMLIGHT
 				&& !tess.csmCasterPass
 #endif
@@ -1676,7 +1744,9 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 
 #ifdef USE_VULKAN
 	if ( pushUniform ) {
-		VK_PushUniform( &uniform );
+		if ( VK_PushUniform( &uniform ) == ~0U ) {
+			return;
+		}
 	}
 	if ( tess_flags ) // fog-only shaders?
 		vk_bind_geometry( tess_flags );
@@ -1699,6 +1769,7 @@ void VK_SetFogParams( vkUniform_t *uniformData, int *fogStage )
 		} else {
 			uniformData->fogEyeT[1] = 1.0; // fog eye in
 		}
+		uniformData->fogEyeT[2] = r_fogMode && r_fogMode->integer ? 1.0f : 0.0f;
 		// fragment data
 		Vector4Copy( fp->fogColor, uniformData->fogColor );
 		*fogStage = 1;
@@ -1918,15 +1989,42 @@ static void VK_SetLightParams( vkUniform_t *uniformData, const dlight_t *dl ) {
 
 
 uint32_t VK_PushUniform( const vkUniform_t *uniformData ) {
-	const uint32_t offset = vk.cmd->uniform_read_offset = PAD( vk.cmd->vertex_buffer_offset, vk.uniform_alignment );
+	VkDeviceSize aligned_offset;
+	VkDeviceSize end_offset;
+	uint32_t offset;
 
-	if ( offset + vk.uniform_item_size > vk.geometry_buffer_size )
+	/* Vulkan dynamic offsets and the shared geometry allocators use 32-bit
+	 * offsets. Reject before alignment arithmetic can wrap, and leave the
+	 * previous uniform and descriptor bindings intact on every failure. */
+	if ( vk.geometry_buffer_size_new ||
+		vk.cmd->vertex_buffer_offset > UINT32_MAX ||
+		vk.uniform_alignment == 0 ||
+		( vk.uniform_alignment & ( vk.uniform_alignment - 1 ) ) != 0 ||
+		vk.uniform_item_size < sizeof( *uniformData ) ) {
 		return ~0U;
+	}
 
-	// push uniform
+	aligned_offset = ( vk.cmd->vertex_buffer_offset + (VkDeviceSize)vk.uniform_alignment - 1 )
+		& ~( (VkDeviceSize)vk.uniform_alignment - 1 );
+	end_offset = aligned_offset + (VkDeviceSize)vk.uniform_item_size;
+	if ( aligned_offset > UINT32_MAX || end_offset > UINT32_MAX ) {
+		return ~0U;
+	}
+
+	if ( end_offset > vk.geometry_buffer_size ) {
+		/* VBO draws can exhaust only uniform storage, so no later vertex
+		 * upload is guaranteed to schedule the usual end-of-frame resize. */
+		vk.geometry_buffer_size_new = MAX( end_offset,
+			MIN( vk.geometry_buffer_size * 2, (VkDeviceSize)UINT32_MAX ) );
+		return ~0U;
+	}
+
+	offset = (uint32_t)aligned_offset;
 	Com_Memcpy( vk.cmd->vertex_buffer_ptr + offset, uniformData, sizeof( *uniformData ) );
-	vk.cmd->vertex_buffer_offset = offset + vk.uniform_item_size;
+	vk.cmd->vertex_buffer_offset = end_offset;
+	vk.cmd->uniform_read_offset = offset;
 
+	vk_reset_descriptor( VK_DESC_UNIFORM );
 	vk_update_descriptor( VK_DESC_UNIFORM, vk.cmd->uniform_descriptor );
 	vk_update_descriptor_offset( VK_DESC_UNIFORM, vk.cmd->uniform_read_offset );
 
@@ -2183,7 +2281,8 @@ static qboolean VK_LiquidEffectActive( const shaderCommands_t *input )
 		R_LiquidViewportCoversTarget( backEnd.viewParms.viewportX,
 			backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
 			backEnd.viewParms.viewportHeight, glConfig.vidWidth, glConfig.vidHeight ) &&
-		vk.renderPassIndex == RENDER_PASS_MAIN &&
+		( vk.renderPassIndex == RENDER_PASS_MAIN ||
+			vk.renderPassIndex == RENDER_PASS_POST_BLOOM ) &&
 		!( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) &&
 		!backEnd.screenshotCubeActive && !backEnd.screenshotCubeFrontPending &&
 		!R_ViewPassIsPortal( &backEnd.viewParms ) && !glConfig.stereoEnabled ? qtrue : qfalse;
@@ -2351,7 +2450,11 @@ static void VK_DrawEntityRefraction( void )
 		return;
 	}
 #endif
-	if ( RB_JKAShadowPass() || !RB_EntityRefractionReady()) {
+	if ( RB_JKAShadowPass() || !RB_EntityRefractionReady()
+#ifdef USE_VULKAN_RT
+		|| tess.rtDepthOnly || tess.rtFogOnly
+#endif
+	) {
 		return;
 	}
 	RB_DeformTessGeometry();
@@ -2395,6 +2498,22 @@ void RB_StageIteratorGeneric( void )
 			return;
 		}
 		VK_LightingPass();
+		return;
+	}
+#endif
+
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	if ( tess.rtDepthOnly ) {
+		if ( !VK_RTDepthOpaque() ) RB_IterateStagesGeneric( &tess, qfalse );
+		return;
+	}
+	if ( tess.rtFogOnly ) {
+		// the path tracer drew the stages; blend only the fog over them
+		if ( tess.fogNum && tess.shader->fogPass ) {
+			vk_bind_index();
+			vk_bind_geometry( TESS_XYZ );
+			RB_FogPass( qfalse );
+		}
 		return;
 	}
 #endif
@@ -2668,7 +2787,10 @@ void RB_EndSurface( void ) {
 	else
 #endif
 	tess.shader->optimalStageIteratorFunc();
-	RB_CelOutlineTessEnd();
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	if ( !tess.rtDepthOnly )
+#endif
+		RB_CelOutlineTessEnd();
 
 	//
 	// draw debugging stuff

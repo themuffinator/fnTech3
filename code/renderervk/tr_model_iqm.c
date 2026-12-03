@@ -444,6 +444,17 @@ qboolean R_LoadIQM( model_t *mod, void *buffer, int filesize, const char *mod_na
 			if( header->num_joints ) {
 				for( j = 0; j < mesh->num_vertexes; j++ ) {
 					int vtx = mesh->first_vertex + j;
+					int b;
+
+					for ( b = 0; b < 4; b++ ) {
+						const float weight = ( vertexArrayFormat[IQM_BLENDWEIGHTS] == IQM_FLOAT ) ?
+							blendWeights.f[4*vtx + b] : (float)blendWeights.b[4*vtx + b];
+						if ( weight > 0.0f && blendIndexes[4*vtx + b] >= header->num_joints ) {
+							ri.Printf( PRINT_WARNING, "R_LoadIQM: %s has out-of-range blend index %u (joints=%u).\n",
+								mod_name, (unsigned)blendIndexes[4*vtx + b], (unsigned)header->num_joints );
+							return qfalse;
+						}
+					}
 
 					for( k = 0; k < j; k++ ) {
 						int influence = mesh->first_vertex + k;

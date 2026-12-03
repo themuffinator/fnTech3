@@ -12,7 +12,7 @@ from compiler_support import compiler_target_args
 from mesh_tag_tests import function
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 RECORD = ROOT/'docs/fntech3/2026-09-18-wolfet-map-load.md'
 sys.path.insert(0, str(ROOT/'scripts'))
 

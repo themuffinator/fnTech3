@@ -161,7 +161,7 @@ class AliceSavegameSourceTests(unittest.TestCase):
     def test_the_renderers_take_the_saveshot_from_the_frame(self):
         self.assertIn('void (*CaptureAliceSaveshot)( byte *rgb, int width, int height, qboolean *done );',
                       read('code/renderercommon/tr_public.h'))
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             init = read(f'code/{renderer}/tr_init.c')
             self.assertIn('#include "../compat/alice_saveshot.h"', init)
             self.assertIn('re.CaptureAliceSaveshot = RE_CaptureAliceSaveshot;', init)

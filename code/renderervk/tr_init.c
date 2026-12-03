@@ -103,6 +103,7 @@ cvar_t	*r_neatsky;
 cvar_t	*r_drawSun;
 cvar_t	*r_dynamiclight;
 cvar_t	*r_depthFade;
+cvar_t	*r_fogMode;
 cvar_t	*r_globalFog;
 cvar_t	*r_globalFogStrength;
 cvar_t	*r_underwater;
@@ -315,11 +316,65 @@ cvar_t	*r_debugSort;
 cvar_t	*r_printShaders;
 cvar_t	*r_saveFontData;
 
+cvar_t	*r_vk_debug_framegraph;
+cvar_t	*r_vk_debug_lifetime;
+cvar_t	*r_vk_debug_markers;
+cvar_t	*r_vk_debug_validation;
+#ifdef USE_VULKAN_RT
+cvar_t	*r_rt_caps_report;
+cvar_t	*r_rt_mode;
+cvar_t	*r_rt_require;
+cvar_t	*r_rt_backend;
+cvar_t	*r_rt_debug_visualizer;
+cvar_t	*r_rt_debug_light;
+cvar_t	*r_rt_debug_light_mode;
+cvar_t	*r_rt_debug_as_stats;
+cvar_t	*r_rt_perf_timing;
+cvar_t	*r_rt_perf_interval;
+cvar_t	*r_rt_async_overlap;
+cvar_t	*r_rt_texture_stream_budget_mb;
+cvar_t	*r_rt_ui_passthrough;
+cvar_t	*r_rt_iqm_skinning;
+cvar_t	*r_rt_emissive_scale;
+cvar_t	*r_rt_emissive_light;
+cvar_t	*r_rt_animated_lights;
+cvar_t	*r_rt_camera;
+cvar_t	*r_rt_exposure;
+cvar_t	*r_rt_exposure_bias;
+cvar_t	*r_rt_exposure_speed;
+cvar_t	*r_rt_tonemap_range;
+cvar_t	*r_rt_tonemap_curve;
+cvar_t	*r_rt_checkerboard;
+cvar_t	*r_rt_indirect_divisor;
+cvar_t	*r_rt_frame_budget_ms;
+cvar_t	*r_rt_low_latency;
+cvar_t	*r_rt_device_local;
+cvar_t	*r_rt_light_reuse;
+cvar_t	*r_rt_test_caster;
+cvar_t	*r_rt_test_fail_trace;
+cvar_t	*r_rt_lighting;
+cvar_t	*r_rt_bounces;
+cvar_t	*r_rt_patch_shadows;
+cvar_t	*r_rt_material_maps;
+cvar_t	*r_rt_liquids;
+cvar_t	*r_rt_accumulate;
+cvar_t	*r_rt_specular;
+cvar_t	*r_rt_mis;
+cvar_t	*r_rt_parallax;
+cvar_t	*r_rt_dlight_scale;
+cvar_t	*r_rt_denoise;
+cvar_t	*r_rt_denoise_iterations;
+cvar_t	*r_rt_indirect_strength;
+cvar_t	*r_rt_sky_intensity;
+cvar_t	*r_rt_sun_intensity;
+#endif
+
 cvar_t	*r_marksOnTriangleMeshes;
 
 cvar_t	*r_aviMotionJpegQuality;
 cvar_t	*r_screenshotJpegQuality;
 cvar_t	*r_screenshotNameFormat;
+cvar_t	*r_screenshotCaptureMode;
 cvar_t	*r_screenshotWriteViewpos;
 cvar_t	*r_screenshotWatermark;
 cvar_t	*r_screenshotWatermarkAlignment;
@@ -863,7 +918,10 @@ static byte *RB_ReadPixels(int x, int y, int width, int height, size_t *offset, 
 	buffer = ri.Hunk_AllocateTempMemory(width * height * 4 + *offset + bufAlign - 1);
 	bufstart = PADP((intptr_t) buffer + *offset, bufAlign);
 
-	vk_read_pixels( bufstart, x, y, width, height );
+	if ( !vk_read_pixels( bufstart, x, y, width, height ) ) {
+		ri.Hunk_FreeTempMemory( buffer );
+		return NULL;
+	}
 
 	*offset = bufstart - buffer;
 	*padlen = PAD(linelen, packAlign) - linelen;
@@ -1174,10 +1232,59 @@ static void R_ViewAxisToAngles( vec3_t axis[3], vec3_t angles )
 	angles[ROLL] = atan2( dotUp, dotLeft ) * 180.0f / M_PI;
 }
 
+typedef enum {
+	SCREENSHOT_CAPTURE_SDR_SRGB = 0,
+	SCREENSHOT_CAPTURE_HDR_SCENE_LINEAR = 1,
+	SCREENSHOT_CAPTURE_HDR_OUTPUT = 2
+} screenshotCaptureMode_t;
+
+static screenshotCaptureMode_t R_ScreenshotCaptureMode( void )
+{
+	int mode = r_screenshotCaptureMode ? r_screenshotCaptureMode->integer :
+		SCREENSHOT_CAPTURE_SDR_SRGB;
+
+	if ( mode < SCREENSHOT_CAPTURE_SDR_SRGB ||
+		mode > SCREENSHOT_CAPTURE_HDR_OUTPUT ) {
+		mode = SCREENSHOT_CAPTURE_SDR_SRGB;
+	}
+	return (screenshotCaptureMode_t)mode;
+}
+
+static const char *R_ScreenshotCaptureModeName( void )
+{
+	switch ( R_ScreenshotCaptureMode() ) {
+		case SCREENSHOT_CAPTURE_HDR_SCENE_LINEAR:
+			return "hdr-scene-linear";
+		case SCREENSHOT_CAPTURE_HDR_OUTPUT:
+			return "hdr-output";
+		case SCREENSHOT_CAPTURE_SDR_SRGB:
+		default:
+			return "sdr-srgb";
+	}
+}
+
+static const char *R_ScreenshotCaptureColorSpaceName( void )
+{
+	// All current Vulkan encoders consume the post-output SDR byte target.
+	return "sdr-srgb";
+}
+
+static void R_WarnExplicitHdrScreenshotCapture( void )
+{
+	if ( R_ScreenshotCaptureMode() == SCREENSHOT_CAPTURE_SDR_SRGB ) {
+		return;
+	}
+
+	ri.Printf( PRINT_WARNING,
+		"WARNING: r_screenshotCaptureMode %s currently writes SDR sRGB "
+		"screenshots; HDR export requires a future explicit capture path.\n",
+		R_ScreenshotCaptureModeName() );
+}
+
 static void R_WriteScreenshotViewpos( const char *imageFileName, const vec3_t origin, vec3_t axis[3] )
 {
 	char textName[MAX_OSPATH];
-	char text[512];
+	char text[768];
 	char mapName[MAX_QPATH];
 	vec3_t angles;
 	int len;
@@ -1198,10 +1305,14 @@ static void R_WriteScreenshotViewpos( const char *imageFileName, const vec3_t or
 	R_ViewAxisToAngles( axis, angles );
 
 	len = Com_sprintf( text, sizeof( text ),
-		"map %s\norigin %.3f %.3f %.3f\nangles %.3f %.3f %.3f\nsetviewpos %.3f %.3f %.3f %.3f %.3f %.3f\n",
+		"map %s\norigin %.3f %.3f %.3f\nangles %.3f %.3f %.3f\n"
+		"captureMode %s\ncaptureColorSpace %s\n"
+		"setviewpos %.3f %.3f %.3f %.3f %.3f %.3f\n",
 		mapName,
 		origin[0], origin[1], origin[2],
 		angles[0], angles[1], angles[2],
+		R_ScreenshotCaptureModeName(),
+		R_ScreenshotCaptureColorSpaceName(),
 		origin[0], origin[1], origin[2], angles[0], angles[1], angles[2] );
 
 	ri.FS_WriteFile( textName, text, len );
@@ -1334,13 +1445,17 @@ static qboolean R_ExpandScreenshotPattern( char *out, int outSize, const char *p
 RB_TakeScreenshotPNG
 ==================
 */
-void RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *fileName )
+qboolean RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *fileName )
 {
 	byte *buffer;
 	size_t offset = 0, memcount;
 	int padlen;
 
 	buffer = RB_ReadPixels( x, y, width, height, &offset, &padlen, 0 );
+	if ( !buffer ) {
+		ri.Printf( PRINT_WARNING, "WARNING: %s was not written: the frame could not be read back.\n", fileName );
+		return qfalse;
+	}
 	memcount = ( width * 3 + padlen ) * height;
 
 	R_GammaCorrect( buffer + offset, memcount );
@@ -1349,6 +1464,7 @@ void RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *file
 	R_SavePNG( fileName, width, height, buffer + offset, padlen );
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 	ri.Hunk_FreeTempMemory( buffer );
+	return qtrue;
 }
 
 
@@ -1357,7 +1473,7 @@ void RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *file
 RB_TakeScreenshot
 ==================
 */
-void RB_TakeScreenshot( int x, int y, int width, int height, const char *fileName )
+qboolean RB_TakeScreenshot( int x, int y, int width, int height, const char *fileName )
 {
 	const int header_size = 18;
 	byte *allbuf, *buffer;
@@ -1369,6 +1485,10 @@ void RB_TakeScreenshot( int x, int y, int width, int height, const char *fileNam
 
 	offset = header_size;
 	allbuf = RB_ReadPixels( x, y, width, height, &offset, &padlen, 0 );
+	if ( !allbuf ) {
+		ri.Printf( PRINT_WARNING, "WARNING: %s was not written: the frame could not be read back.\n", fileName );
+		return qfalse;
+	}
 	buffer = allbuf + offset - header_size;
 
 	Com_Memset( buffer, 0, header_size );
@@ -1413,6 +1533,7 @@ void RB_TakeScreenshot( int x, int y, int width, int height, const char *fileNam
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 
 	ri.Hunk_FreeTempMemory( allbuf );
+	return qtrue;
 }
 
 
@@ -1421,13 +1542,17 @@ void RB_TakeScreenshot( int x, int y, int width, int height, const char *fileNam
 RB_TakeScreenshotJPEG
 ==================
 */
-void RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char *fileName )
+qboolean RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char *fileName )
 {
 	byte *buffer;
 	size_t offset = 0, memcount;
 	int padlen;
 
 	buffer = RB_ReadPixels(x, y, width, height, &offset, &padlen, 0);
+	if ( !buffer ) {
+		ri.Printf( PRINT_WARNING, "WARNING: %s was not written: the frame could not be read back.\n", fileName );
+		return qfalse;
+	}
 	memcount = (width * 3 + padlen) * height;
 
 	// gamma correction
@@ -1437,6 +1562,7 @@ void RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char *fil
 	ri.CL_SaveJPG( fileName, r_screenshotJpegQuality->integer, width, height, buffer + offset, padlen );
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 	ri.Hunk_FreeTempMemory( buffer );
+	return qtrue;
 }
 
 
@@ -1485,7 +1611,7 @@ static void FillBMPHeader( byte *buffer, int width, int height, int memcount, in
 RB_TakeScreenshotBMP
 ==================
 */
-void RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *fileName, int clipboardOnly )
+qboolean RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *fileName, int clipboardOnly )
 {
 	byte *allbuf;
 	byte *buffer; // destination buffer
@@ -1501,6 +1627,11 @@ void RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *file
 	offset = header_size;
 
 	allbuf = RB_ReadPixels( x, y, width, height, &offset, &padlen, 4 );
+	if ( !allbuf ) {
+		ri.Printf( PRINT_WARNING, "WARNING: %s was not written: the frame could not be read back.\n",
+			clipboardOnly ? "clipboard bitmap" : fileName );
+		return qfalse;
+	}
 	buffer = allbuf + offset;
 
 	// scanline length
@@ -1562,6 +1693,7 @@ void RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *file
 	}
 
 	ri.Hunk_FreeTempMemory( allbuf );
+	return qtrue;
 }
 
 void RB_SaveCubemapScreenshot( byte *rgb, int width, int height, int format,
@@ -2210,6 +2342,8 @@ static void R_ScreenShot_f( void ) {
 		ext = "png";
 	}
 
+	R_WarnExplicitHdrScreenshotCapture();
+
 	if ( !Q_stricmp( ri.Cmd_Argv( 1 ), "levelshot" ) ) {
 		if ( argc != 2 ) {
 			ri.Printf( PRINT_ALL, "usage: %s levelshot\n", ri.Cmd_Argv( 0 ) );
@@ -2335,7 +2469,9 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 	cBuf = PADP(cmd->captureBuffer, packAlign);
 
 #ifdef USE_VULKAN
-	vk_read_pixels( cBuf, 0, 0, cmd->width, cmd->height );
+	if ( !vk_read_pixels( cBuf, 0, 0, cmd->width, cmd->height ) ) {
+		return (const void *)( cmd + 1 );
+	}
 #else
 	qglReadPixels(0, 0, cmd->width, cmd->height, GL_RGB, GL_UNSIGNED_BYTE, cBuf);
 #endif
@@ -2760,6 +2896,29 @@ static void VkInfo_f( void )
 			vbo_stats->packet_overflows ? " (packet overflow)" : "" );
 	}
 #endif
+#ifdef USE_VULKAN_RT
+	{
+		const char *yn[2] = { "no", "yes" };
+		ri.Printf(PRINT_ALL, "RT capabilities: swapchain=%s, debugMarkers=%s, descriptorIndexing=%s, bufferDeviceAddress=%s\n",
+			yn[ vk.caps.swapchain ? 1 : 0 ],
+			yn[ vk.caps.debugMarkers ? 1 : 0 ],
+			yn[ vk.caps.descriptorIndexing ? 1 : 0 ],
+			yn[ vk.caps.bufferDeviceAddress ? 1 : 0 ] );
+		ri.Printf(PRINT_ALL, "RT capabilities: timelineSemaphore=%s, memoryModel=%s, deferredHostOps=%s\n",
+			yn[ vk.caps.timelineSemaphore ? 1 : 0 ],
+			yn[ vk.caps.vulkanMemoryModel ? 1 : 0 ],
+			yn[ vk.caps.deferredHostOperations ? 1 : 0 ] );
+		ri.Printf(PRINT_ALL, "RT capabilities: accelerationStructure=%s, rayQuery=%s, rayTracingPipeline=%s\n",
+			yn[ vk.caps.accelerationStructure ? 1 : 0 ],
+			yn[ vk.caps.rayQuery ? 1 : 0 ],
+			yn[ vk.caps.rayTracingPipeline ? 1 : 0 ] );
+		ri.Printf(PRINT_ALL, "r_rt_mode: requested=%d active=%d require=%d backend=%d\n",
+			vk.caps.requestedRtMode,
+			vk.caps.activeRtMode,
+			( r_rt_require && r_rt_require->integer ) ? 1 : 0,
+			vk.caps.rtBackend );
+	}
+#endif
 }
 #endif
 
@@ -2810,6 +2969,10 @@ static void R_Register( void )
 	ri.Cmd_AddCommand( "r_staticLightReload", R_StaticMapLightsReload_f );
 #ifdef USE_VULKAN
 	ri.Cmd_AddCommand( "vkinfo", VkInfo_f );
+#ifdef USE_VULKAN_RT
+	ri.Cmd_AddCommand( "r_rt_lightinfo", vk_rt_lightinfo_f );
+	ri.Cmd_AddCommand( "r_rt_pick", vk_rt_pick_f );
+#endif
 #endif
 
 	//
@@ -3005,6 +3168,10 @@ static void R_Register( void )
 	r_depthFade = ri.Cvar_Get( "r_depthFade", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );
 	ri.Cvar_CheckRange( r_depthFade, "0", "1", CV_INTEGER );
 	ri.Cvar_SetDescription( r_depthFade, "Softens intersections between translucent particles and world geometry." );
+	r_fogMode = ri.Cvar_Get( "r_fogMode", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_fogMode, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_fogMode, "Fog evaluation mode: 0 legacy 256x32 lookup, 1 full-precision analytic. Applies immediately." );
+	ri.Cvar_SetGroup( r_fogMode, CVG_RENDERER );
 	r_globalFog = ri.Cvar_Get( "r_globalFog", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
 	ri.Cvar_CheckRange( r_globalFog, "0", "1", CV_INTEGER );
 	ri.Cvar_SetDescription( r_globalFog, "Enable optional visual-only global fog from maps/<map>.fog on the OpenGL-lineage and Vulkan renderers. Requires r_fbo 1 and vid_restart." );
@@ -3353,6 +3520,205 @@ static void R_Register( void )
 	//
 	r_showImages = ri.Cvar_Get( "r_showImages", "0", CVAR_TEMP );
 	ri.Cvar_SetDescription( r_showImages, "Draw all images currently loaded into memory:\n 0: Disabled\n 1: Show images set to uniform size\n 2: Show images with scaled relative to largest image" );
+	r_vk_debug_framegraph = ri.Cvar_Get( "r_vk_debug_framegraph", "0", CVAR_TEMP );
+	ri.Cvar_CheckRange( r_vk_debug_framegraph, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_vk_debug_framegraph, "Render pass graph debug mode for Vulkan backend:\n 0: disabled\n 1: print pass-order/lifecycle warnings\n 2: warnings + per-frame pass sequence trace" );
+	r_vk_debug_lifetime = ri.Cvar_Get( "r_vk_debug_lifetime", "0", CVAR_TEMP );
+	ri.Cvar_CheckRange( r_vk_debug_lifetime, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_vk_debug_lifetime, "Vulkan resource lifecycle tracker:\n 0: disabled\n 1: report resource lifetime violations\n 2: violations + lifecycle transitions (init/resize/shutdown)" );
+	r_vk_debug_markers = ri.Cvar_Get( "r_vk_debug_markers", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_vk_debug_markers, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_vk_debug_markers, "Vulkan GPU marker mode (requires vid_restart):\n 0: disabled\n 1: object names only\n 2: object names + command-buffer pass markers" );
+	ri.Cvar_SetGroup( r_vk_debug_markers, CVG_RENDERER );
+#ifdef USE_VK_VALIDATION
+	r_vk_debug_validation = ri.Cvar_Get( "r_vk_debug_validation", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );
+#else
+	r_vk_debug_validation = ri.Cvar_Get( "r_vk_debug_validation", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
+#endif
+	ri.Cvar_CheckRange( r_vk_debug_validation, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_vk_debug_validation, "Enable Vulkan validation layers for instance creation (requires vid_restart):\n 0: disabled\n 1: enabled (if validation-capable build and layers are installed)" );
+	ri.Cvar_SetGroup( r_vk_debug_validation, CVG_RENDERER );
+#ifdef USE_VULKAN_RT
+	r_rt_caps_report = ri.Cvar_Get( "r_rt_caps_report", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_caps_report, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_caps_report, "Vulkan ray-tracing device capability report verbosity:\n 0: disabled\n 1: compact startup capability summary (when r_rt_mode > 0)\n 2: verbose startup summary + vkinfo detail" );
+	ri.Cvar_SetGroup( r_rt_caps_report, CVG_RENDERER );
+	r_rt_mode = ri.Cvar_Get( "r_rt_mode", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_rt_mode, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_mode, "Vulkan ray tracing mode (requires vid_restart):\n 0: off, standard Vulkan rasterization (default, zero RT overhead)\n 1: path tracing, using the backend selected by r_rt_backend; safely falls back to raster when r_rt_require is 0" );
+	ri.Cvar_SetGroup( r_rt_mode, CVG_RENDERER );
+	r_rt_require = ri.Cvar_Get( "r_rt_require", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_rt_require, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_require, "Capability gating policy for r_rt_mode (requires vid_restart):\n 0: fallback to raster when unsupported\n 1: fail startup when requested mode is unsupported" );
+	ri.Cvar_SetGroup( r_rt_require, CVG_RENDERER );
+	r_rt_backend = ri.Cvar_Get( "r_rt_backend", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_rt_backend, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_backend, "How the path tracer (r_rt_mode 1) traces rays (requires vid_restart):\n 0: hardware ray-tracing pipeline where supported, else compute shaders (default)\n 1: hardware ray-tracing pipeline only\n 2: compute shaders over software BVHs only" );
+	ri.Cvar_SetGroup( r_rt_backend, CVG_RENDERER );
+	r_rt_debug_visualizer = ri.Cvar_Get( "r_rt_debug_visualizer", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_debug_visualizer, "0", "13", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_debug_visualizer, "Path tracer debug view (r_rt_mode 1):\n 0: final image\n 1: reflectance\n 2: shading normal\n 3: denoised irradiance\n 4: noisy irradiance\n 5: specular\n 6: emission\n 7: temporal history length\n 8: view depth\n 9: motion vectors\n 10: light alone on mid-grey surfaces\n 11: direct irradiance\n 12: indirect irradiance\n 13: entity-shadow response (green: current blocker, red: fast history)" );
+	ri.Cvar_SetGroup( r_rt_debug_visualizer, CVG_RENDERER );
+	r_rt_debug_light = ri.Cvar_Get( "r_rt_debug_light", "-1", CVAR_TEMP );
+	ri.Cvar_CheckRange( r_rt_debug_light, "-1", NULL, CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_debug_light, "Path tracer diagnostic: index of one light (r_rt_lightinfo lists them) that alone lights primary hits; -1 for all." );
+	ri.Cvar_SetGroup( r_rt_debug_light, CVG_RENDERER );
+	r_rt_debug_light_mode = ri.Cvar_Get( "r_rt_debug_light_mode", "0", CVAR_TEMP );
+	ri.Cvar_CheckRange( r_rt_debug_light_mode, "0", "3", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_debug_light_mode, "What r_rt_debug_light shows of its light:\n 0: its light, shadowed and filtered\n 1: its light, unshadowed\n 2: whether shadow rays reach it (white) or not\n 3: what the compilers' light filters pass of it" );
+	ri.Cvar_SetGroup( r_rt_debug_light_mode, CVG_RENDERER );
+	r_rt_debug_as_stats = ri.Cvar_Get( "r_rt_debug_as_stats", "0", CVAR_TEMP );
+	ri.Cvar_CheckRange( r_rt_debug_as_stats, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_debug_as_stats, "RT acceleration-structure stats verbosity:\n 0: disabled\n 1: startup and rebuild summaries\n 2: periodic TLAS/build, dispatch and throttled skip diagnostics" );
+	ri.Cvar_SetGroup( r_rt_debug_as_stats, CVG_RENDERER );
+	r_rt_perf_timing = ri.Cvar_Get( "r_rt_perf_timing", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_perf_timing, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_perf_timing, "RT performance instrumentation mode:\n 0: disabled\n 1: periodic summary\n 2: per-frame timing summary (GPU/CPU)" );
+	ri.Cvar_SetGroup( r_rt_perf_timing, CVG_RENDERER );
+	r_rt_perf_interval = ri.Cvar_Get( "r_rt_perf_interval", "120", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_perf_interval, "1", "4096", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_perf_interval, "Frame interval for RT performance summary logging when r_rt_perf_timing = 1." );
+	ri.Cvar_SetGroup( r_rt_perf_interval, CVG_RENDERER );
+	r_rt_async_overlap = ri.Cvar_Get( "r_rt_async_overlap", "0", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_rt_async_overlap, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_async_overlap, "Enable async queue overlap for selected RT-adjacent passes (requires vid_restart)." );
+	ri.Cvar_SetGroup( r_rt_async_overlap, CVG_RENDERER );
+	r_rt_texture_stream_budget_mb = ri.Cvar_Get( "r_rt_texture_stream_budget_mb", "96", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_texture_stream_budget_mb, "0", "2048", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_texture_stream_budget_mb, "Per-frame texture upload streaming budget in MB (0 disables throttling)." );
+	ri.Cvar_SetGroup( r_rt_texture_stream_budget_mb, CVG_RENDERER );
+	r_rt_ui_passthrough = ri.Cvar_Get( "r_rt_ui_passthrough", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_ui_passthrough, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_ui_passthrough, "Skip RT trace dispatch for UI-only views (RDF_NOWORLDMODEL) to preserve console/HUD/cinematic composition." );
+	ri.Cvar_SetGroup( r_rt_ui_passthrough, CVG_RENDERER );
+	r_rt_iqm_skinning = ri.Cvar_Get( "r_rt_iqm_skinning", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_iqm_skinning, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_iqm_skinning, "IQM skinning policy for RT geometry:\n 0: bind-pose/static vertices\n 1: full CPU skinned interpolation\n 2: skinned, current frame only (no interpolation)" );
+	ri.Cvar_SetGroup( r_rt_iqm_skinning, CVG_RENDERER );
+	r_rt_emissive_scale = ri.Cvar_Get( "r_rt_emissive_scale", "1.0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_emissive_scale, "0", NULL, CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_emissive_scale, "Scale of the path tracer's glowing material stages, the part of a surface's colour its light does not scale." );
+	ri.Cvar_SetGroup( r_rt_emissive_scale, CVG_RENDERER );
+	r_rt_emissive_light = ri.Cvar_Get( "r_rt_emissive_light", "2.0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_emissive_light, "0", "1000", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_emissive_light, "Light a glowing shader without q3map_surfacelight gives off (r_rt_lighting 0), as a multiple of the radiance it shows: fullbright surfaces, glow stages and additive flames. 0 lights nothing with them." );
+	ri.Cvar_SetGroup( r_rt_emissive_light, CVG_RENDERER );
+	r_rt_animated_lights = ri.Cvar_Get( "r_rt_animated_lights", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_animated_lights, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_animated_lights, "Light from a surface whose shader animates - a flame's frames, a pulsing glow - follows what the surface shows from moment to moment (1), or stays at its average, as the map compilers baked it (0)." );
+	ri.Cvar_SetGroup( r_rt_animated_lights, CVG_RENDERER );
+	r_rt_camera = ri.Cvar_Get( "r_rt_camera", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_camera, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_camera, "How the path tracer shows the level's own lights (r_rt_lighting 0):\n 0: traced light in map-compiler light units with engine overbright and no auto-exposure\n 1: linear camera with automatic exposure and histogram tone mapping (r_rt_exposure)\nThe sky and emitters alone (r_rt_lighting 3) always use 1." );
+	ri.Cvar_SetGroup( r_rt_camera, CVG_RENDERER );
+	r_rt_exposure = ri.Cvar_Get( "r_rt_exposure", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_exposure, "0", "64", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_exposure, "Path tracer camera exposure in linear light (r_rt_camera 1, and r_rt_lighting 3): 0 uses automatic histogram exposure and tone curve; any other value multiplies the light before a filmic curve." );
+	ri.Cvar_SetGroup( r_rt_exposure, CVG_RENDERER );
+	r_rt_exposure_bias = ri.Cvar_Get( "r_rt_exposure_bias", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_exposure_bias, "-8", "8", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_exposure_bias, "Stops added to the path tracer's automatic exposure and tone curve (r_rt_exposure 0); positive is brighter." );
+	ri.Cvar_SetGroup( r_rt_exposure_bias, CVG_RENDERER );
+	r_rt_exposure_speed = ri.Cvar_Get( "r_rt_exposure_speed", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_exposure_speed, "0", "100", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_exposure_speed, "Adaptation speed for the path tracer's automatic exposure and tone curve: darkening adapts at this rate per second, brightening at twice it. 0 adapts immediately." );
+	ri.Cvar_SetGroup( r_rt_exposure_speed, CVG_RENDERER );
+	r_rt_tonemap_range = ri.Cvar_Get( "r_rt_tonemap_range", "7", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_tonemap_range, "1", "16", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_tonemap_range, "Display dynamic range in stops that the path tracer's tone curve fits a view into. Lower values compress high-contrast scenes more." );
+	ri.Cvar_SetGroup( r_rt_tonemap_range, CVG_RENDERER );
+	r_rt_tonemap_curve = ri.Cvar_Get( "r_rt_tonemap_curve", "0.5", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_tonemap_curve, "0", "1", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_tonemap_curve, "Share of the path tracer's tone curve fitted to each view's histogram; the remainder blends with Reinhard tone mapping." );
+	ri.Cvar_SetGroup( r_rt_tonemap_curve, CVG_RENDERER );
+	r_rt_checkerboard = ri.Cvar_Get( "r_rt_checkerboard", "0", CVAR_ARCHIVE_ND );
+	r_rt_test_caster = ri.Cvar_Get( "r_rt_test_caster", "", CVAR_CHEAT );
+	r_rt_test_fail_trace = ri.Cvar_Get( "r_rt_test_fail_trace", "0", CVAR_CHEAT );
+	ri.Cvar_SetDescription( r_rt_test_fail_trace, "Renderer test only: fail primary tracing after its depth base pass to exercise raster fallback or required-RT failure." );
+	ri.Cvar_SetDescription( r_rt_test_caster, "Renderer test only: x y z halfWidth [noShadow] creates a 56-unit-tall BODY box at that world position, hidden from primary rays. Empty disables it." );
+	ri.Cvar_CheckRange( r_rt_checkerboard, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_checkerboard, "Trace diffuse bounces in half the tiles, alternating after a full indirect-resolution phase cycle.\n 0: on compute only when the indirect divisor is 1\n 1: always\n 2: never. Does not reduce direct-shadow or entity-pose updates." );
+	ri.Cvar_SetGroup( r_rt_checkerboard, CVG_RENDERER );
+	r_rt_indirect_divisor = ri.Cvar_Get( "r_rt_indirect_divisor", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_indirect_divisor, "0", "4", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_indirect_divisor, "Diffuse bounce resolution divisor, preserving full-resolution primary visibility and direct shadows.\n 0: backend default (compute 2, hardware 1)\n 1: full\n 2: half width and height\n 3: one third\n 4: one quarter. Depth and normals guide reconstruction." );
+	ri.Cvar_SetGroup( r_rt_indirect_divisor, CVG_RENDERER );
+	r_rt_frame_budget_ms = ri.Cvar_Get( "r_rt_frame_budget_ms", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_frame_budget_ms, "0", "1000", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_frame_budget_ms, "Optional GPU time target in milliseconds for the RT passes (0 disables). Adjusts indirect resolution with a cooldown while keeping direct shadows and entity poses updated every frame." );
+	ri.Cvar_SetGroup( r_rt_frame_budget_ms, CVG_RENDERER );
+	r_rt_low_latency = ri.Cvar_Get( "r_rt_low_latency", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_low_latency, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_low_latency, "Pace RT rendering before input polling (active only when r_rt_mode > 0).\n 0: legacy late waits\n 1: at most one GPU frame in flight\n 2: at most two GPU frames in flight." );
+	ri.Cvar_SetGroup( r_rt_low_latency, CVG_RENDERER );
+	r_rt_light_reuse = ri.Cvar_Get( "r_rt_light_reuse", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_light_reuse, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_light_reuse, "Experimental reuse of a small rotating set of light proposals between nearby compatible surfaces and frames. Default 0 uses independent proposals." );
+	ri.Cvar_SetGroup( r_rt_light_reuse, CVG_RENDERER );
+	r_rt_device_local = ri.Cvar_Get( "r_rt_device_local", "1", CVAR_LATCH );
+	ri.Cvar_CheckRange( r_rt_device_local, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_device_local, "Prefer host-visible GPU memory for frequently read RT uploads (default 1). Set 0 and vid_restart to compare portable host memory." );
+	r_rt_lighting = ri.Cvar_Get( "r_rt_lighting", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_lighting, "0", "3", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_lighting, "Path tracer light sources:\n 0: level's own lights traced (entities, q3map_surfacelight, emissives, sky, q3map_sun, and bounces)\n 1: lightmaps and light grid with traced dynamic lights\n 2: map compilers' own lights and light models\n 3: sky and emissive surfaces alone (linear camera)" );
+	ri.Cvar_SetGroup( r_rt_lighting, CVG_RENDERER );
+	r_rt_bounces = ri.Cvar_Get( "r_rt_bounces", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_bounces, "0", "4", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_bounces, "Path tracer diffuse bounces per path, 0 to 4 (0 direct light only)." );
+	ri.Cvar_SetGroup( r_rt_bounces, CVG_RENDERER );
+	r_rt_patch_shadows = ri.Cvar_Get( "r_rt_patch_shadows", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_patch_shadows, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_patch_shadows, "Curved patches cast shadows from the map's own lights and sun (1). Set 0 to let those lights pass through patches." );
+	ri.Cvar_SetGroup( r_rt_patch_shadows, CVG_RENDERER );
+	r_rt_material_maps = ri.Cvar_Get( "r_rt_material_maps", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_rt_material_maps, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_material_maps, "Path tracer materials load rend2 material words and companion PBR textures (<texture>_nh/_n, _specGloss/_rmo/_orm/_rmos/_orms/_moxr/_mosr, _emissive/_luma). Requires vid_restart." );
+	ri.Cvar_SetGroup( r_rt_material_maps, CVG_RENDERER );
+	r_rt_liquids = ri.Cvar_Get( "r_rt_liquids", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );
+	ri.Cvar_CheckRange( r_rt_liquids, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_liquids, "Ray-traced liquid reflections and water refraction in RT mode. 0 keeps authored raster liquids for comparison. Requires vid_restart." );
+	ri.Cvar_SetGroup( r_rt_liquids, CVG_RENDERER );
+	r_rt_parallax = ri.Cvar_Get( "r_rt_parallax", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_parallax, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_parallax, "Height maps (alpha of <texture>_nh or normalHeightMap) provide parallax relief in the path tracer. 0 draws surfaces flat." );
+	ri.Cvar_SetGroup( r_rt_parallax, CVG_RENDERER );
+	r_rt_accumulate = ri.Cvar_Get( "r_rt_accumulate", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_accumulate, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_accumulate, "Average path tracer samples while the view and scene clock stand still (paused or frozen demos, photo captures)." );
+	ri.Cvar_SetGroup( r_rt_accumulate, CVG_RENDERER );
+	r_rt_specular = ri.Cvar_Get( "r_rt_specular", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_specular, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_specular, "Path tracer specular highlights and reflections." );
+	ri.Cvar_SetGroup( r_rt_specular, CVG_RENDERER );
+	r_rt_mis = ri.Cvar_Get( "r_rt_mis", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_mis, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_mis, "Multiple importance sampling between glossy reflections and area lights. 0 leaves lights to light sampling alone." );
+	ri.Cvar_SetGroup( r_rt_mis, CVG_RENDERER );
+	r_rt_dlight_scale = ri.Cvar_Get( "r_rt_dlight_scale", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_dlight_scale, "0", "16", CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_dlight_scale, "Path tracer scale for dynamic lights (1 matches the raster light pass)." );
+	ri.Cvar_SetGroup( r_rt_dlight_scale, CVG_RENDERER );
+	r_rt_denoise = ri.Cvar_Get( "r_rt_denoise", "1", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_denoise, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_denoise, "Path tracer denoiser: temporal accumulation and variance-guided spatial filtering of traced light." );
+	ri.Cvar_SetGroup( r_rt_denoise, CVG_RENDERER );
+	r_rt_denoise_iterations = ri.Cvar_Get( "r_rt_denoise_iterations", "4", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_denoise_iterations, "0", "6", CV_INTEGER );
+	ri.Cvar_SetDescription( r_rt_denoise_iterations, "Path tracer spatial filter passes; each doubles its reach." );
+	ri.Cvar_SetGroup( r_rt_denoise_iterations, CVG_RENDERER );
+	r_rt_indirect_strength = ri.Cvar_Get( "r_rt_indirect_strength", "1.0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_indirect_strength, "0", NULL, CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_indirect_strength, "Scale of the path tracer's diffuse bounce light (r_rt_bounces). 1 is physically unscaled; 0 leaves direct light only." );
+	ri.Cvar_SetGroup( r_rt_indirect_strength, CVG_RENDERER );
+	r_rt_sky_intensity = ri.Cvar_Get( "r_rt_sky_intensity", "1.0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_sky_intensity, "0", NULL, CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_sky_intensity, "Scale of the sky seen by path tracer reflections and bounce rays." );
+	ri.Cvar_SetGroup( r_rt_sky_intensity, CVG_RENDERER );
+	r_rt_sun_intensity = ri.Cvar_Get( "r_rt_sun_intensity", "1.0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_rt_sun_intensity, "0", NULL, CV_FLOAT );
+	ri.Cvar_SetDescription( r_rt_sun_intensity, "Scale of q3map_sun's light in the path tracer. 1 matches the map compiler's lightmaps." );
+	ri.Cvar_SetGroup( r_rt_sun_intensity, CVG_RENDERER );
+#endif
 
 	r_debugLight = ri.Cvar_Get( "r_debuglight", "0", CVAR_TEMP );
 	ri.Cvar_SetDescription( r_debugLight, "Debugging tool to print ambient and directed lighting information." );
@@ -3435,6 +3801,11 @@ static void R_Register( void )
 	ri.Cvar_SetDescription( r_screenshotJpegQuality, "Controls quality of Jpeg screenshots when using screenshotJpeg." );
 	r_screenshotNameFormat = ri.Cvar_Get( "r_screenshotNameFormat", "shot-{date}-{time}", CVAR_ARCHIVE_ND );
 	ri.Cvar_SetDescription( r_screenshotNameFormat, "Controls auto-generated screenshot names. Tokens: {map}, {date}, {time}, {datetime}, {iter[:width]}, {cmd}, {face}, {type}." );
+	r_screenshotCaptureMode = ri.Cvar_Get( "r_screenshotCaptureMode", "0", CVAR_ARCHIVE_ND );
+	r_screenshotCaptureMode->flags &= ~CVAR_LATCH;
+	ri.Cvar_CheckRange( r_screenshotCaptureMode, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_screenshotCaptureMode,
+		"Screenshot color policy: 0 SDR sRGB byte capture; 1 reserved scene-linear HDR request; 2 reserved HDR-output request. Reserved modes currently warn and fall back to SDR sRGB." );
 	r_screenshotWriteViewpos = ri.Cvar_Get( "r_screenshotWriteViewpos", "0", CVAR_ARCHIVE_ND );
 	ri.Cvar_SetDescription( r_screenshotWriteViewpos, "Write a companion .txt file with map, origin, angles and setviewpos for each saved screenshot." );
 	r_screenshotWatermark = ri.Cvar_Get( "r_screenshotWatermark", "", CVAR_ARCHIVE_ND );
@@ -3871,6 +4242,10 @@ static void RE_Shutdown( refShutdownCode_t code ) {
 	ri.Cmd_RemoveCommand( "shaderstate" );
 #ifdef USE_VULKAN
 	ri.Cmd_RemoveCommand( "vkinfo" );
+#ifdef USE_VULKAN_RT
+	ri.Cmd_RemoveCommand( "r_rt_lightinfo" );
+	ri.Cmd_RemoveCommand( "r_rt_pick" );
+#endif
 #endif
 
 	//if ( tr.registered ) {
@@ -4110,7 +4485,11 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.GetJKADistanceCull = RE_GetJKADistanceCull;
 	re.SetJKARangedFog = RE_SetJKARangedFog;
 	re.SetRavenLightStyle = RE_SetRavenLightStyle;
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	re.FrameEvent = vk_rt_frame_event;
+#else
 	re.FrameEvent = NULL; // optional RT pacing/profiling extension
+#endif
 	re.VertexLighting = RE_VertexLighting;
 	re.SyncRender = RE_SyncRender;
 	re.TransformModelToClip = RE_TransformModelToClip;

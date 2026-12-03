@@ -49,19 +49,15 @@ def spec_ids(module):
 class MultitextureAlphaTestTests(unittest.TestCase):
     def test_every_multitexture_variant_is_compiled_with_the_alpha_test(self):
         compile_bat = (ROOT / 'code/renderervk/shaders/compile.bat').read_text()
-        lines = [line for line in compile_bat.splitlines()
-                 if 'gen_frag.tmpl' in line and '-DUSE_TX' in line and not line.lstrip().startswith('@rem')]
-        self.assertEqual(len(lines), 12)
-        for line in lines:
-            self.assertIn('-DUSE_ATEST', line)
-        build = (ROOT / 'code/rendererrtx/shaders/build_shaders.py').read_text()
+        self.assertIn('build_shaders.py', compile_bat)
+        build = (ROOT / 'code/renderervk/shaders/build_shaders.py').read_text()
         for symbol in MULTITEXTURE:
             match = re.search(r'append_pair_variants\(variants, "gen_frag.tmpl", "frag", "' + symbol + r'", \(([^)]*)\)\)', build)
             self.assertIsNotNone(match, symbol)
             self.assertIn('"USE_ATEST"', match.group(1), symbol)
 
     def test_the_embedded_modules_declare_the_alpha_test_constants(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             arrays = spirv_arrays(ROOT / 'code' / renderer / 'shaders/spirv/shader_data.c')
             for symbol in MULTITEXTURE:
                 for name in (symbol, symbol + '_fog'):
@@ -70,7 +66,7 @@ class MultitextureAlphaTestTests(unittest.TestCase):
                     self.assertTrue({0, 1, 6} <= ids, f'{renderer} {name}: {sorted(ids)}')
 
     def test_the_template_tests_the_first_bundle_after_combining(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             template = (ROOT / 'code' / renderer / 'shaders/gen_frag.tmpl').read_text()
             combine = template.index('#elif defined(USE_TX1)')
             test = template.index('#ifdef USE_ATEST\n\tif (alpha_to_coverage != 0) {')
@@ -78,7 +74,7 @@ class MultitextureAlphaTestTests(unittest.TestCase):
             self.assertIn('if (color0.a < alpha_test_value) discard;', template[test:])
 
     def test_the_pipeline_specializes_the_test_from_the_stage_bits_for_every_type(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             vk = (ROOT / 'code' / renderer / 'vk.c').read_text()
             start = vk.index('atest_bits = state_bits & GLS_ATEST_BITS;')
             switch = vk[start:vk.index('};', start)]
@@ -86,7 +82,7 @@ class MultitextureAlphaTestTests(unittest.TestCase):
             self.assertIn('frag_spec_data[0].i = 0;', switch)
             # the specialization is not limited to single-texture pipelines
             self.assertNotIn('shader_type', switch)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             self.assertNotIn('R_MOHAASplitAlphaTestedBundles',
                              (ROOT / 'code' / renderer / 'tr_shader.c').read_text())
 

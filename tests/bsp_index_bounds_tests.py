@@ -45,7 +45,7 @@ from alice_patch_collision_tests import build_and_run
 from mohaa_permanent_decal_tests import BUILD_FIXTURE, build_and_run as build_and_run_cpp_aware
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def read(relative):

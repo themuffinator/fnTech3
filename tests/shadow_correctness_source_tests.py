@@ -16,7 +16,7 @@ def section(text, start, end):
 
 
 class ShadowCorrectnessSourceTests(unittest.TestCase):
-    RENDERERS = ("code/renderer", "code/renderervk", "code/rendererrtx")
+    RENDERERS = ("code/renderer", "code/renderervk")
 
     def test_correctness_cvar_is_registered_in_both_renderers(self):
         for renderer in self.RENDERERS:
@@ -200,7 +200,7 @@ class ShadowCorrectnessSourceTests(unittest.TestCase):
         self.assertIn("r_shadowCorrectness && r_shadowCorrectness->integer", available)
 
     def test_vulkan_correctness_mode_forces_hard_filter_and_one_point_atlas(self):
-        for renderer in ("code/renderervk", "code/rendererrtx"):
+        for renderer in ("code/renderervk",):
             with self.subTest(renderer=renderer):
                 shade = read_text(f"{renderer}/tr_shade.c")
                 vk = read_text(f"{renderer}/vk.c")

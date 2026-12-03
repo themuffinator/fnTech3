@@ -38,7 +38,7 @@ Note what is *not* included. `KEYCATCH_CGAME` overlays such as the scoreboard ar
 
 ### Known limitation: inert on Vulkan at default settings
 
-**On `code/renderervk` and `code/rendererrtx` the composite cannot run in-game under the shipped default `r_bloom 1`.** `r_bloom` defaults to `1` on both Vulkan backends and `0` on the OpenGL lineage. `RB_StretchPic` calls `vk_bloom()` on *every* 2D quad, so the cgame HUD's first quad runs bloom, which finishes by entering `RENDER_PASS_POST_BLOOM`; nothing puts the index back. `RC_MENU_BLUR` is queued after the HUD, so `vk_menu_blur` reaches its `renderPassIndex != RENDER_PASS_MAIN` guard and returns.
+**On `code/renderervk` the composite cannot run in-game under the shipped default `r_bloom 1`.** `r_bloom` defaults to `1` on Vulkan backends and `0` on the OpenGL lineage. `RB_StretchPic` calls `vk_bloom()` on *every* 2D quad, so the cgame HUD's first quad runs bloom, which finishes by entering `RENDER_PASS_POST_BLOOM`; nothing puts the index back. `RC_MENU_BLUR` is queued after the HUD, so `vk_menu_blur` reaches its `renderPassIndex != RENDER_PASS_MAIN` guard and returns.
 
 Fixing it means letting the composite resume whichever pass it interrupted, which needs a second composite pipeline built against `vk.render_pass.post_bloom` and interacts with that pass declaring its MSAA colour attachment `loadOp = LOAD` / `storeOp = DONT_CARE`. Not done. Until it is, `r_bloom 0` is the only Vulkan configuration in which the effect is visible.
 
@@ -74,7 +74,7 @@ It cannot simply share the menu's insertion point either: it draws over the menu
 
 ## Sampling plan
 
-`code/renderercommon/tr_menu_blur.h` owns the plan. The three renderer backends drive it rather than each inventing a blur, which is what keeps them looking the same.
+`code/renderercommon/tr_menu_blur.h` owns the plan. Both renderer backends drive it rather than each inventing a blur, which is what keeps them looking the same.
 
 The plan is a small Gaussian pyramid, not one wide kernel:
 
@@ -87,7 +87,7 @@ Total sigma is `MENU_BLUR_SIGMA_FRACTION` (1.3%) of render-target *height*, so t
 
 ### Why the backends exchange sigma, not offsets
 
-The kernels differ. The OpenGL lineage iterates the existing 6-tap binomial ARB program (`BLUR2_FRAGMENT`); Vulkan and RTX iterate the 3-tap linear-sampling kernel that emulates a 5-tap binomial. Their unit-spacing variances are tabulated as `MENU_BLUR_KERNEL_VARIANCE_BINOMIAL6` and `MENU_BLUR_KERNEL_VARIANCE_LINEAR3`, and each backend converts the plan's per-pass sigma into its own tap spacing with `R_MenuBlur_TapSpacing`. Matching sigma is what makes the renderers agree; matching tap offsets would not.
+The kernels differ. The OpenGL lineage iterates the existing 6-tap binomial ARB program (`BLUR2_FRAGMENT`); Vulkan iterates the 3-tap linear-sampling kernel that emulates a 5-tap binomial. Their unit-spacing variances are tabulated as `MENU_BLUR_KERNEL_VARIANCE_BINOMIAL6` and `MENU_BLUR_KERNEL_VARIANCE_LINEAR3`, and each backend converts the plan's per-pass sigma into its own tap spacing with `R_MenuBlur_TapSpacing`. Matching sigma is what makes the renderers agree; matching tap offsets would not.
 
 A plan is reported disabled — never an error — for a non-positive or non-finite strength, a strength below the visible-composite floor, a non-positive target size, or a target too small to hold a quarter-resolution level. Every backend treats a disabled plan as "leave the finished frame alone".
 
@@ -97,7 +97,7 @@ The effect samples the finished frame, so it cannot run from the frontend. Each 
 
 **OpenGL lineage** (`code/renderer`). `FBO_MenuBlur` allocates three framebuffers — one half-resolution step and a ping-pong pair at the level — sized from the plan and rebuilt when the render target changes. The two halvings are `glBlitFramebuffer` with `GL_LINEAR`; the iterations reuse the ARB blur program through `ARB_BlurParams`, which gained a spacing argument for this (bloom passes pass `1.0` and are unchanged). The composite is a fixed-function modulated quad whose vertex alpha carries the strength.
 
-**Vulkan and RTX** (`code/renderervk`, `code/rendererrtx`). Both use one new fragment shader, `menu_blur.frag`. Its tap offset is a push constant, so a zero offset collapses the three taps onto one coordinate — the weights still sum to one — and the same shader becomes the plain bilinear resample the downsample steps and the composite need. The pyramid therefore needs no copy shader of its own.
+**Vulkan** (`code/renderervk`). Uses one fragment shader, `menu_blur.frag`. Its tap offset is a push constant, so a zero offset collapses the three taps onto one coordinate — the weights still sum to one — and the same shader becomes the plain bilinear resample the downsample steps and the composite need. The pyramid therefore needs no copy shader of its own.
 
 Three attachments, one render pass, three framebuffers, three descriptors, and three pipelines are created. One render pass object serves all three targets because render-pass compatibility depends on attachment format and sample count, not extent; three *pipelines* are still needed because viewport and scissor are baked into a pipeline in this codebase. `VK_NUM_MENU_BLUR_IMAGES` is budgeted into both `MAX_ATTACHMENTS_IN_POOL` and the combined-image-sampler descriptor pool.
 

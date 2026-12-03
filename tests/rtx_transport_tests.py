@@ -17,8 +17,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SHADERS = ROOT / "code/rendererrtx/shaders"
-GPU_HEADER = ROOT / "code/rendererrtx/rt/rt_gpu.h"
+SHADERS = ROOT / "code/renderervk/shaders"
+GPU_HEADER = ROOT / "code/renderervk/rt/rt_gpu.h"
 
 
 def shader(name: str) -> str:
@@ -101,7 +101,7 @@ class RtxTransportTests(unittest.TestCase):
                 self.assertIn("bool trace_solid(vec3 origin, vec3 dir, float tMin, float tMax, uint mask)", source)
                 self.assertIn("float rt_trace_shadow_mask(vec3 origin, vec3 dir, float tMax, uint mask, bool solid, out float reactive)",
                               source)
-        backend = (ROOT / "code/rendererrtx/rt/rt_backend.c").read_text(encoding="utf-8")
+        backend = (ROOT / "code/renderervk/rt/rt_backend.c").read_text(encoding="utf-8")
         self.assertIn("pipelineInfo.maxPipelineRayRecursionDepth = 1;", backend)
 
     def test_any_hit_serves_radiance_and_shadow_rays_without_a_payload(self) -> None:
@@ -111,35 +111,26 @@ class RtxTransportTests(unittest.TestCase):
         accepted = function(shader("rt_geometry.glsl"), "rt_hit_accepted")
         self.assertIn("rt_material_covered(m, h)", accepted)
         self.assertIn("RT_MF_CULL_FRONT", accepted)
-        # the compute backend asks the same of each masked candidate
+        # the compute backend asks the same of each masked candidate via prepacked flags
         software = shader("rt_trace_sw.glsl")
-        self.assertIn("if (!rt_hit_accepted(shaded, bary, front, dir)) {", software)
-        # shadow rays skip closest hit and stop at the first opaque hit
-        self.assertIn("gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT",
-                      shader("rt_trace_hw.glsl"))
+        self.assertIn("if ((triFlags & RT_TRI_MASKED) != 0u) {", software)
+        self.assertIn("if (!rt_material_covered(m, rt_hit_attribs_masked(shaded, bary, dir))) {", software)
+        # shadow rays use inline rayQueryEXT with TerminateOnFirstHit
+        hardware = shader("rt_trace_hw.glsl")
+        self.assertIn("gl_RayFlagsTerminateOnFirstHitEXT", hardware)
         self.assertIn("bool blocked = rt_sw_trace(origin, dir, 0.01, tMax, mask, true, solid, g_shadowBlocker);",
                       software)
         self.assertIn("g_shadowMask", shader("rt_lighting.glsl"))
-        # a solid ray takes the world as opaque, as the map compilers' light
-        # rays did (the pipeline's opaque flag, the compute backend's skipped
-        # alpha test), and keeps the alpha tests of the models, movers, weapon
-        # and body they never saw (escape1's cell door stands in the torch's
-        # light, which its compile placed at the world's origin)
-        hardware = shader("rt_trace_hw.glsl")
+        # a solid ray takes the world as opaque and keeps dynamic alpha tests and RF_NOSHADOW
         self.assertIn("const uint RT_MASK_MOVING = RT_MASK_DYNAMIC | RT_MASK_WEAPON | RT_MASK_BODY;",
                       shader("rt_common.glsl"))
         self.assertIn("if (masked && (!solid || dynamic)) {", software)
         shadow = function(hardware, "rt_trace_shadow_mask")
-        self.assertIn("uint still = mask & ~RT_MASK_MOVING;", shadow)
-        self.assertIn("(solid ? gl_RayFlagsOpaqueEXT : gl_RayFlagsNoneEXT),\n"
-                      "\t\t\tstill,", shadow)
-        self.assertIn("gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT,\n"
-                      "\t\t\tmask & RT_MASK_MOVING,", shadow)
+        self.assertIn("if (solid && !moving) {", shadow)
+        self.assertIn("if (rt_casts_shadow(tri) && rt_hit_accepted(tri, bary, front, dir)) {", shadow)
         solid = function(hardware, "trace_solid")
-        self.assertIn("traceRayEXT(u_tlas, gl_RayFlagsOpaqueEXT, still,", solid)
-        self.assertIn("traceRayEXT(u_tlas, gl_RayFlagsNoneEXT, mask & RT_MASK_MOVING,", solid)
-        # ... reaching no further than the world's own hit
-        self.assertIn("float reach = world.hitT >= 0.0 ? world.hitT : tMax;", solid)
+        self.assertIn("if (!rt_class_dynamic(customIndex)) {", solid)
+        self.assertIn("if (rt_casts_shadow(tri) && rt_hit_accepted(tri, bary, front, dir)) {", solid)
 
     def test_glsl_and_c_structures_have_matching_members(self) -> None:
         common = shader("rt_common.glsl")
@@ -201,7 +192,8 @@ class RtxTransportTests(unittest.TestCase):
 
     def test_denoiser_rejects_mismatched_history_and_keeps_the_first_filter_as_history(self) -> None:
         temporal = shader("rt_denoise_temporal.comp")
-        self.assertIn("(pinfo >> 8u) != (info >> 8u)", temporal)
+        self.assertIn("denoise_material(pinfo) != material", temporal)
+        self.assertIn("(pinfo & classMask) != pixelClass", temporal)
         self.assertIn("abs(pnd.z - expectedPrevZ)", temporal)
         self.assertIn("dot(oct_decode(pnd.xy), n) < 0.85", temporal)
         self.assertIn("RT_DENOISE_FLAG_HISTORY_VALID", temporal)
@@ -209,12 +201,12 @@ class RtxTransportTests(unittest.TestCase):
         self.assertIn("(info & (RT_PIXEL_DYNAMIC | RT_PIXEL_WEAPON | RT_PIXEL_LIQUID)) != 0u", temporal)
         atrous = shader("rt_denoise_atrous.comp")
         self.assertIn("iteration == 0u && (pc.state.w & RT_DENOISE_FLAG_WRITE_HISTORY) != 0u", atrous)
-        self.assertIn("exp(-abs(lD - denoise_luminance(qD.rgb)) / (phiD + 1e-6))", atrous)
+        self.assertIn("exp(-abs(lD - denoise_luminance(qD.rgb)) / (phiDsym + 1e-6))", atrous)
         composite = shader("rt_composite.comp")
         # the traced view may sit inset in the scene colour (the push
-        # constants carry its corner)
-        self.assertIn("vec4 result = texelFetch(u_sceneColor, px + ivec2(pc.view.xy), 0);", composite)
-        self.assertIn("if ((info & RT_PIXEL_OWNED) != 0u)", composite)
+        # constants carry its corner), early-returning on unowned raster pixels
+        self.assertIn("texelFetch(u_sceneColor, px + ivec2(pc.view.xy), 0)", composite)
+        self.assertIn("if ((info & RT_PIXEL_OWNED) == 0u)", composite)
 
     def test_executed_shader_math(self) -> None:
         compiler = next((path for name in ("clang++", "g++", "c++")
@@ -230,11 +222,14 @@ class RtxTransportTests(unittest.TestCase):
             function(material, "rt_blend_dst"),
             function(material, "rt_blend"),
             function(shader("rt_path.glsl"), "ggx_d"),
+            function(shader("rt_path.glsl"), "smith_lambda"),
             function(shader("rt_path.glsl"), "smith_g1"),
+            function(shader("rt_path.glsl"), "smith_g2"),
+            function(shader("rt_path.glsl"), "ggx_vndf_bound_k"),
             function(shader("rt_composite.comp"), "shoulder_irradiance"),
         ])
         # the renderer's own function tables, built by its own loop
-        init = (ROOT / "code/rendererrtx/tr_init.c").read_text(encoding="utf-8")
+        init = (ROOT / "code/renderervk/tr_init.c").read_text(encoding="utf-8")
         loop_start = init.index("for ( i = 0; i < FUNCTABLE_SIZE; i++ ) {", init.index("// init function tables"))
         cursor = init.index("{", loop_start) + 1
         depth = 1
@@ -247,6 +242,7 @@ class RtxTransportTests(unittest.TestCase):
         epsilon = re.search(r"^#define EPSILON [^\n]+", init, re.M)
         assert epsilon is not None
         fixture = r'''
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -352,6 +348,54 @@ int main() {
         for (int i = 1; i <= 100; i++) {
             float g = smith_g1(i / 100.0f, alpha);
             CHECK(std::isfinite(g) && g > 0.0f && g <= 1.0001f);
+            float g2 = smith_g2(i / 100.0f, 0.5f, alpha);
+            CHECK(std::isfinite(g2) && g2 > 0.0f && g2 <= g + 1e-5f);
+            float k = ggx_vndf_bound_k(i / 100.0f, alpha);
+            CHECK(std::isfinite(k) && k >= -1e-6f && k <= 1.0001f);
+        }
+    }
+    // Bounded GGX VNDF sampling (Tokuyoshi & Eto 2024): Monte Carlo integral of
+    // (f_r * NdotL / pdf) with F=1 must match direct specular_weight integral
+    // and keep every per-sample weight strictly bounded in [0, 1].
+    {
+        uint rng = 1337u;
+        auto next01 = [&]() { rng = rng * 1664525u + 1013904223u; return float(rng >> 8) / 16777216.0f; };
+        for (float alpha : {0.08f, 0.25f, 0.6f, 0.9f}) {
+            for (float NdotV : {0.2f, 0.5f, 0.85f}) {
+                float sinV = std::sqrt(std::max(0.0f, 1.0f - NdotV * NdotV));
+                float vx = sinV, vy = 0.0f, vz = NdotV;
+                float a = alpha;
+                float vhx = a * vx, vhy = a * vy, vhz = vz;
+                float invLen = 1.0f / std::sqrt(vhx * vhx + vhy * vhy + vhz * vhz);
+                vhx *= invLen; vhy *= invLen; vhz *= invLen;
+                float k = ggx_vndf_bound_k(NdotV, a);
+                double sumW = 0.0;
+                const int N = 40000;
+                for (int s = 0; s < N; ++s) {
+                    float phi = 2.0f * float(PI) * next01();
+                    float z = (1.0f - next01()) * (1.0f + k * vhz) - k * vhz;
+                    float sinT = std::sqrt(std::max(0.0f, 1.0f - z * z));
+                    float hx = sinT * std::cos(phi) + vhx;
+                    float hy = sinT * std::sin(phi) + vhy;
+                    float hz = z + vhz;
+                    // Unstretch back to shading space
+                    float mx = a * hx, my = a * hy, mz = std::max(hz, 0.0f);
+                    float mlen = std::sqrt(mx * mx + my * my + mz * mz);
+                    mx /= mlen; my /= mlen; mz /= mlen;
+                    float vdotm = vx * mx + vy * my + vz * mz;
+                    float lz = 2.0f * vdotm * mz - vz;
+                    if (lz <= 1e-4f) continue;
+                    // Bounded VNDF reflection weight with F=1 (rt_path.glsl sample_ggx):
+                    // G2 / (2 * G1_bounded) = (len_std + k * NdotV) / (2 * (1 + lambda(L) + lambda(V)) * NdotV)
+                    float vlen = std::sqrt(a * a * (vx * vx + vy * vy) + vz * vz);
+                    float w = (vlen + k * NdotV) / (2.0f * (1.0f + smith_lambda(lz, a) + smith_lambda(NdotV, a)) * NdotV);
+                    CHECK(std::isfinite(w) && w >= 0.0f && w <= 1.0001f);
+                    sumW += w;
+                }
+                double albedo = sumW / N;
+                // White furnace upper bound: single-scattering GGX directional albedo in (0, 1].
+                CHECK(albedo > 0.05 && albedo <= 1.005);
+            }
         }
     }
     // the highlight shoulder: identity below the knee, continuous, monotonic,
@@ -387,6 +431,22 @@ int main() {
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
             run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_tonemap_empty_bin_and_skybox_diagonal_contracts(self) -> None:
+        tonemap_comp = shader("rt_tonemap.comp")
+        tonemap_glsl = shader("rt_tonemap.glsl")
+        # Curve adaptation must brighten faster when previous > curve (fixed reversed ternary).
+        self.assertIn("previous > curve ? 2.0 : 1.0", tonemap_comp)
+        # Empty histogram bins carry zero pseudocount so dark bins do not drag exposure down.
+        self.assertIn("float h = bin ? count : 0.0;", tonemap_comp)
+        # Empty histogram bins and NaN-safe tone_bin clamp cleanly.
+        self.assertIn("tone_base_from_values", tonemap_glsl)
+        self.assertIn("float safeLum = lum > 0.0 ? lum : 0.0;", tonemap_glsl)
+        sky = shader("rt_sky.glsl")
+        # Strict 45-degree tie-break: >= ensures diagonals map deterministically to one face,
+        # and identityLight scales inside rt_sky_color so linear decoding stays consistent.
+        self.assertIn("if (a.x >= a.y && a.x >= a.z)", sky)
+        self.assertIn("rt_sky_color(textureLod(u_textures[nonuniformEXT(image)], uv, 0.0).rgb * identityLight)", sky)
 
 
 if __name__ == "__main__":

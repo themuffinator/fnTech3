@@ -242,7 +242,7 @@ int main( void ) {
 class ScreenshotRequestTests(unittest.TestCase):
     """Item 2: every request writes a file or says why it did not."""
 
-    RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+    RENDERERS = ('renderer', 'renderervk')
 
     def test_reports_compile_and_name_each_lost_request(self):
         output = build_and_run(self, SCREENSHOT_FIXTURE, '.c', '-std=c11')
@@ -284,7 +284,7 @@ class ScreenshotRequestTests(unittest.TestCase):
                 self.assertLess(report, shutdown.index('ri.Cmd_RemoveCommand( "screenshotPNG" );'))
 
     def test_minimized_vulkan_renderers_name_what_they_drop(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 cmds = read('code/%s/tr_cmds.c' % renderer)
                 self.assertIn('#include "../renderercommon/tr_screenshot_pending.h"', cmds)
@@ -299,7 +299,7 @@ class ScreenshotRequestTests(unittest.TestCase):
                 backend = read('code/%s/tr_backend.c' % renderer)
                 for name in ('PNG', 'TGA', 'JPG', 'BMP'):
                     wrote = 'ri.Printf( PRINT_ALL, "Wrote %%s\\n", backEnd.screenshot%s );' % name
-                    if renderer == 'rendererrtx':
+                    if renderer == 'renderervk':
                         # its writers say whether the frame was read back, and
                         # a frame that was not is reported by the writer alone
                         call = backend[:backend.index(wrote)]

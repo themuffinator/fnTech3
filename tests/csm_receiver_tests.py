@@ -34,7 +34,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def read(path):
@@ -430,7 +430,7 @@ class BackendSourceTests(unittest.TestCase):
         self.assertEqual(fp.count('TEX sample, offset, texture[1], 2D;'), 8)
 
     def test_vulkan_passes_bind_the_baked_light(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 shade = function(read(f'code/{renderer}/tr_shade.c'), 'void VK_CSMShadowPass( void )')
                 for needle in ('uniform.texFactors[0] = (float)cascadeSize / (float)atlasHeight;',
@@ -461,10 +461,6 @@ class BackendSourceTests(unittest.TestCase):
                                'vec3 share = clamp(sun / max(max(baked, fogColor.rgb + sun), vec3(1.0 / 255.0)), 0.0, 1.0);',
                                'share = mix(share, baked_color, texFactors.y);'):
                     self.assertIn(needle, frag)
-        self.assertEqual(read('code/renderervk/shaders/csm_shadow.frag'),
-                         read('code/rendererrtx/shaders/csm_shadow.frag'))
-        self.assertEqual(read('code/renderervk/shaders/csm_shadow.vert'),
-                         read('code/rendererrtx/shaders/csm_shadow.vert'))
 
 
 def glslang():

@@ -8,7 +8,7 @@
       "label": "meson: setup all games",
       "type": "process",
       "command": "powershell",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk,rtx", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive", "-SetupOnly"],
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive", "-SetupOnly"],
       "problemMatcher": [
         "$gcc",
         "$msCompile"
@@ -19,7 +19,7 @@
       "label": "meson: build all games",
       "type": "process",
       "command": "powershell",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk,rtx", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive"],
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive"],
       "problemMatcher": [
         "$gcc",
         "$msCompile"
@@ -34,7 +34,7 @@
       "label": "meson: verify all games",
       "type": "process",
       "command": "powershell",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk,rtx", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive", "-RunTests"],
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive", "-RunTests"],
       "problemMatcher": [
         "$gcc",
         "$msCompile"
@@ -45,7 +45,7 @@
       "label": "meson: build all games (Steam)",
       "type": "process",
       "command": "powershell",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk,rtx", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive", "-WithSteam"],
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "RelWithDebInfo", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-dev", "-Target", "both", "-Renderers", "glx,vk", "-RTCWDevelopment", "-WolfETDevelopment", "-STVEFDevelopment", "-JKADevelopment", "-JK2Development", "-Q3IHVDevelopment", "-AliceDevelopment", "-FAKK2Development", "-MOHAADevelopment", "-Q3TestDevelopment", "-Archive", "-WithSteam"],
       "problemMatcher": [
         "$gcc",
         "$msCompile"
@@ -63,7 +63,7 @@
       "label": "meson: build (Steam)",
       "type": "shell",
       "command": "powershell",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32", "-Target", "both", "-Renderers", "glx,vk,rtx", "-Archive", "-WithSteam"],
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32", "-Target", "both", "-Renderers", "glx,vk", "-Archive", "-WithSteam"],
       "problemMatcher": [
         "$gcc",
         "$msCompile"
@@ -77,17 +77,17 @@
       "label": "meson: build Win32 debug (Steam)",
       "type": "shell",
       "command": "powershell",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "Debug", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-debug", "-Target", "both", "-Renderers", "glx,vk,rtx", "-Archive", "-WithSteam"],
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Configuration", "Debug", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-debug", "-Target", "both", "-Renderers", "glx,vk", "-Archive", "-WithSteam"],
       "problemMatcher": [
         "$gcc",
         "$msCompile"
       ]
     },
     {
-      "label": "meson: build RTX (Steam)",
+      "label": "meson: build Vulkan (Steam)",
       "type": "shell",
       "command": "powershell",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-rtx", "-Target", "client", "-Renderer", "rtx", "-WithSteam"],
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\.vscode\\build-release.ps1", "-Platform", "Win32", "-BuildDir", "meson\\build\\win32-vk", "-Target", "client", "-Renderer", "vk", "-WithSteam"],
       "problemMatcher": [
         "$gcc",
         "$msCompile"
@@ -653,8 +653,7 @@
       "description": "Renderer module",
       "options": [
         "glx",
-        "vk",
-        "rtx"
+        "vk"
       ],
       "default": "glx"
     },

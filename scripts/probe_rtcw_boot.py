@@ -116,7 +116,7 @@ def main():
             r_customHeight='480', in_mouse='0', in_joystick='0', in_nograb='1', s_initsound='0',
             com_steamIntegration='0', fs_skipWorkshop='1', cl_webuiEnable='0', cl_renderer=args.renderer,
             logfile='4', net_ip='127.0.0.1', net_port='0', net_ip6='::1', net_port6='0',
-            rtx_rt_mode='0', rtx_rt_require='0')
+            r_rt_mode='0', r_rt_require='0')
         if mode == 'mp':
             startup['cl_language'] = str(args.language)
         if args.audio != 'off':

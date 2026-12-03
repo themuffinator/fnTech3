@@ -102,7 +102,7 @@ static fnRTCWFogDraw_t StageFog(const shaderStage_t *stage) {
 
 class RTCWFogBlendTests(unittest.TestCase):
     def test_transparent_pass_compositing(self):
-        for backend in ('renderer', 'renderervk', 'rendererrtx'):
+        for backend in ('renderer', 'renderervk'):
             with self.subTest(backend=backend):
                 if backend == 'renderer':
                     body = gpu.GL.split('int main()')[0] + GL_STAGE

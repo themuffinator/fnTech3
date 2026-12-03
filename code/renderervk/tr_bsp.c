@@ -21,6 +21,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_map.c
 
+#include <errno.h>
+#include <float.h>
+#include <limits.h>
+#include <stdlib.h>
+
 #include "tr_local.h"
 #include "../renderercommon/tr_jka_distance_cull.h"
 #include "../renderercommon/tr_patch_bounds.h"
@@ -63,44 +68,51 @@ static void R_LoadGlobalFogForWorld( void )
 	} buffer;
 	char filename[MAX_OSPATH];
 	char error[128];
-	int size;
+	int expectedSize;
+	int loadedSize;
 
 	R_GlobalFogClear( &s_worldData.globalFog );
 	if ( !r_globalFog || !r_globalFog->integer ) {
 		return;
 	}
 
-	/* Use the normal FS_ReadFile contract: an engine-owned maps/<map>.fog entry in
-	 * fntech3-pkg.fnz has deterministic source-port precedence, then the ordinary
-	 * active-game/pack/loose search order provides the fallback. */
+	/* Query and validate the sidecar size before allocation. A second check
+	 * after the read closes the filesystem race without trusting a stale size. */
 	Com_sprintf( filename, sizeof( filename ), "maps/%s.fog", s_worldData.baseName );
-	size = ri.FS_ReadFile( filename, NULL );
-	if ( size <= 0 ) {
+	expectedSize = ri.FS_ReadFile( filename, NULL );
+	if ( expectedSize <= 0 ) {
 		return;
 	}
-	if ( size > GLOBAL_FOG_SIDECAR_MAX_BYTES ) {
+	if ( expectedSize > GLOBAL_FOG_SIDECAR_MAX_BYTES ) {
 		ri.Printf( PRINT_WARNING,
 			"WARNING: global fog sidecar %s is too large (%i bytes, limit %i)\n",
-			filename, size, GLOBAL_FOG_SIDECAR_MAX_BYTES );
+			filename, expectedSize, GLOBAL_FOG_SIDECAR_MAX_BYTES );
 		return;
 	}
 
 	buffer.v = NULL;
-	size = ri.FS_ReadFile( filename, &buffer.v );
-	if ( !buffer.v || size <= 0 ) {
+	loadedSize = ri.FS_ReadFile( filename, &buffer.v );
+	if ( !buffer.v || loadedSize <= 0 ) {
 		if ( buffer.v ) {
 			ri.FS_FreeFile( buffer.v );
 		}
 		return;
 	}
-	if ( size > GLOBAL_FOG_SIDECAR_MAX_BYTES ) {
+	if ( loadedSize != expectedSize ) {
 		ri.Printf( PRINT_WARNING,
-			"WARNING: global fog sidecar %s is too large (%i bytes, limit %i)\n",
-			filename, size, GLOBAL_FOG_SIDECAR_MAX_BYTES );
+			"WARNING: global fog sidecar %s changed while loading (%i to %i bytes)\n",
+			filename, expectedSize, loadedSize );
 		ri.FS_FreeFile( buffer.v );
 		return;
 	}
-	if ( !R_GlobalFogParse( &s_worldData.globalFog, buffer.c, size,
+	if ( loadedSize > GLOBAL_FOG_SIDECAR_MAX_BYTES ) {
+		ri.Printf( PRINT_WARNING,
+			"WARNING: global fog sidecar %s is too large (%i bytes, limit %i)\n",
+			filename, loadedSize, GLOBAL_FOG_SIDECAR_MAX_BYTES );
+		ri.FS_FreeFile( buffer.v );
+		return;
+	}
+	if ( !R_GlobalFogParse( &s_worldData.globalFog, buffer.c, loadedSize,
 		error, sizeof( error ) ) ) {
 		R_GlobalFogClear( &s_worldData.globalFog );
 		ri.Printf( PRINT_WARNING, "WARNING: invalid global fog sidecar %s: %s\n",
@@ -715,28 +727,48 @@ static void R_ClearStaticMapLights( void )
 	Com_Memset( &tr.staticMapLights, 0, sizeof( tr.staticMapLights ) );
 }
 
+#define STATIC_MAP_LIGHTS_SIDECAR_MAX_BYTES ( 256 * 1024 )
+#define STATIC_MAP_LIGHTS_MAX_TOKENS 65536
+#define STATIC_MAP_LIGHTS_MAX_DEPTH 32
+
+static int s_staticMapLightsTokenCount;
+
+static const char *R_StaticMapLightsNextToken( const char **p )
+{
+	if ( !p || !*p || s_staticMapLightsTokenCount >= STATIC_MAP_LIGHTS_MAX_TOKENS ) {
+		return "";
+	}
+	s_staticMapLightsTokenCount++;
+	return COM_ParseComplex( p, qtrue );
+}
+
 static qboolean R_StaticMapLightsSkipCompound( const char **p, const char *openToken )
 {
+	char closers[STATIC_MAP_LIGHTS_MAX_DEPTH];
 	const char *token;
-	int objectDepth;
-	int arrayDepth;
+	int depth;
 
-	objectDepth = ( openToken[0] == '{' ) ? 1 : 0;
-	arrayDepth = ( openToken[0] == '[' ) ? 1 : 0;
+	if ( !openToken || ( openToken[0] != '{' && openToken[0] != '[' ) ) {
+		return qfalse;
+	}
+	depth = 1;
+	closers[0] = ( openToken[0] == '{' ) ? '}' : ']';
 
-	while ( objectDepth > 0 || arrayDepth > 0 ) {
-		token = COM_ParseComplex( p, qtrue );
+	while ( depth > 0 ) {
+		token = R_StaticMapLightsNextToken( p );
 		if ( !*token ) {
 			return qfalse;
 		}
-		if ( !strcmp( token, "{" ) ) {
-			objectDepth++;
-		} else if ( !strcmp( token, "}" ) ) {
-			objectDepth--;
-		} else if ( !strcmp( token, "[" ) ) {
-			arrayDepth++;
-		} else if ( !strcmp( token, "]" ) ) {
-			arrayDepth--;
+		if ( !strcmp( token, "{" ) || !strcmp( token, "[" ) ) {
+			if ( depth >= STATIC_MAP_LIGHTS_MAX_DEPTH ) {
+				return qfalse;
+			}
+			closers[depth++] = ( token[0] == '{' ) ? '}' : ']';
+		} else if ( !strcmp( token, "}" ) || !strcmp( token, "]" ) ) {
+			if ( token[0] != closers[depth - 1] ) {
+				return qfalse;
+			}
+			depth--;
 		}
 	}
 
@@ -747,7 +779,7 @@ static qboolean R_StaticMapLightsSkipValue( const char **p )
 {
 	const char *token;
 
-	token = COM_ParseComplex( p, qtrue );
+	token = R_StaticMapLightsNextToken( p );
 	if ( !*token ) {
 		return qfalse;
 	}
@@ -761,27 +793,54 @@ static qboolean R_StaticMapLightsExpectToken( const char **p, const char *expect
 {
 	const char *token;
 
-	token = COM_ParseComplex( p, qtrue );
+	token = R_StaticMapLightsNextToken( p );
 	return ( strcmp( token, expected ) == 0 ) ? qtrue : qfalse;
 }
 
 static qboolean R_StaticMapLightsParseFloat( const char **p, float *value )
 {
+	char *end;
+	double parsed;
 	const char *token;
 
-	token = COM_ParseComplex( p, qtrue );
+	if ( !value ) {
+		return qfalse;
+	}
+	token = R_StaticMapLightsNextToken( p );
 	if ( !*token || strchr( "{}[],:", token[0] ) ) {
 		return qfalse;
 	}
-	*value = Q_atof( token );
+
+	errno = 0;
+	end = NULL;
+	parsed = strtod( token, &end );
+	if ( end == token || !end || *end != '\0' || errno == ERANGE ||
+		!( parsed >= -(double)FLT_MAX && parsed <= (double)FLT_MAX ) ) {
+		return qfalse;
+	}
+	*value = (float)parsed;
 	return qtrue;
 }
 
 static qboolean R_StaticMapLightsParseInt( const char **p, int *value )
 {
-	float parsed;
+	char *end;
+	long parsed;
+	const char *token;
 
-	if ( !R_StaticMapLightsParseFloat( p, &parsed ) ) {
+	if ( !value ) {
+		return qfalse;
+	}
+	token = R_StaticMapLightsNextToken( p );
+	if ( !*token || strchr( "{}[],:", token[0] ) ) {
+		return qfalse;
+	}
+
+	errno = 0;
+	end = NULL;
+	parsed = strtol( token, &end, 10 );
+	if ( end == token || !end || *end != '\0' || errno == ERANGE ||
+		parsed < INT_MIN || parsed > INT_MAX ) {
 		return qfalse;
 	}
 	*value = (int)parsed;
@@ -800,7 +859,7 @@ static qboolean R_StaticMapLightsParseVec3( const char **p, vec3_t value )
 		if ( !R_StaticMapLightsParseFloat( p, &value[i] ) ) {
 			return qfalse;
 		}
-		token = COM_ParseComplex( p, qtrue );
+		token = R_StaticMapLightsNextToken( p );
 		if ( i < 2 ) {
 			if ( strcmp( token, "," ) != 0 ) {
 				return qfalse;
@@ -817,7 +876,7 @@ static qboolean R_StaticMapLightsParseBool( const char **p, qboolean *value )
 {
 	const char *token;
 
-	token = COM_ParseComplex( p, qtrue );
+	token = R_StaticMapLightsNextToken( p );
 	if ( !Q_stricmp( token, "true" ) || !Q_stricmp( token, "1" ) ) {
 		*value = qtrue;
 		return qtrue;
@@ -827,6 +886,31 @@ static qboolean R_StaticMapLightsParseBool( const char **p, qboolean *value )
 		return qtrue;
 	}
 	return qfalse;
+}
+
+typedef enum {
+	STATIC_LIGHT_FIELD_NAME = 1u << 0,
+	STATIC_LIGHT_FIELD_TYPE = 1u << 1,
+	STATIC_LIGHT_FIELD_ORIGIN = 1u << 2,
+	STATIC_LIGHT_FIELD_DIRECTION = 1u << 3,
+	STATIC_LIGHT_FIELD_COLOR = 1u << 4,
+	STATIC_LIGHT_FIELD_INTENSITY = 1u << 5,
+	STATIC_LIGHT_FIELD_RADIUS = 1u << 6,
+	STATIC_LIGHT_FIELD_INNER_ANGLE = 1u << 7,
+	STATIC_LIGHT_FIELD_OUTER_ANGLE = 1u << 8,
+	STATIC_LIGHT_FIELD_CASTS_SHADOWS = 1u << 9,
+	STATIC_LIGHT_FIELD_RESOLUTION = 1u << 10,
+	STATIC_LIGHT_FIELD_PRIORITY = 1u << 11,
+	STATIC_LIGHT_FIELD_STYLE = 1u << 12
+} staticLightField_t;
+
+static qboolean R_StaticMapLightsMarkField( uint32_t *seenFields, uint32_t field )
+{
+	if ( !seenFields || ( *seenFields & field ) ) {
+		return qfalse;
+	}
+	*seenFields |= field;
+	return qtrue;
 }
 
 static void R_StaticMapLightsNormalizeColor( vec3_t color )
@@ -853,8 +937,10 @@ static void R_StaticMapLightsNormalizeColor( vec3_t color )
 static qboolean R_StaticMapLightsParseLightObject( const char **p, mapLightDef_t *light, qboolean *accepted, int *skipReason )
 {
 	const char *token;
+	uint32_t seenFields;
 	qboolean hasOrigin;
 	qboolean hasDirection;
+	qboolean hasEnergy;
 	qboolean unsupportedType;
 
 	Com_Memset( light, 0, sizeof( *light ) );
@@ -868,8 +954,10 @@ static qboolean R_StaticMapLightsParseLightObject( const char **p, mapLightDef_t
 	light->resolution = 256;
 	light->outerAngle = 45.0f;
 
+	seenFields = 0;
 	hasOrigin = qfalse;
 	hasDirection = qfalse;
+	hasEnergy = qfalse;
 	unsupportedType = qfalse;
 	*accepted = qfalse;
 	*skipReason = 0;
@@ -877,7 +965,7 @@ static qboolean R_StaticMapLightsParseLightObject( const char **p, mapLightDef_t
 	while ( 1 ) {
 		char key[MAX_TOKEN_CHARS];
 
-		token = COM_ParseComplex( p, qtrue );
+		token = R_StaticMapLightsNextToken( p );
 		if ( !*token ) {
 			return qfalse;
 		}
@@ -894,13 +982,19 @@ static qboolean R_StaticMapLightsParseLightObject( const char **p, mapLightDef_t
 		}
 
 		if ( !Q_stricmp( key, "name" ) ) {
-			token = COM_ParseComplex( p, qtrue );
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_NAME ) ) {
+				return qfalse;
+			}
+			token = R_StaticMapLightsNextToken( p );
 			if ( !*token ) {
 				return qfalse;
 			}
 			Q_strncpyz( light->name, token, sizeof( light->name ) );
 		} else if ( !Q_stricmp( key, "type" ) ) {
-			token = COM_ParseComplex( p, qtrue );
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_TYPE ) ) {
+				return qfalse;
+			}
+			token = R_StaticMapLightsNextToken( p );
 			if ( !*token ) {
 				return qfalse;
 			}
@@ -912,48 +1006,83 @@ static qboolean R_StaticMapLightsParseLightObject( const char **p, mapLightDef_t
 				unsupportedType = qtrue;
 			}
 		} else if ( !Q_stricmp( key, "origin" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_ORIGIN ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseVec3( p, light->origin ) ) {
 				return qfalse;
 			}
 			hasOrigin = qtrue;
 		} else if ( !Q_stricmp( key, "direction" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_DIRECTION ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseVec3( p, light->direction ) ) {
 				return qfalse;
 			}
 			hasDirection = ( VectorNormalize( light->direction ) > 0.0f ) ? qtrue : qfalse;
 		} else if ( !Q_stricmp( key, "color" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_COLOR ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseVec3( p, light->color ) ) {
 				return qfalse;
 			}
 		} else if ( !Q_stricmp( key, "intensity" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_INTENSITY ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseFloat( p, &light->intensity ) ) {
 				return qfalse;
 			}
+			hasEnergy = qtrue;
 		} else if ( !Q_stricmp( key, "radius" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_RADIUS ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseFloat( p, &light->radius ) ) {
 				return qfalse;
 			}
+			hasEnergy = qtrue;
 		} else if ( !Q_stricmp( key, "innerAngle" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_INNER_ANGLE ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseFloat( p, &light->innerAngle ) ) {
 				return qfalse;
 			}
 		} else if ( !Q_stricmp( key, "outerAngle" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_OUTER_ANGLE ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseFloat( p, &light->outerAngle ) ) {
 				return qfalse;
 			}
 		} else if ( !Q_stricmp( key, "castsShadows" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_CASTS_SHADOWS ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseBool( p, &light->castsShadows ) ) {
 				return qfalse;
 			}
 		} else if ( !Q_stricmp( key, "resolution" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_RESOLUTION ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseInt( p, &light->resolution ) ) {
 				return qfalse;
 			}
 		} else if ( !Q_stricmp( key, "priority" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_PRIORITY ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseFloat( p, &light->designerPriority ) ) {
 				return qfalse;
 			}
 		} else if ( !Q_stricmp( key, "style" ) ) {
+			if ( !R_StaticMapLightsMarkField( &seenFields, STATIC_LIGHT_FIELD_STYLE ) ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseInt( p, &light->style ) ) {
 				return qfalse;
 			}
@@ -964,6 +1093,12 @@ static qboolean R_StaticMapLightsParseLightObject( const char **p, mapLightDef_t
 
 	if ( unsupportedType ) {
 		*skipReason = 1;
+		return qtrue;
+	}
+
+	if ( !hasEnergy ||
+		( light->radius <= 0.0f && light->intensity <= 0.0f ) ) {
+		*skipReason = 2;
 		return qtrue;
 	}
 
@@ -1004,7 +1139,7 @@ static qboolean R_StaticMapLightsParseLightsArray( const char **p )
 	}
 
 	while ( 1 ) {
-		token = COM_ParseComplex( p, qtrue );
+		token = R_StaticMapLightsNextToken( p );
 		if ( !*token ) {
 			return qfalse;
 		}
@@ -1058,9 +1193,12 @@ static qboolean R_ParseStaticMapLights( const char *text )
 {
 	const char *p;
 	const char *token;
+	qboolean hasVersion = qfalse;
+	qboolean hasLights = qfalse;
 
+	s_staticMapLightsTokenCount = 0;
 	p = text;
-	token = COM_ParseComplex( &p, qtrue );
+	token = R_StaticMapLightsNextToken( &p );
 	if ( strcmp( token, "{" ) != 0 ) {
 		return qfalse;
 	}
@@ -1068,7 +1206,7 @@ static qboolean R_ParseStaticMapLights( const char *text )
 	while ( 1 ) {
 		char key[MAX_TOKEN_CHARS];
 
-		token = COM_ParseComplex( &p, qtrue );
+		token = R_StaticMapLightsNextToken( &p );
 		if ( !*token ) {
 			return qfalse;
 		}
@@ -1085,19 +1223,35 @@ static qboolean R_ParseStaticMapLights( const char *text )
 		}
 
 		if ( !Q_stricmp( key, "version" ) ) {
+			if ( hasVersion ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseInt( &p, &tr.staticMapLights.version ) ) {
 				return qfalse;
 			}
+			hasVersion = qtrue;
 		} else if ( !Q_stricmp( key, "lights" ) ) {
+			if ( hasLights ) {
+				return qfalse;
+			}
 			if ( !R_StaticMapLightsParseLightsArray( &p ) ) {
 				return qfalse;
 			}
+			hasLights = qtrue;
 		} else if ( !R_StaticMapLightsSkipValue( &p ) ) {
 			return qfalse;
 		}
 	}
 
-	return qtrue;
+	if ( !hasVersion || !hasLights || tr.staticMapLights.version != 1 ||
+		s_staticMapLightsTokenCount >= STATIC_MAP_LIGHTS_MAX_TOKENS ) {
+		return qfalse;
+	}
+
+	/* Only whitespace/comments may follow the root object. */
+	token = R_StaticMapLightsNextToken( &p );
+	return ( *token || s_staticMapLightsTokenCount >= STATIC_MAP_LIGHTS_MAX_TOKENS ) ?
+		qfalse : qtrue;
 }
 
 /* A map in a folder of maps/ -- Medal of Honor's DM/, obj/ and briefing/ --
@@ -1121,7 +1275,8 @@ static void R_LoadStaticMapLightsForWorld( void )
 		char *c;
 		void *v;
 	} buffer;
-	int size;
+	int expectedSize;
+	int loadedSize;
 	char filename[MAX_QPATH];
 
 	buffer.v = NULL;
@@ -1129,11 +1284,36 @@ static void R_LoadStaticMapLightsForWorld( void )
 	R_ClearStaticMapLights();
 	Q_strncpyz( tr.staticMapLights.filename, filename, sizeof( tr.staticMapLights.filename ) );
 
-	size = ri.FS_ReadFile( filename, &buffer.v );
-	if ( !buffer.v || size <= 0 ) {
+	expectedSize = ri.FS_ReadFile( filename, NULL );
+	if ( expectedSize <= 0 ) {
+		return;
+	}
+	if ( expectedSize > STATIC_MAP_LIGHTS_SIDECAR_MAX_BYTES ) {
+		ri.Printf( PRINT_WARNING,
+			"WARNING: static map lights sidecar %s is too large (%i bytes, limit %i)\n",
+			filename, expectedSize, STATIC_MAP_LIGHTS_SIDECAR_MAX_BYTES );
+		return;
+	}
+
+	loadedSize = ri.FS_ReadFile( filename, &buffer.v );
+	if ( !buffer.v || loadedSize <= 0 ) {
 		if ( buffer.v ) {
 			ri.FS_FreeFile( buffer.v );
 		}
+		return;
+	}
+	if ( loadedSize != expectedSize || loadedSize > STATIC_MAP_LIGHTS_SIDECAR_MAX_BYTES ) {
+		ri.Printf( PRINT_WARNING,
+			"WARNING: static map lights sidecar %s changed or exceeded its limit while loading (%i to %i bytes)\n",
+			filename, expectedSize, loadedSize );
+		ri.FS_FreeFile( buffer.v );
+		return;
+	}
+	if ( memchr( buffer.c, '\0', (size_t)loadedSize ) != NULL ) {
+		ri.Printf( PRINT_WARNING,
+			"WARNING: static map lights sidecar %s contains an embedded NUL byte\n",
+			filename );
+		ri.FS_FreeFile( buffer.v );
 		return;
 	}
 
@@ -1309,6 +1489,18 @@ static void R_SurfaceLightResolveColor( const shader_t *shader,
 	VectorCopy( shader->surfaceLightColor, color );
 }
 
+static qboolean R_SurfaceLightFloatIsFinite( float value )
+{
+	return ( value == value && value >= -FLT_MAX && value <= FLT_MAX ) ? qtrue : qfalse;
+}
+
+static qboolean R_SurfaceLightVec3IsFinite( const vec3_t value )
+{
+	return ( R_SurfaceLightFloatIsFinite( value[0] ) &&
+		R_SurfaceLightFloatIsFinite( value[1] ) &&
+		R_SurfaceLightFloatIsFinite( value[2] ) ) ? qtrue : qfalse;
+}
+
 static qboolean R_SurfaceLightTriangleInfo( const vec3_t a, const vec3_t b, const vec3_t c,
 	vec3_t centroid, vec3_t cross, float *area )
 {
@@ -1320,7 +1512,7 @@ static qboolean R_SurfaceLightTriangleInfo( const vec3_t a, const vec3_t b, cons
 	VectorSubtract( c, a, edge1 );
 	CrossProduct( edge0, edge1, cross );
 	doubleArea = VectorLength( cross );
-	if ( doubleArea <= 0.0f ) {
+	if ( doubleArea <= 0.0f || !R_SurfaceLightFloatIsFinite( doubleArea ) ) {
 		return qfalse;
 	}
 
@@ -1450,6 +1642,12 @@ static qboolean R_AddSurfaceLightProxy( int surfaceIndex, const shader_t *shader
 	vec3_t normal;
 	float offset;
 
+	if ( !R_SurfaceLightFloatIsFinite( accum->area ) ||
+		!R_SurfaceLightVec3IsFinite( accum->centroidAccum ) ||
+		!R_SurfaceLightVec3IsFinite( accum->normalAccum ) ) {
+		tr.surfaceLightProxies.skippedInvalid++;
+		return qfalse;
+	}
 	if ( accum->area <= 1.0f ) {
 		tr.surfaceLightProxies.skippedInvalid++;
 		return qfalse;
@@ -1465,6 +1663,10 @@ static qboolean R_AddSurfaceLightProxy( int surfaceIndex, const shader_t *shader
 	}
 
 	VectorScale( accum->centroidAccum, 1.0f / accum->area, origin );
+	if ( !R_SurfaceLightVec3IsFinite( origin ) ) {
+		tr.surfaceLightProxies.skippedInvalid++;
+		return qfalse;
+	}
 
 	proxy = &tr.surfaceLightProxies.proxies[tr.surfaceLightProxies.count++];
 	Com_Memset( proxy, 0, sizeof( *proxy ) );
@@ -1481,12 +1683,21 @@ static qboolean R_AddSurfaceLightProxy( int surfaceIndex, const shader_t *shader
 		proxy->footprintRadius, proxy->radius );
 	proxy->shadowConeAngle = R_SurfaceLightProxyShadowConeAngle(
 		proxy->footprintRadius, proxy->shadowCasterRadius );
+	if ( !R_SurfaceLightFloatIsFinite( proxy->radius ) ||
+		!R_SurfaceLightFloatIsFinite( proxy->footprintRadius ) ||
+		!R_SurfaceLightFloatIsFinite( proxy->shadowCasterRadius ) ||
+		!R_SurfaceLightFloatIsFinite( proxy->shadowConeAngle ) ) {
+		tr.surfaceLightProxies.count--;
+		tr.surfaceLightProxies.skippedInvalid++;
+		return qfalse;
+	}
 	proxy->designerPriority = Com_Clamp( 0.25f, 4.0f, proxy->radius / 512.0f );
 	proxy->castsShadows = qtrue;
 	VectorCopy( normal, proxy->normal );
 	R_SurfaceLightResolveColor( shader, accum->colorAccum, accum->area, proxy->color );
 	if ( proxy->projection == SURFACE_LIGHT_PROXY_SPOT ) {
 		tr.surfaceLightProxies.spotProjectionCount++;
+		tr.surfaceLightProxies.linearProjectionCount++;
 	} else {
 		tr.surfaceLightProxies.pointProjectionCount++;
 	}
@@ -1553,6 +1764,10 @@ static qboolean R_SurfaceLightFinalizeSubdivision( surfaceLightProxySubdivision_
 		}
 
 		span = subdiv->maxs[axis] - subdiv->mins[axis];
+		if ( !R_SurfaceLightFloatIsFinite( span ) ||
+			!R_SurfaceLightFloatIsFinite( subdiv->targetSize ) || subdiv->targetSize <= 0.0f ) {
+			return qfalse;
+		}
 		if ( span <= subdiv->targetSize * 1.1f ) {
 			cells = 1;
 		} else {
@@ -1582,6 +1797,9 @@ static int R_SurfaceLightSubdivisionBucketForCentroid( const surfaceLightProxySu
 
 		coord = ( DotProduct( centroid, subdiv->axis[axis] ) - subdiv->mins[axis] ) /
 			subdiv->cellSpan[axis];
+		if ( !R_SurfaceLightFloatIsFinite( coord ) ) {
+			return -1;
+		}
 		cell[axis] = (int)floorf( coord );
 		if ( cell[axis] < 0 ) {
 			cell[axis] = 0;
@@ -1608,6 +1826,9 @@ static void R_SurfaceLightAccumulateTriangleForSubdivision( const vec3_t a, cons
 	}
 
 	bucket = R_SurfaceLightSubdivisionBucketForCentroid( subdiv, centroid );
+	if ( bucket < 0 ) {
+		return;
+	}
 	accum = &buckets[bucket];
 	VectorMA( accum->centroidAccum, area, centroid, accum->centroidAccum );
 	VectorAdd( accum->normalAccum, cross, accum->normalAccum );
@@ -1985,6 +2206,22 @@ static shader_t *ShaderForShaderNum( const int shaderNum, int lightmapNum ) {
 	}
 
 	R_SetWorldSunFromShader( shader );
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	// the path tracer lights the map as its compiler saw the sky, and the
+	// surfaces its lights passed through, filtered or not
+	if ( dsh->surfaceFlags & SURF_SKY ) {
+		shader->rtCompiledSky = qtrue;
+	}
+	if ( dsh->contentFlags & CONTENTS_TRANSLUCENT ) {
+		shader->rtCompiledTranslucent = qtrue;
+	}
+	if ( dsh->surfaceFlags & SURF_ALPHASHADOW ) {
+		shader->rtCompiledFilter |= RT_COMPILED_ALPHASHADOW;
+	}
+	if ( dsh->surfaceFlags & SURF_LIGHTFILTER ) {
+		shader->rtCompiledFilter |= RT_COMPILED_LIGHTFILTER;
+	}
+#endif
 
 	if ( r_singleShader->integer && !shader->isSky ) {
 		return tr.defaultShader;
@@ -4079,6 +4316,10 @@ void RE_LoadWorldMap( const char *name ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
 	}
 
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	vk_rt_invalidate( "world_map_load" );
+#endif
+
 	// set default sun direction to be used if it isn't overridden by a shader
 	R_ClearWorldSun();
 	Com_Memset( &tr.rtcwWorld, 0, sizeof( tr.rtcwWorld ) );
@@ -4219,6 +4460,8 @@ void RE_LoadWorldMap( const char *name ) {
 	s_worldData.mohaaNumDecals = mohaaBuilt.numDecals;
 	s_worldData.mohaaFirstTerrain = mohaaBuilt.firstTerrain;
 	s_worldData.mohaaNumTerrain = mohaaBuilt.numTerrain;
+	s_worldData.mohaaFirstBuiltSurface = mohaaBuilt.firstBuiltSurface;
+	s_worldData.mohaaNumBuiltSurfaces = mohaaBuilt.numBuiltSurfaces;
 
 	Q_strncpyz( s_worldData.baseName, COM_SkipPath( s_worldData.name ), sizeof( s_worldData.name ) );
 	COM_StripExtension(s_worldData.baseName, s_worldData.baseName, sizeof(s_worldData.baseName));

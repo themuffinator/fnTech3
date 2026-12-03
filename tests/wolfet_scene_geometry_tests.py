@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RENDER = ROOT/'code/client/client_wolfet_render_compat.hpp'
 DYNAMIC = ROOT/'code/renderercommon/tr_wolfet_dynamic_shader.h'
 RECORD = ROOT/'docs/fntech3/2026-09-18-wolfet-scene-geometry.md'
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def _function(path, signature):

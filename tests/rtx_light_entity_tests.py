@@ -1,5 +1,5 @@
 """Execute the path tracer's light entities and backsplash lights
-(code/rendererrtx/rt/rt_lights.c) against a bounded host.
+(code/renderervk/rt/rt_lights.c) against a bounded host.
 
 A map's light entities mean what its compiler made them mean. id's q3map
 (Quake III): spawnflags 1 is linear, every light has Lambert's cosine, and
@@ -59,15 +59,15 @@ def between(text, start, end):
 
 
 def harness():
-    lights = (ROOT / 'code/rendererrtx/rt/rt_lights.c').read_text(encoding='utf-8')
-    material = (ROOT / 'code/rendererrtx/rt/rt_material.c').read_text(encoding='utf-8')
+    lights = (ROOT / 'code/renderervk/rt/rt_lights.c').read_text(encoding='utf-8')
+    material = (ROOT / 'code/renderervk/rt/rt_material.c').read_text(encoding='utf-8')
     defines = '\n'.join(line for line in lights.splitlines() if line.startswith('#define RT_LIGHT_'))
     source = r'''
 #define _CRT_SECURE_NO_WARNINGS 1
 #include "code/qcommon/q_shared.c"
 #include "code/qcommon/q_math.c"
 #include "code/qcommon/surfaceflags.h"
-#include "code/rendererrtx/rt/rt_gpu.h"
+#include "code/renderervk/rt/rt_gpu.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -104,12 +104,21 @@ static struct {
 } ri = { HostMalloc, HostFree, HostPrintf, COM_GAME_QUAKE3 };
 #define RT_HostAlloc( bytes ) malloc( (size_t)( bytes ) )
 #define RT_HostFree( block ) free( block )
-typedef struct { float xyz[4]; } rtxRtPackedVertex_t;
+static qboolean RT_GrowArray( void **ptr, uint32_t *capacity, uint32_t need, size_t elemSize, uint32_t minCap ) {
+    uint32_t next; void *buf;
+    if ( need <= *capacity ) return qtrue;
+    next = *capacity ? *capacity : minCap;
+    while ( next < need ) next *= 2u;
+    buf = realloc( *ptr, (size_t)next * elemSize );
+    if ( !buf ) return qfalse;
+    *ptr = buf; *capacity = next; return qtrue;
+}
+typedef struct { float xyz[4]; } vkRtPackedVertex_t;
 typedef struct {
-    rtxRtPackedVertex_t *vertices;
+    vkRtPackedVertex_t *vertices;
     uint32_t *indices;
     uint32_t numVertices, numIndices;
-} rtxRtCpuGeometry_t;
+} vkRtCpuGeometry_t;
 '''
     source += defines + '\n'
     source += between(lights, 'typedef struct {\n\tchar\tclassname[64];', '} rtLightEntity_t;')
@@ -121,7 +130,8 @@ typedef struct {
         'static qboolean RT_LightsReserve( uint32_t count )',
         'static const mnode_t *RT_PointInLeaf( const vec3_t p )',
         'static int RT_PointCluster( const vec3_t p )',
-        'static int RT_ParseLightEntities( rtLightEntity_t *entities, int maxEntities )',
+        'static qboolean RT_ParseOneLightEntity( const char **parse, rtLightEntity_t *ent )',
+        'static rtLightEntity_t *RT_ParseAllLightEntities( uint32_t *outCount, qboolean *outComplete )',
         'static rtGpuLight_t *RT_AddLight( const vec3_t center, float reach )',
         'static void RT_AddPointLight(',
         'static void RT_WorldspawnLight( const rtLightEntity_t *ent )',
@@ -259,11 +269,11 @@ int main() {
     Load( "{ \"classname\" \"worldspawn\" } "
           "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"300\" \"target\" \"gone\" } ", qfalse );
     assert( s_rtLights.numLights == 1 && Type( 0 ) == RT_LIGHT_POINT && s_rtLights.untargetedLights == 0 );
-    /* ... but only once every entity was read: past the parse's limit the
-       target may be among those it dropped */
+    /* dynamic growth parses beyond the former 2048-entity stack cap completely,
+       so untargeted Wolfenstein lights are still recognized cleanly */
     {
         static const char one[] = "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"target\" \"gone\" } ";
-        const size_t count = RT_LIGHT_MAX_ENTITIES + 8;
+        const size_t count = 2056;
         char *many = malloc( count * sizeof( one ) + 64 ), *at = many;
         at += sprintf( at, "{ \"classname\" \"worldspawn\" } " );
         for ( size_t i = 0; i < count; i++ ) {
@@ -272,18 +282,18 @@ int main() {
         }
         *at = 0;
         Load( many, qtrue );
-        assert( s_rtLights.untargetedLights == 0 && s_rtLights.numLights == RT_LIGHT_MAX_ENTITIES - 1 );
+        assert( s_rtLights.untargetedLights == count && s_rtLights.numLights == 0 );
         free( many );
     }
 
     /* backsplash */
     shader_t shader;
     float total = 0;
-    rtxRtPackedVertex_t square[4] = { { { 0, 0, 0 } }, { { 100, 0, 0 } }, { { 100, 100, 0 } }, { { 0, 100, 0 } } };
-    rtxRtPackedVertex_t strip[4] = { { { 0, 0, 0 } }, { { 3000, 0, 0 } }, { { 3000, 100, 0 } }, { { 0, 100, 0 } } };
+    vkRtPackedVertex_t square[4] = { { { 0, 0, 0 } }, { { 100, 0, 0 } }, { { 100, 100, 0 } }, { { 0, 100, 0 } } };
+    vkRtPackedVertex_t strip[4] = { { { 0, 0, 0 } }, { { 3000, 0, 0 } }, { { 3000, 100, 0 } }, { { 0, 100, 0 } } };
     uint32_t quad[6] = { 0, 1, 2, 0, 2, 3 };
-    rtxRtCpuGeometry_t small = { square, quad, 4, 6 };
-    rtxRtCpuGeometry_t large = { strip, quad, 4, 6 };
+    vkRtCpuGeometry_t small = { square, quad, 4, 6 };
+    vkRtCpuGeometry_t large = { strip, quad, 4, 6 };
     const vec3_t up = { 0, 0, 1 }, white = { 1, 1, 1 };
 
     /* id's q3map: a face within the subdivision, one light at its centre */
@@ -340,7 +350,7 @@ int main() {
 def grid_harness(listed):
     """The light grid's build, with every cell's candidates listed from the
     lights' reach (listed) or found by scanning every light (not listed)."""
-    lights = (ROOT / 'code/rendererrtx/rt/rt_lights.c').read_text(encoding='utf-8')
+    lights = (ROOT / 'code/renderervk/rt/rt_lights.c').read_text(encoding='utf-8')
     defines = [line for line in lights.splitlines() if line.startswith('#define RT_LIGHT_')]
     if not listed:
         defines = [re.sub(r'^(#define RT_LIGHT_MAX_LISTED\s+).*$', r'\g<1>0u', line) for line in defines]
@@ -348,7 +358,7 @@ def grid_harness(listed):
 #define _CRT_SECURE_NO_WARNINGS 1
 #include "code/qcommon/q_shared.c"
 #include "code/qcommon/q_math.c"
-#include "code/rendererrtx/rt/rt_gpu.h"
+#include "code/renderervk/rt/rt_gpu.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -381,6 +391,15 @@ static struct {
 } ri = { HostMalloc, HostFree, HostPrintf };
 #define RT_HostAlloc( bytes ) malloc( (size_t)( bytes ) )
 #define RT_HostFree( block ) free( block )
+static qboolean RT_GrowArray( void **ptr, uint32_t *capacity, uint32_t need, size_t elemSize, uint32_t minCap ) {
+    uint32_t next; void *buf;
+    if ( need <= *capacity ) return qtrue;
+    next = *capacity ? *capacity : minCap;
+    while ( next < need ) next *= 2u;
+    buf = realloc( *ptr, (size_t)next * elemSize );
+    if ( !buf ) return qfalse;
+    *ptr = buf; *capacity = next; return qtrue;
+}
 '''
     source += '\n'.join(defines) + '\n'
     source += between(lights, 'typedef struct {\n\tchar\tclassname[64];', '} rtLightEntity_t;')
@@ -401,6 +420,7 @@ static struct {
         'static qboolean RT_LightCellRange( uint32_t l, float cellSize, int lo[3], int hi[3] )',
         'static uint32_t *RT_ListCellLights( uint32_t numCells, float cellSize, uint32_t **outStart )',
         'static qboolean RT_Vec3Valid( const vec3_t v, float limit )',
+        'static qboolean RT_BuildLightAliasTable( uint32_t numCells, const rtCellCandidate_t *weights )',
         'static qboolean RT_BuildLightGrid( void )',
     ):
         source += function(lights, signature)
@@ -474,18 +494,17 @@ int main( void ) {
         return 4;
     }
     const uint32_t cells = (uint32_t)( s_rtLights.dims[0] * s_rtLights.dims[1] * s_rtLights.dims[2] );
-    float previous = 0.0f;
+    double pmfSum = 0.0;
     for ( uint32_t l = 0; l < count; l++ ) {
-        floatint_t cdf, pdf;
-        cdf.u = s_rtLights.cells[(cells+l)*2];
-        pdf.u = s_rtLights.cells[(cells+l)*2+1];
-        /* Compare the stored float PDF with a float-width subtraction,
-           including when the host keeps x87 intermediates in registers. */
-        volatile float expectedPdf = cdf.f-previous;
-        if ( !( cdf.f > previous ) || pdf.f != expectedPdf ) return 7;
-        previous = cdf.f;
+        floatint_t prob, pmf;
+        uint32_t alias = s_rtLights.cells[(cells + l) * 2 + 1];
+        prob.u = s_rtLights.cells[(cells + l) * 2];
+        pmf.u = s_rtLights.cells[(cells + count + (l >> 1)) * 2 + (l & 1u)];
+        if ( !( prob.f >= 0.0f && prob.f <= 1.0f ) || alias >= count ) return 7;
+        if ( !( pmf.f > 0.0f ) ) return 7;
+        pmfSum += (double)pmf.f;
     }
-    if ( previous != 1.0f || s_rtLights.overflowCells == 0 || s_rtLights.overflowEntries == 0 ||
+    if ( fabs( pmfSum - 1.0 ) > 1e-4 || s_rtLights.overflowCells == 0 || s_rtLights.overflowEntries == 0 ||
          !( s_rtLights.overflowImportance > 0 && s_rtLights.candidateImportance > s_rtLights.overflowImportance ) ) return 8;
     /* which way the build found each cell's candidates */
     listed = RT_ListCellLights( cells, s_rtLights.cellSize, &start );
@@ -517,10 +536,10 @@ int main( void ) {
     static mnode_t leaf;
     static world_t world;
     enum { LIGHTS = 700, TRACED = 1400, WORLD = 1500, LOOSE = 20 };
-    static rtxRtPackedVertex_t vertices[WORLD * 3];
+    static vkRtPackedVertex_t vertices[WORLD * 3];
     static uint32_t indices[WORLD * 3];
     static int lightOf[WORLD];
-    const rtxRtCpuGeometry_t geometry = { vertices, indices, WORLD * 3, WORLD * 3 };
+    const vkRtCpuGeometry_t geometry = { vertices, indices, WORLD * 3, WORLD * 3 };
     const vec3_t radiance = { 1, 2, 3 }, white = { 1, 1, 1 }, origin = { 0, 0, 64 }, up = { 0, 0, 1 };
     uint32_t t, k, matched = 0, generation, *map;
 
@@ -744,12 +763,14 @@ class RtxLightEntityTests(unittest.TestCase):
         # the light sampler (rt_path.glsl's rt_reflected_light): the world
         # triangle it hit names its light by their shared centroid, only among
         # the triangles reflections meet, and only those lights are weighed.
-        lights = (ROOT / 'code/rendererrtx/rt/rt_lights.c').read_text(encoding='utf-8')
+        lights = (ROOT / 'code/renderervk/rt/rt_lights.c').read_text(encoding='utf-8')
         source = harness()
         for signature in (
             'static void RT_TriangleCentroid(',
             'static void RT_AddTriangleLight(',
             'static uint32_t RT_CentroidHash(',
+            'static qboolean RT_PointNear(',
+            'static qboolean RT_TriangleMatchesLight(',
             'static uint32_t *RT_MapPrimitiveLights(',
         ):
             source += function(lights, signature)

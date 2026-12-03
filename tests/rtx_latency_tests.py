@@ -36,9 +36,10 @@ using qboolean=int;
 using VkResult=int;
 enum refFrameEvent_t {REF_FRAME_PREPARE_INPUT,REF_FRAME_INPUT_POLLED,REF_FRAME_INPUT_SAMPLE,
                      REF_FRAME_SIMULATION_BEGIN,REF_FRAME_SIMULATION_END,REF_FRAME_EVENT_COUNT};
+#define VK_RT_MODE_PATH_TRACING 1
 struct {int64_t events[REF_FRAME_EVENT_COUNT];float earlyFence,lateFence,earlyAcquire,lateAcquire,submitMs,presentMs;
         qboolean preparingInput;int lastSubmittedSlot;} s_vkRtLatency;
-struct Cvar {int integer;}; Cvar policy={1}; Cvar *rtx_rt_low_latency=&policy;
+struct Cvar {int integer;}; Cvar policy={1}; Cvar *r_rt_low_latency=&policy;
 struct Slot {int waitForFence,rendering_finished_fence,swapchain_image_acquired;};
 struct {int device,cmd_index;Slot tess[2],*cmd;struct {int activeRtMode;} caps;} vk;
 static bool minimized=false;
@@ -47,6 +48,7 @@ static qboolean Minimized(){return minimized;}
 static void Print(int,const char*,...){}
 struct {qboolean (*CL_IsMinimized)();void (*Printf)(int,const char*,...);} ri={Minimized,Print};
 static int64_t vk_rt_now_microseconds(){return 100;}
+static qboolean vk_rt_trace_available(){return vk.caps.activeRtMode == VK_RT_MODE_PATH_TRACING ? qtrue : qfalse;}
 static const char *vk_result_string(int){return "failure";}
 static void vk_rt_latency_wait(int64_t,qboolean){}
 static VkResult qvkWaitForFences(int,int,int *f,int,uint64_t){
@@ -54,12 +56,12 @@ static VkResult qvkWaitForFences(int,int,int *f,int,uint64_t){
 }
 static void vk_acquire_frame_image(){assert(s_vkRtLatency.preparingInput);acquires++;}
 '''
-        source += function((ROOT / 'code/rendererrtx/vk.c').read_text(), 'void vk_rt_frame_event(')
-        source += (ROOT / 'code/rendererrtx/rt/rt_frame_stats.h').read_text()
+        source += function((ROOT / 'code/renderervk/rt/rt_vulkan.c').read_text(), 'void vk_rt_frame_event(')
+        source += (ROOT / 'code/renderervk/rt/rt_frame_stats.h').read_text()
         source += r'''
 static void Clear(){waits=acquires=0;waited=-1;}
 int main(){
-    vk.device=1;vk.caps.activeRtMode=2;vk.cmd_index=0;
+    vk.device=1;vk.caps.activeRtMode=VK_RT_MODE_PATH_TRACING;vk.cmd_index=0;
     vk.tess[0]={1,10,0};vk.tess[1]={1,11,0};s_vkRtLatency.lastSubmittedSlot=1;
     vk_rt_frame_event(REF_FRAME_PREPARE_INPUT,90);
     assert(waits==1 && waited==11 && acquires==1);
@@ -78,6 +80,7 @@ int main(){
     assert(waits==0 && acquires==0);vk.device=1;
     Clear();vk.caps.activeRtMode=0;vk_rt_frame_event(REF_FRAME_PREPARE_INPUT,96);
     assert(waits==0 && acquires==0);
+    vk.caps.activeRtMode=VK_RT_MODE_PATH_TRACING;
     vk_rt_frame_event(REF_FRAME_INPUT_SAMPLE,97);
     assert(s_vkRtLatency.events[REF_FRAME_INPUT_SAMPLE]==97 && waits==0);
     rtFrameStats_t stats={};float a,b,c;
@@ -114,7 +117,7 @@ int main(){
         self.assertLess(source.index('CL_RendererSimulation( qtrue );'), simulation)
         self.assertGreater(source.index('CL_RendererSimulation( qfalse );'), simulation)
         self.assertIn('CL_Frame( gameMsec, realMsec );', source)
-        paced = function((ROOT / 'code/rendererrtx/vk.c').read_text(), 'void vk_rt_frame_event(')
+        paced = function((ROOT / 'code/renderervk/rt/rt_vulkan.c').read_text(), 'void vk_rt_frame_event(')
         for forbidden in ('QueueWaitIdle', 'DeviceWaitIdle', 'com_frameTime', 'Com_EventLoop', 'qvkResetFences'):
             self.assertNotIn(forbidden, paced)
 

@@ -4,7 +4,7 @@
 
 FnQL exposes the supported non-postprocess portion of the retail Quake Live
 renderer and video cvar surface without replacing the renderer improvements
-inherited from FnQ3. The compatibility contract is shared by the GLx, Vulkan, and RTX renderer
+inherited from FnQ3. The compatibility contract is shared by the GLx and unified Vulkan renderer
 modules. Platform-owned video aliases live in the client, where renderer
 restarts and actual drawable dimensions are known.
 
@@ -72,7 +72,7 @@ bloom threshold and keeps exactly one bloom owner across every backend.
 ## Capability and Fallback Rules
 
 FnQ3's `r_hdr`, `r_hdrPrecision`, and `r_hdrBloomFormat` controls exclusively
-select scene and bloom storage on GLx, Vulkan, and RTX. A retail profile can
+select scene and bloom storage on GLx and Vulkan. A retail profile can
 still contain names from the unsupported QL postprocess family, but those names
 remain unknown or module-owned and cannot affect renderer behavior.
 
@@ -99,8 +99,8 @@ inert is preferable to introducing a divergent submission path.
 video publication, operational renderer consumers, the complete absence of QL
 postprocess controls and shader stages, and FnQ3 framebuffer ownership across
 every retained renderer. `tests/fnq3_bloom_parity_source_tests.py` pins the
-FnQ3 bloom implementation, exact GLx/Vulkan final-output contracts, the
-QL-free RTX extension, and rejects QL postprocess pipeline fingerprints.
-Compile validation must cover all three renderer modules plus the client
+FnQ3 bloom implementation, exact GLx/Vulkan final-output contracts, and
+rejects QL postprocess pipeline fingerprints.
+Compile validation must cover both renderer modules plus the client
 translation unit. Runtime retail validation should use legitimate Steam assets,
 windowed mode, deterministic FnQ3 settings, and an isolated profile.

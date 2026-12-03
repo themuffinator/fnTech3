@@ -15,7 +15,7 @@ POLYBACK = ROOT/'code/renderercommon/tr_wolfet_2d_poly_backend.h'
 VIEWPARMS = ROOT/'code/renderercommon/tr_wolfet_view_parms.h'
 RECORD = ROOT/'docs/fntech3/2026-09-18-wolfet-client-services.md'
 
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def _function(path, signature):

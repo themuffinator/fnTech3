@@ -34,7 +34,7 @@ import zipfile
 from compiler_support import engine_fixture_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 INSTALLS = {
     'COM_GAME_QUAKE3': Path(os.environ.get('FNTECH3_Q3_ROOT',
                                            r'C:\Program Files (x86)\Steam\steamapps\common\Quake 3 Arena')) / 'baseq3',
@@ -181,12 +181,12 @@ class SkySunUnitsTests(unittest.TestCase):
     def test_the_scan_reads_rtx_parsers_keys(self):
         header = read('code/renderercommon/tr_sky_sun_units.h')
         keys = set(re.findall(r'"(_[A-Za-z0-9_]+)"', header))
-        lights = read('code/rendererrtx/rt/rt_lights.c')
+        lights = read('code/renderervk/rt/rt_lights.c')
         parser = lights[lights.index('!Q_stricmp( key, "_ambient" )'):]
         parser = parser[:parser.index('!Q_stricmp( key, "radius" )')]
         rtx = set()
         for branch in re.split(r'\} else if', parser):
-            if 'ent.q3map2 = qtrue' in branch:
+            if 'ent->q3map2 = qtrue' in branch:
                 rtx |= set(re.findall(r'Q_stricmpn?\( key, "(_[A-Za-z0-9_]+)"', branch))
         self.assertEqual(rtx, keys)
         self.assertIn('ri.gameId != COM_GAME_RTCW_SP && ri.gameId != COM_GAME_RTCW_MP', parser)
@@ -205,9 +205,9 @@ class SkySunUnitsTests(unittest.TestCase):
                 units = function(main, 'static void R_CSMSunLightmapColor( vec3_t out )')
                 self.assertIn('if ( tr.worldSun.unitColour ) {', units)
                 self.assertNotIn('R_CSMSkySunUnitColour', main)
-        vk = read('code/rendererrtx/vk.c')
+        vk = read('code/renderervk/vk.c')
         self.assertLess(vk.index('#include "../renderercommon/tr_sky_sun_units.h"'), vk.index('#include "rt/rt_lights.c"'))
-        find = function(read('code/rendererrtx/rt/rt_lights.c'), 'static void RT_FindSun( void )')
+        find = function(read('code/renderervk/rt/rt_lights.c'), 'static void RT_FindSun( void )')
         self.assertIn('if ( R_SkySunUnitLengthColour( ri.gameId, s_rtLights.q3map2 ) ) {', find)
         self.assertNotIn('if ( !s_rtLights.q3map2 ) {\n\t\t\tlength', find)
 

@@ -122,7 +122,7 @@ def launch(runtime, installation, profile, home, renderer, cfg_values, tail, tim
                    fs_game='', fs_cdpath='', r_fullscreen='0', r_mode='-1', r_customWidth=str(WIDTH),
                    r_customHeight=str(HEIGHT), in_mouse='0', in_joystick='0', in_nograb='1',
                    s_initsound='0', com_steamIntegration='0', fs_skipWorkshop='1', cl_webuiEnable='0',
-                   cl_renderer=renderer, logfile='2', net_enabled='0', rtx_rt_mode='0', rtx_rt_require='0',
+                   cl_renderer=renderer, logfile='2', net_enabled='0', r_rt_mode='0', r_rt_require='0',
                    com_maxfps='60', com_recommendedSet='1', **spec['startup'])
     command = [str(executable)]
     for key, value in startup.items():

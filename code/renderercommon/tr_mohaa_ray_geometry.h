@@ -2,7 +2,7 @@
 #ifndef FNTECH3_TR_MOHAA_RAY_GEOMETRY_H
 #define FNTECH3_TR_MOHAA_RAY_GEOMETRY_H
 
-/* Included by the RTX transport after its checked geometry/material helpers.
+/* Included by the Vulkan RT transport after its checked geometry/material helpers.
  *
  * Medal of Honor's TIKI models are posed and skinned by the engine
  * (tr_mohaa_render.h), and the trace takes each surface as
@@ -62,7 +62,7 @@ static qboolean RT_MOHAAScratch( uint32_t verts, uint32_t indexes ) {
 	return qtrue;
 }
 
-static qboolean vk_rt_append_mohaa_entity_geometry( rtxRtCpuGeometry_t *geometry, const trRefEntity_t *ent ) {
+static qboolean vk_rt_append_mohaa_entity_geometry( vkRtCpuGeometry_t *geometry, const trRefEntity_t *ent ) {
 	const model_t *model = R_GetModelByHandle( ent->e.hModel );
 	const float *bones;
 	int i;
@@ -74,7 +74,6 @@ static qboolean vk_rt_append_mohaa_entity_geometry( rtxRtCpuGeometry_t *geometry
 	for ( i = 0; i < model->numMohaaSurfaces; ++i ) {
 		const mohaaSurface_t *surface = model->mohaaSurfaces + i;
 		const shader_t *shader = R_MOHAASurfaceShader( ent, surface, NULL, NULL );
-		vec4_t tangent = { 1, 0, 0, 1 };
 		uint32_t material, base, valid = 0;
 		int verts, indexCount = 0, v, t;
 		if ( !shader ) continue;
@@ -89,7 +88,7 @@ static qboolean vk_rt_append_mohaa_entity_geometry( rtxRtCpuGeometry_t *geometry
 			vec3_t world, worldNormal;
 			vk_rt_transform_point( ent, s_rtMohaaXyz[v], world );
 			vk_rt_transform_direction( ent, s_rtMohaaNormal[v], worldNormal );
-			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, tangent, s_rtMohaaSt[v],
+			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, s_rtMohaaSt[v],
 				0xffffffffu, material, NULL ) ) return qfalse;
 		}
 		for ( t = 0; t + 2 < indexCount; t += 3 ) {
@@ -99,7 +98,7 @@ static qboolean vk_rt_append_mohaa_entity_geometry( rtxRtCpuGeometry_t *geometry
 			++valid;
 		}
 		geometry->sourceTriangleCount += valid;
-		if ( geometry->materials[material].flags & RTX_RT_MATFLAG_MASKED ) geometry->maskedTriangleCount += valid;
+		if ( geometry->materials[material].flags & VK_RT_MATFLAG_MASKED ) geometry->maskedTriangleCount += valid;
 		++geometry->sourceEntityCount;
 	}
 	return qtrue;

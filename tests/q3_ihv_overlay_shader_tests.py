@@ -19,7 +19,7 @@ from compiler_support import compiler_target_args
 from model_shader_tests import PRELUDE
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 HOST = r'''
 #ifndef MAX_SHADER_STAGES

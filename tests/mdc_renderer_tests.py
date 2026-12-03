@@ -232,7 +232,7 @@ class MdcRendererTests(unittest.TestCase):
         elif os.name != 'nt':
             target = ['-m32']
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(prefix='mdc-render-', dir=ROOT / '.tmp') as temp:
                 source = renderer_fixture(renderer) + CHECKS
                 folder = Path(temp)

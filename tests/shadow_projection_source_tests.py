@@ -227,7 +227,7 @@ def check_vulkan_api_shadow_contracts(
 
 def main() -> int:
     failures: list[str] = []
-    check_vulkan_api_shadow_contracts("RTX", "code/rendererrtx", failures)
+    check_vulkan_api_shadow_contracts("Vulkan", "code/renderervk", failures)
     vk = read_text("code/renderervk/vk.c")
     vk_backend = read_text("code/renderervk/tr_backend.c")
     vk_csm_frag = read_text("code/renderervk/shaders/csm_shadow.frag")

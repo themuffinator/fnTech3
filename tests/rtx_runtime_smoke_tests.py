@@ -222,7 +222,7 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(cvar_value(command, "fs_steampath"), "retail")
         self.assertEqual(cvar_value(command, "fs_homepath"), "isolated-home")
         self.assertEqual(cvar_value(command, "cl_allowDownload"), "0")
-        self.assertEqual(cvar_value(command, "cl_renderer"), "rtx")
+        self.assertEqual(cvar_value(command, "cl_renderer"), "vk")
         self.assertEqual(cvar_value(command, "r_fullscreen"), "0")
         self.assertEqual(cvar_value(command, "r_mode"), "-1")
         self.assertEqual(command[command.index("+devmap") + 1], "campgrounds")
@@ -241,15 +241,15 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
             "r_hdr": "0",
             "r_liquid": "0",
             "r_surfaceLightProxies": "0",
-            "rtx_rt_async_overlap": "0",
+            "r_rt_async_overlap": "0",
         }
         raster = rtx_runtime_smoke.profile_cvars("raster", 960, 540)
         native = rtx_runtime_smoke.profile_cvars("native", 960, 540)
         for cvar, expected in conservative.items():
             self.assertEqual(raster[cvar], expected)
             self.assertEqual(native[cvar], expected)
-        self.assertEqual((raster["rtx_rt_mode"], raster["rtx_rt_require"]), ("0", "0"))
-        self.assertEqual((native["rtx_rt_mode"], native["rtx_rt_require"]), ("2", "1"))
+        self.assertEqual((raster["r_rt_mode"], raster["r_rt_require"]), ("0", "0"))
+        self.assertEqual((native["r_rt_mode"], native["r_rt_require"]), ("1", "1"))
 
     def test_all_plan_describes_both_profiles_without_starting_a_process(self) -> None:
         parser = rtx_runtime_smoke.create_parser()
@@ -271,7 +271,7 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
         encoded = json.dumps(plan)
         self.assertEqual([entry["name"] for entry in plan["profiles"]], ["raster", "native"])
         self.assertIn('"r_fullscreen": "0"', encoded)
-        self.assertIn('"rtx_rt_require": "1"', encoded)
+        self.assertIn('"r_rt_require": "1"', encoded)
 
     def test_plan_mode_is_read_only(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -298,12 +298,12 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
             self.assertTrue(json.loads(stdout.getvalue())["planned"])
 
     def test_capability_evidence_accepts_both_renderer_diagnostic_forms(self) -> None:
-        compact = "rtx_rt_mode: requested=2 active=2 require=1"
+        compact = "r_rt_mode: requested=1 active=1 require=1"
         named = (
-            "RTX capability gate: requested=ray_tracing_pipeline (2), "
-            "active=ray_tracing_pipeline (2), require=1"
+            "Vulkan RT capability gate: requested=path_tracing (1), "
+            "active=path_tracing (1), require=1"
         )
-        expected = {"requested": 2, "active": 2, "require": 1}
+        expected = {"requested": 1, "active": 1, "require": 1}
         self.assertEqual(rtx_runtime_smoke.parse_mode_evidence(compact), expected)
         self.assertEqual(rtx_runtime_smoke.parse_mode_evidence(named), expected)
 
@@ -315,7 +315,7 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
             passed, failures, _ = rtx_runtime_smoke.evaluate_profile(
                 "native",
                 process,
-                "rtx_rt_mode: requested=2 active=0 require=1\nVUID-example",
+                "r_rt_mode: requested=2 active=0 require=1\nVUID-example",
                 [capture],
                 32,
                 24,
@@ -331,7 +331,7 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
             passed, failures, mode = rtx_runtime_smoke.evaluate_profile(
                 "raster",
                 {"status": "exited", "returnCode": 0},
-                "rtx_rt_mode: requested=0 active=0 require=0",
+                "r_rt_mode: requested=0 active=0 require=0",
                 [capture],
                 32,
                 24,
@@ -446,7 +446,7 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
             passed, failures, _ = rtx_runtime_smoke.evaluate_profile(
                 "raster",
                 {"status": "exited", "returnCode": 0},
-                "rtx_rt_mode: requested=0 active=0 require=0",
+                "r_rt_mode: requested=0 active=0 require=0",
                 [capture],
                 32,
                 24,
@@ -478,7 +478,7 @@ class RtxRuntimeSmokeTests(unittest.TestCase):
                 screenshot.parent.mkdir(parents=True)
                 screenshot.write_bytes(make_test_png(32, 24))
                 log_path.write_text(
-                    "rtx_rt_mode: requested=0 active=0 require=0\n",
+                    "r_rt_mode: requested=0 active=0 require=0\n",
                     encoding="utf-8",
                 )
                 return {"status": "exited", "returnCode": 0, "cleanup": "natural-exit"}

@@ -574,6 +574,43 @@ void RB_SurfaceAliceTiki( void *data ) {
 	tess.numIndexes += indexes;
 }
 
+#ifdef USE_VULKAN_RT
+const shader_t *R_AliceSurfaceShader( const trRefEntity_t *ent, const aliceSurface_t *surface, int surfaceIndex ) {
+	const int state = ( ent && surfaceIndex >= 0 && surfaceIndex < (int)ARRAY_LEN( ent->e.alice.surfaces ) ) ?
+		ent->e.alice.surfaces[surfaceIndex] : 0;
+
+	if ( !ent || !surface || ( surface->flags & ALICE_SURFACE_NODRAW ) || ( state & 4 ) ||
+		!surface->numVerts || !surface->numIndexes ) {
+		return NULL;
+	}
+	if ( ent->e.customShader && !ent->e.alice.customShaderPass ) {
+		return R_GetShaderByHandle( ent->e.customShader );
+	}
+	if ( ent->e.customSkin > 0 && ent->e.customSkin < tr.numSkins ) {
+		const skin_t *skin = R_GetSkinByHandle( ent->e.customSkin );
+		return ( skin && skin->numSurfaces > 0 ) ? skin->surfaces[surfaceIndex % skin->numSurfaces].shader : tr.defaultShader;
+	}
+	if ( ( state & 0x40 ) && surface->numSkins > 1 ) {
+		return R_AliceSkinShader( surface, ( state & 2 ) + ent->e.skinNum );
+	}
+	return R_AliceSkinShader( surface, ( state & 3 ) + ent->e.skinNum );
+}
+
+qboolean R_AliceTikiTessellateTraceSurface( const trRefEntity_t *ent, const aliceSurface_t *surface,
+	vec4_t *xyz, vec4_t *normal, vec2_t *st, glIndex_t *indexes, int maxVerts, int maxIndexes,
+	int *outVerts, int *outIndexes ) {
+	if ( !ent || !surface || !surface->model || !surface->model->aliceModel ||
+		!xyz || !normal || !st || !indexes || !outVerts || !outIndexes ) {
+		return qfalse;
+	}
+	*outVerts = 0;
+	*outIndexes = 0;
+	return RA_TikiTessellateLod( surface->model->aliceModel, surface->index, &ent->e.alice,
+		ent->e.alice.bones, 1.0f, xyz, normal, st, indexes, 0, maxVerts, maxIndexes,
+		outVerts, outIndexes );
+}
+#endif
+
 /*
 ==================
 RB_SurfaceAliceSprite

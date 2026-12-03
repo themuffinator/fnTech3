@@ -97,7 +97,7 @@ class RitualFarFogTests(unittest.TestCase):
                       'backEnd.viewParms.aliceFarFog &&\n'
                       '\t\t!backEnd.projection2D && ( !shader->isSky || backEnd.viewParms.aliceFarCull ) ) {\n'
                       '\t\treturn 0;', render)
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 source = read(f'code/{renderer}/tr_shade.c')
                 begin = source.index('void RB_BeginSurface( shader_t *shader, int fogNum ) {')
@@ -114,7 +114,7 @@ class RitualFarFogTests(unittest.TestCase):
                       '\t\tdraw.color[3] = 0;', vk)
         shade = read('code/renderer/tr_shade.c')
         self.assertIn('\tif ( RB_RitualFarFogTakesPass( tess.shader ) )\n\t{\n\t\tRB_RitualFarFogPass();\n\t}', shade)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 source = read(f'code/{renderer}/tr_shade.c')
                 self.assertIn('\tif ( RB_RitualFarFogTakesPass( tess.shader ) ) {\n'

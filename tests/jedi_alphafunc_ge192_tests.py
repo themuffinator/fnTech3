@@ -120,7 +120,7 @@ class JediAlphaFuncGE192Tests(unittest.TestCase):
         backend = (ROOT / 'code/renderer/tr_backend.c').read_text(encoding='utf-8')
         self.assertIn('qglAlphaFunc( func < ARRAY_LEN( aliceFuncs ) ? aliceFuncs[func] : GL_ALWAYS, ref * ( 1.0f / 256.0f ) );', backend)
         self.assertIn('GL_ALWAYS, GL_EQUAL, GL_NOTEQUAL, GL_GREATER, GL_LESS, GL_GEQUAL, GL_LEQUAL', backend)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             vk = (ROOT / 'code' / renderer / 'vk.c').read_text(encoding='utf-8')
             self.assertIn('frag_spec_data[1].f = (float)ref * ( 1.0f / 256.0f );', vk)
             self.assertIn('static const int aliceDiscard[7] = { 0, 4, 1, 5, 2, 3, 6 };', vk)
@@ -128,7 +128,7 @@ class JediAlphaFuncGE192Tests(unittest.TestCase):
                       (ROOT / 'code/renderer/tr_vbo.c').read_text(encoding='utf-8'))
         self.assertIn('if ( pStage->aliceDynamic ) return qfalse;',
                       (ROOT / 'code/renderer/tr_shade.c').read_text(encoding='utf-8'))
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             source = (ROOT / 'code' / renderer / 'tr_shader.c').read_text(encoding='utf-8')
             name_to = source[source.index('static unsigned NameToAFunc('):]
             name_to = name_to[:name_to.index('\n}\n')]

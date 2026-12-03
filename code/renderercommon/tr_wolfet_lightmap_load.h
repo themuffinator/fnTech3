@@ -7,10 +7,7 @@
 /* Included by a renderer's BSP loader after R_LoadLightmaps. An external
  * lightmap is shifted for the map's overbright range exactly as a lightmap in
  * the BSP is, is never compressed, and draws opaque. */
-/* The ray-traced renderer keeps no per-lightmap average colours. */
-#ifndef RENDERER_RTX
 #define R_WOLFET_LIGHTMAP_AVERAGES
-#endif
 
 static image_t *R_LoadWolfETExternalLightmap( const char *name, float *average ) {
 	const qboolean debugIntensity = r_lightmap->integer == 2;

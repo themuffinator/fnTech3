@@ -32,7 +32,7 @@ def read(path):
 
 
 def fixture():
-    rtx = function(read('code/rendererrtx/vk.c'), 'qboolean vk_scene_linear_enabled( void )\n{')
+    rtx = function(read('code/renderervk/vk.c'), 'qboolean vk_scene_linear_enabled( void )\n{')
     arb = read('code/renderer/tr_arb.c')
     glx = (function(arb, 'static int FBO_HdrSceneLinearMode( void )\n{') +
            function(arb, 'static int FBO_HdrSceneLinearColorMode( void )\n{'))
@@ -117,13 +117,13 @@ class RTXSceneLinearGateTests(unittest.TestCase):
         self.compile_and_run(fixture())
 
     def test_fog_and_underwater_colours_follow_the_output_transform(self):
-        source = read('code/rendererrtx/vk.c')
+        source = read('code/renderervk/vk.c')
         self.assertNotIn('sceneLinear = ( r_hdr', source)
         self.assertEqual(source.count('sceneLinear = vk_scene_linear_enabled();'), 2)
         for consumer in ('frag_spec_data.scene_linear_mode = vk_scene_linear_enabled() ? 1 : 0;',
                          'vk.bloom_format = vk_scene_linear_enabled() ?'):
             self.assertIn(consumer, source)
-        image = function(read('code/rendererrtx/tr_image.c'),
+        image = function(read('code/renderervk/tr_image.c'),
                          'static qboolean R_ImageWantsSrgbDecode( imageColorSpace_t colorSpace )\n{')
         self.assertIn('vk_scene_linear_enabled()', image)
 

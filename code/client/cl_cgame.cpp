@@ -306,9 +306,9 @@ static qboolean CL_LiquidInteractionFeedEnabled( void ) {
 		cl_liquidFeedCheckFrame = cls.framecount;
 		cl_liquidFeedEnabled = ( re.AddLiquidInteractionToScene &&
 			( Cvar_VariableIntegerValue( "r_liquid" ) > 0 ||
-			  ( !Q_stricmp( Cvar_VariableString( "cl_renderer" ), "rtx" ) &&
-			    Cvar_VariableIntegerValue( "rtx_rt_mode" ) == 2 &&
-			    Cvar_VariableIntegerValue( "rtx_rt_liquids" ) > 0 ) ) &&
+			  ( !Q_stricmp( Cvar_VariableString( "cl_renderer" ), "vk" ) &&
+			    Cvar_VariableIntegerValue( "r_rt_mode" ) > 0 &&
+			    Cvar_VariableIntegerValue( "r_rt_liquids" ) > 0 ) ) &&
 			Cvar_VariableValue( "r_liquidRipples" ) > 0.0f ) ? qtrue : qfalse;
 	}
 	enabled = cl_liquidFeedEnabled;

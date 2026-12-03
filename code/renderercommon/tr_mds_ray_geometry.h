@@ -2,11 +2,11 @@
 #ifndef FNTECH3_TR_MDS_RAY_GEOMETRY_H
 #define FNTECH3_TR_MDS_RAY_GEOMETRY_H
 
-/* Included by the RTX transport after its checked geometry/material helpers. */
+/* Included by the Vulkan RT transport after its checked geometry/material helpers. */
 #include "tr_mds_entity.h"
 #include "tr_mds_material.h"
 
-static qboolean vk_rt_append_mds_entity_geometry( rtxRtCpuGeometry_t *geometry, const trRefEntity_t *ent ) {
+static qboolean vk_rt_append_mds_entity_geometry( vkRtCpuGeometry_t *geometry, const trRefEntity_t *ent ) {
 	const model_t *model = R_GetModelByHandle( ent->e.hModel );
 	const mdsModel_t *mds;
 	refEntity_t entity = ent->e;
@@ -21,7 +21,6 @@ static qboolean vk_rt_append_mds_entity_geometry( rtxRtCpuGeometry_t *geometry, 
 		const fnMdsSurfaceView_t *surface = &mesh->view;
 		const shader_t *shader;
 		uint32_t material, base, vertex, triangle, indexCount;
-		vec4_t tangent = { 1, 0, 0, 1 };
 		if ( !surface->numVerts || !surface->numTriangles || R_MeshSurfaceHidden( &entity, mesh->name ) ) continue;
 		shader = R_MdsSurfaceShader( &entity, mesh );
 		if ( !vk_rt_checked_u32_multiply( surface->numTriangles, 3, &indexCount ) ||
@@ -35,7 +34,7 @@ static qboolean vk_rt_append_mds_entity_geometry( rtxRtCpuGeometry_t *geometry, 
 			vk_rt_transform_point( ent, local, world );
 			vk_rt_transform_direction( ent, normal, worldNormal );
 			memcpy( uv, mesh->vertices[vertex].st, sizeof( uv ) );
-			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, tangent, uv, 0xffffffffu, material, NULL ) )
+			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, uv, 0xffffffffu, material, NULL ) )
 				return qfalse;
 		}
 		for ( triangle = 0; triangle < surface->numTriangles; ++triangle ) {
@@ -44,7 +43,7 @@ static qboolean vk_rt_append_mds_entity_geometry( rtxRtCpuGeometry_t *geometry, 
 				base + FnMds_U32( indices + 4 ), base + FnMds_U32( indices + 8 ) ) ) return qfalse;
 		}
 		geometry->sourceTriangleCount += surface->numTriangles;
-		if ( geometry->materials[material].flags & RTX_RT_MATFLAG_MASKED ) geometry->maskedTriangleCount += surface->numTriangles;
+		if ( geometry->materials[material].flags & VK_RT_MATFLAG_MASKED ) geometry->maskedTriangleCount += surface->numTriangles;
 		++geometry->sourceEntityCount;
 	}
 	return qtrue;

@@ -28,7 +28,7 @@ WHITE_BIND = ("if ( bundle->lightmap != LIGHTMAP_INDEX_NONE && ri.gameId == COM_
 
 class RTCWSnooperViewTests(unittest.TestCase):
     def test_every_renderer_draws_the_snooper_view_with_white_lightmaps(self):
-        for renderer in ("renderer", "renderervk", "rendererrtx"):
+        for renderer in ("renderer", "renderervk"):
             bind = body(read(f"code/{renderer}/tr_shade.c"), "R_BindAnimatedImage( const textureBundle_t *bundle ) {")
             self.assertIn(WHITE_BIND, bind, renderer)
             # before a lightmap's own image, animated or not, is bound

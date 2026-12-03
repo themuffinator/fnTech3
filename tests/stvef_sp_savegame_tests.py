@@ -484,7 +484,7 @@ int main() {
                       read('code/renderercommon/tr_public.h'))
         self.assertIn('byte *(*LoadImagePixels)( const char *name, int *width, int *height );',
                       read('code/renderercommon/tr_public.h'))
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             backend = read(f'code/{renderer}/tr_backend.c')
             self.assertIn('backEnd.stvefThumbnail )\n\t\t&& ', backend)
             self.assertIn('if ( backEnd.stvefThumbnail ) {\n\t\t\tRB_TakeSTVEFThumbnail();', backend)
@@ -500,7 +500,7 @@ int main() {
             self.assertIn('re.CaptureSTVEFThumbnail = RE_CaptureSTVEFThumbnail;', init)
             self.assertIn('re.LoadImagePixels = R_LoadImagePixels;', init)
             self.assertIn('#include "../renderercommon/tr_stvef_thumbnail.h"', init)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             # Vulkan copies the frame for reading only where one is wanted.
             self.assertIn('|| backEnd.stvefThumbnail )\n\t\t\t&& vk.capture.image )', read(f'code/{renderer}/vk.c'))
 

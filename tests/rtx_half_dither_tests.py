@@ -22,7 +22,7 @@ class RtxHalfDitherTests(unittest.TestCase):
         compiler = shutil.which('clang++') or shutil.which('g++')
         if compiler is None:
             self.skipTest('requires a C++ compiler')
-        shader = (ROOT / 'code/rendererrtx/shaders/rt_half_dither.glsl').read_text(encoding='utf-8')
+        shader = (ROOT / 'code/renderervk/shaders/rt_half_dither.glsl').read_text(encoding='utf-8')
         # The GLSL constructors and functions the dither uses, in C++.
         source = r'''
 #include <cassert>

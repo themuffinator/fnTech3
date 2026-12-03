@@ -122,7 +122,7 @@ def main():
                  in_mouse='0', in_nograb='1', in_joystick='0', s_volume='0', s_musicvolume='0',
                  net_ip='127.0.0.1', net_port=str(options.port), rconPassword='fxprobe', sv_pure='0',
                  com_maxfps='60', com_maxfpsUnfocused='60', thereisnomonkey='1', cg_effectdetail='1',
-                 g_ai='0', cl_shownet='2', rtx_rt_mode='0')
+                 g_ai='0', cl_shownet='2', r_rt_mode='0')
     args = [str(exe)]
     for key, value in cvars.items():
         args += ['+set', key, value]

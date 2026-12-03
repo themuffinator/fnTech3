@@ -2,11 +2,11 @@
 #ifndef FNTECH3_TR_WOLFET_RAY_GEOMETRY_H
 #define FNTECH3_TR_WOLFET_RAY_GEOMETRY_H
 
-/* Included by the RTX transport after its checked geometry/material helpers. */
+/* Included by the Vulkan RT transport after its checked geometry/material helpers. */
 #include "tr_wolfet_entity.h"
 #include "tr_wolfet_material.h"
 
-static qboolean vk_rt_append_wolfet_entity_geometry( rtxRtCpuGeometry_t *geometry,
+static qboolean vk_rt_append_wolfet_entity_geometry( vkRtCpuGeometry_t *geometry,
 	const trRefEntity_t *ent ) {
 	const model_t *model = R_GetModelByHandle( ent->e.hModel );
 	const wolfetMeshModel_t *mesh;
@@ -23,7 +23,6 @@ static qboolean vk_rt_append_wolfet_entity_geometry( rtxRtCpuGeometry_t *geometr
 		const fnWolfETMeshSurfaceView_t *view = &surface->view;
 		const shader_t *shader;
 		uint32_t material, base, vertex, triangle, indexCount;
-		vec4_t tangent = { 1, 0, 0, 1 };
 		if ( !view->numVerts || !view->numTriangles ) continue;
 		shader = R_WolfETSurfaceShader( &ent->e, surface );
 		if ( !vk_rt_checked_u32_multiply( view->numTriangles, 3, &indexCount ) ||
@@ -37,7 +36,7 @@ static qboolean vk_rt_append_wolfet_entity_geometry( rtxRtCpuGeometry_t *geometr
 			vk_rt_transform_point( ent, local, world );
 			vk_rt_transform_direction( ent, normal, worldNormal );
 			memcpy( uv, surface->vertices[vertex].st, sizeof( uv ) );
-			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, tangent, uv,
+			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, uv,
 				0xffffffffu, material, NULL ) ) return qfalse;
 		}
 		for ( triangle = 0; triangle < view->numTriangles; ++triangle ) {
@@ -46,7 +45,7 @@ static qboolean vk_rt_append_wolfet_entity_geometry( rtxRtCpuGeometry_t *geometr
 				base + FnWolfET_U32( indices + 4 ), base + FnWolfET_U32( indices + 8 ) ) ) return qfalse;
 		}
 		geometry->sourceTriangleCount += view->numTriangles;
-		if ( geometry->materials[material].flags & RTX_RT_MATFLAG_MASKED )
+		if ( geometry->materials[material].flags & VK_RT_MATFLAG_MASKED )
 			geometry->maskedTriangleCount += view->numTriangles;
 		++geometry->sourceEntityCount;
 	}
