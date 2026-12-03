@@ -13,7 +13,7 @@
         "$gcc",
         "$msCompile"
       ],
-      "detail": "Windows x86 development build for Q3, QL, RTCW SP/MP, Enemy Territory, Elite Force SP/Holomatch, Jedi Academy SP/MP, Jedi Outcast SP/MP, Alice, F.A.K.K.2, Medal of Honor, Q3Test 1.02â€“1.08, the Q3 IHV Test (dedicated only) and GLx/Vulkan/RTX. Every profile but Q3 and QL remains experimental."
+      "detail": "Windows x86 development build for Q3, QL, RTCW SP/MP, Enemy Territory, Elite Force SP/Holomatch, Jedi Academy SP/MP, Jedi Outcast SP/MP, Alice, F.A.K.K.2, Medal of Honor, Q3Test 1.02–1.08, the Q3 IHV Test (dedicated only) and GLx and Vulkan (with ray tracing). Every profile but Q3 and QL remains experimental."
     },
     {
       "label": "meson: build all games",
@@ -24,7 +24,7 @@
         "$gcc",
         "$msCompile"
       ],
-      "detail": "Windows x86 development build for Q3, QL, RTCW SP/MP, Enemy Territory, Elite Force SP/Holomatch, Jedi Academy SP/MP, Jedi Outcast SP/MP, Alice, F.A.K.K.2, Medal of Honor, Q3Test 1.02â€“1.08, the Q3 IHV Test (dedicated only) and GLx/Vulkan/RTX. Every profile but Q3 and QL remains experimental.",
+      "detail": "Windows x86 development build for Q3, QL, RTCW SP/MP, Enemy Territory, Elite Force SP/Holomatch, Jedi Academy SP/MP, Jedi Outcast SP/MP, Alice, F.A.K.K.2, Medal of Honor, Q3Test 1.02–1.08, the Q3 IHV Test (dedicated only) and GLx and Vulkan (with ray tracing). Every profile but Q3 and QL remains experimental.",
       "group": {
         "kind": "build",
         "isDefault": true
@@ -50,7 +50,7 @@
         "$gcc",
         "$msCompile"
       ],
-      "detail": "Windows x86 development build for Q3, QL, RTCW SP/MP, Enemy Territory, Elite Force SP/Holomatch, Jedi Academy SP/MP, Jedi Outcast SP/MP, Alice, F.A.K.K.2, Medal of Honor, Q3Test 1.02â€“1.08, the Q3 IHV Test (dedicated only) and GLx/Vulkan/RTX. Every profile but Q3 and QL remains experimental."
+      "detail": "Windows x86 development build for Q3, QL, RTCW SP/MP, Enemy Territory, Elite Force SP/Holomatch, Jedi Academy SP/MP, Jedi Outcast SP/MP, Alice, F.A.K.K.2, Medal of Honor, Q3Test 1.02–1.08, the Q3 IHV Test (dedicated only) and GLx and Vulkan (with ray tracing). Every profile but Q3 and QL remains experimental."
     },
     {
       "label": "meson: setup",
@@ -115,7 +115,7 @@
       "label": "run: q3 listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "q3", "+set", "fs_basepath", "${input:q3InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/q3/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:arenaGameType}", "+map", "${input:q3Map}"],
+      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "q3", "+set", "fs_basepath", "${input:q3InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/q3/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:arenaGameType}", "+map", "${input:q3Map}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -145,7 +145,7 @@
       "label": "run: ql listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "ql", "+set", "fs_basepath", "${input:qlInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/ql/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "1", "+set", "cl_webuiEnable", "1", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:qlMap}", "${input:qlFactory}"],
+      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "ql", "+set", "fs_basepath", "${input:qlInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/ql/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "1", "+set", "cl_webuiEnable", "1", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:qlMap}", "${input:qlFactory}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -175,7 +175,7 @@
       "label": "run: rtcw-sp SP",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "rtcw-sp", "+set", "fs_basepath", "${input:rtcwInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/rtcw-sp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gameskill", "${input:rtcwSkill}", "+spmap", "${input:rtcwSpMap}"],
+      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "rtcw-sp", "+set", "fs_basepath", "${input:rtcwInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/rtcw-sp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gameskill", "${input:rtcwSkill}", "+spmap", "${input:rtcwSpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -205,7 +205,7 @@
       "label": "run: rtcw-mp listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "rtcw-mp", "+set", "fs_basepath", "${input:rtcwInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/rtcw-mp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:rtcwMpGameType}", "+map", "${input:rtcwMpMap}"],
+      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "rtcw-mp", "+set", "fs_basepath", "${input:rtcwInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/rtcw-mp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "r_mode", "${input:windowMode}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:rtcwMpGameType}", "+map", "${input:rtcwMpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -235,7 +235,7 @@
       "label": "run: wolfet listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "wolfet", "+set", "fs_basepath", "${input:wolfetInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/wolfet/client/${input:wolfetMap}", "+set", "r_fullscreen", "0", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+set", "sv_pure", "${input:etPure}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:etGameType}", "+devmap", "${input:wolfetMap}"],
+      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "wolfet", "+set", "fs_basepath", "${input:wolfetInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/wolfet/client/${input:wolfetMap}", "+set", "r_fullscreen", "0", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+set", "sv_pure", "${input:etPure}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:etGameType}", "+devmap", "${input:wolfetMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -265,7 +265,7 @@
       "label": "run: stvef-sp SP",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "stvef-sp", "+set", "fs_basepath", "${input:stvefInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/stvef-sp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:stvefSpMap}"],
+      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "stvef-sp", "+set", "fs_basepath", "${input:stvefInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/stvef-sp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+set", "com_introplayed", "1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:stvefSpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -295,7 +295,7 @@
       "label": "run: stvef-mp listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "stvef-mp", "+set", "fs_basepath", "${input:stvefInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/stvef-mp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:arenaGameType}", "+map", "${input:stvefMpMap}"],
+      "args": ["+set", "cl_freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "stvef-mp", "+set", "fs_basepath", "${input:stvefInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/stvef-mp/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:arenaGameType}", "+map", "${input:stvefMpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -400,7 +400,7 @@
       "label": "run: alice SP",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "alice", "+set", "fs_basepath", "${input:aliceInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/alice/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "r_mode", "-1", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+map", "${input:aliceMap}"],
+      "args": ["+set", "freelook", "${input:freeLook}", "+set", "in_nograb", "0", "+set", "in_mouse", "${input:mouseInput}", "+set", "dedicated", "0", "+set", "com_gameProfile", "alice", "+set", "fs_basepath", "${input:aliceInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/alice/${input:renderer}", "+set", "r_fullscreen", "0", "+set", "r_mode", "-1", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "net_ip6", "::1", "+map", "${input:aliceMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -430,7 +430,7 @@
       "label": "run: jka-sp SP",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "jka-sp", "+set", "fs_basepath", "${input:jkaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jka-sp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jkaSpMap}"],
+      "args": ["+set", "com_gameProfile", "jka-sp", "+set", "fs_basepath", "${input:jkaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jka-sp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jkaSpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -445,7 +445,7 @@
       "label": "run: jka-mp listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "jka-mp", "+set", "fs_basepath", "${input:jkaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jka-mp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jkaMpMap}"],
+      "args": ["+set", "com_gameProfile", "jka-mp", "+set", "fs_basepath", "${input:jkaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jka-mp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jkaMpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -460,7 +460,7 @@
       "label": "run: jk2-sp SP",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "jk2-sp", "+set", "fs_basepath", "${input:jk2InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jk2-sp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jk2SpMap}"],
+      "args": ["+set", "com_gameProfile", "jk2-sp", "+set", "fs_basepath", "${input:jk2InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jk2-sp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jk2SpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -475,7 +475,7 @@
       "label": "run: jk2-mp listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "jk2-mp", "+set", "fs_basepath", "${input:jk2InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jk2-mp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jk2MpMap}"],
+      "args": ["+set", "com_gameProfile", "jk2-mp", "+set", "fs_basepath", "${input:jk2InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/jk2-mp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:jk2MpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -490,7 +490,7 @@
       "label": "run: fakk2 SP",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "fakk2", "+set", "fs_basepath", "${input:fakk2InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/fakk2/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:fakk2Map}"],
+      "args": ["+set", "com_gameProfile", "fakk2", "+set", "fs_basepath", "${input:fakk2InstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/fakk2/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:fakk2Map}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -520,7 +520,7 @@
       "label": "run: mohaa SP",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "mohaa", "+set", "fs_basepath", "${input:mohaaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/mohaa/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "0", "+set", "sv_maxclients", "1", "+map", "${input:mohaaMap}"],
+      "args": ["+set", "com_gameProfile", "mohaa", "+set", "fs_basepath", "${input:mohaaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/mohaa/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "0", "+set", "sv_maxclients", "1", "+map", "${input:mohaaMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -550,7 +550,7 @@
       "label": "run: q3test listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "q3test", "+set", "fs_basepath", "${input:q3testInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/q3test/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:q3testMap}"],
+      "args": ["+set", "com_gameProfile", "q3test", "+set", "fs_basepath", "${input:q3testInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/q3test/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+map", "${input:q3testMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -580,7 +580,7 @@
       "label": "run: mohaa listen",
       "type": "process",
       "command": "${workspaceFolder}\\meson\\build\\win32-dev\\fntech3.exe",
-      "args": ["+set", "com_gameProfile", "mohaa", "+set", "fs_basepath", "${input:mohaaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/mohaa/mp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:mohaaMpGameType}", "+set", "sv_maxclients", "16", "+map", "${input:mohaaMpMap}"],
+      "args": ["+set", "com_gameProfile", "mohaa", "+set", "fs_basepath", "${input:mohaaInstallPath}", "+set", "fs_homepath", "${workspaceFolder}/.tmp/vscode/mohaa/mp/${input:renderer}", "+set", "com_steamIntegration", "0", "+set", "cl_webuiEnable", "0", "+set", "net_ip", "127.0.0.1", "+set", "r_fullscreen", "0", "+set", "dedicated", "0", "+set", "net_ip6", "::1", "+set", "cl_renderer", "${input:renderer}", "+set", "r_rt_mode", "${input:rtMode}", "+set", "r_mode", "${input:windowMode}", "+set", "r_customWidth", "1024", "+set", "r_customHeight", "768", "+set", "in_mouse", "${input:mouseInput}", "+set", "in_nograb", "0", "+set", "cl_freelook", "${input:freeLook}", "+set", "logfile", "${input:launchLog}", "+set", "developer", "${input:launchDeveloper}", "+set", "s_backend", "${input:audioBackend}", "+set", "g_gametype", "${input:mohaaMpGameType}", "+set", "sv_maxclients", "16", "+map", "${input:mohaaMpMap}"],
       "options": {
         "cwd": "${workspaceFolder}\\meson\\build\\win32-dev"
       },
@@ -656,6 +656,22 @@
         "vk"
       ],
       "default": "glx"
+    },
+    {
+      "id": "rtMode",
+      "type": "pickString",
+      "description": "Vulkan ray tracing mode (applies when renderer is vk)",
+      "options": [
+        {
+          "label": "Off (raster)",
+          "value": "0"
+        },
+        {
+          "label": "Path traced",
+          "value": "1"
+        }
+      ],
+      "default": "0"
     },
     {
       "id": "qlFactory",
@@ -1632,7 +1648,7 @@
           "value": "oasis"
         },
         {
-          "label": "WÃ¼rzburg Radar",
+          "label": "Würzburg Radar",
           "value": "radar"
         },
         {
@@ -2453,19 +2469,19 @@
       "description": "Windowed resolution",
       "options": [
         {
-          "label": "800 Ã— 600",
+          "label": "800 × 600",
           "value": "4"
         },
         {
-          "label": "1024 Ã— 768",
+          "label": "1024 × 768",
           "value": "6"
         },
         {
-          "label": "1280 Ã— 720",
+          "label": "1280 × 720",
           "value": "13"
         },
         {
-          "label": "1920 Ã— 1080",
+          "label": "1920 × 1080",
           "value": "19"
         }
       ],

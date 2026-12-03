@@ -24,6 +24,8 @@ class VSCodeWorkflowSourceTests(unittest.TestCase):
         self.assertIn("'-Dzlib:default_library=static'", build)
         self.assertIn("[ValidateSet('Win32')]", build)
         self.assertIn("[ValidateSet('Win32')]", launch)
+        self.assertIn("[switch]$RayTracing", launch)
+        self.assertIn("'+set', 'r_rt_mode'", launch)
         self.assertIn("'meson\\build\\win32'", build)
         self.assertIn("'meson\\build\\win32'", launch)
         self.assertIn("if (-not $RunTests)", build)
@@ -61,6 +63,7 @@ class VSCodeWorkflowSourceTests(unittest.TestCase):
         self.assertNotIn("arm64", serialized)
         self.assertNotIn('"-platform", "x64"', serialized)
         self.assertNotIn("meson: test", serialized)
+        self.assertNotIn("glx/vulkan/rtx", serialized)
         for task in tasks["tasks"]:
             if not task.get("label", "").startswith("meson: build"):
                 continue

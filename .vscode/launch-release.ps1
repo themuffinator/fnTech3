@@ -6,6 +6,8 @@ param(
 	[ValidateSet('glx', 'vk')]
 	[string]$Renderer = 'glx',
 
+	[switch]$RayTracing,
+
 	[ValidateSet('client', 'dedicated')]
 	[string]$Target = 'client',
 
@@ -45,6 +47,12 @@ Set-Location $buildRoot
 if ($Target -eq 'dedicated') {
 	& $executablePath
 } else {
-	& $executablePath '+set' 'r_fullscreen' '0' '+set' 'cl_renderer' $Renderer
+	$launchArgs = @('+set', 'r_fullscreen', '0', '+set', 'cl_renderer', $Renderer)
+	if ($Renderer -eq 'vk') {
+		$launchArgs += @('+set', 'r_rt_mode', $(if ($RayTracing) { '1' } else { '0' }))
+	} elseif ($RayTracing) {
+		throw 'Ray tracing (-RayTracing) requires -Renderer vk.'
+	}
+	& $executablePath @launchArgs
 }
 exit $LASTEXITCODE
