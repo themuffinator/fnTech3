@@ -41,7 +41,7 @@ import zipfile
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 ALICE_ROOT = Path(os.environ.get('FNTECH3_ALICE_ROOT', r'E:\Games\Alice'))
 FAKK2_ROOT = Path(os.environ.get('FNTECH3_FAKK2_ROOT', str(ROOT / '.tmp' / 'fakk2-install' / 'game')))
 MOHAA_ROOT = Path(os.environ.get('FNTECH3_MOHAA_ROOT', r'E:\Games\Medal of Honor Allied Assault'))
@@ -541,7 +541,7 @@ int main() {
 
 class RTXRitualSunTests(unittest.TestCase):
     def test_the_path_tracer_takes_the_ritual_entity_sun(self):
-        lights = read('code/rendererrtx/rt/rt_lights.c')
+        lights = read('code/renderervk/rt/rt_lights.c')
         defines = '\n'.join(line for line in lights.splitlines() if line.startswith('#define RT_LIGHT_MAX_'))
         body = '\n'.join((defines, function(lights, 'static qboolean RT_FloatValid( float v, float limit )'),
                           function(lights, 'static qboolean RT_Vec3Valid( const vec3_t v, float limit )'),
@@ -549,7 +549,7 @@ class RTXRitualSunTests(unittest.TestCase):
         compile_and_run(self, RT_PRELUDE + body + RT_CHECKS, prefix='rtx-ritual-sun-')
 
     def test_only_the_ritual_profiles_take_it_and_mohaa_keeps_its_own(self):
-        lights = read('code/rendererrtx/rt/rt_lights.c')
+        lights = read('code/renderervk/rt/rt_lights.c')
         build = function(lights, 'static qboolean RT_BuildLights( void )')
         self.assertEqual(build.count('} else if ( !RT_FindRitualSun() ) {\n\t\t\tRT_FindSun();'), 2)
         self.assertNotIn('RitualModelLight', function(lights, 'static void RT_FindSun( void )'))

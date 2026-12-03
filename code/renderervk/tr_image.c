@@ -190,6 +190,10 @@ void R_ImageList_f( void ) {
 				format = "RGBA ";
 				estSize *= 4;
 				break;
+			case VK_FORMAT_R8G8B8A8_SRGB:
+				format = "sRGBA";
+				estSize *= 4;
+				break;
 			case VK_FORMAT_R8G8B8_UNORM:
 				format = "RGB  ";
 				estSize *= 3;
@@ -578,10 +582,10 @@ static imageColorSpace_t R_ImageColorSpaceForFlags( const char *name, imgFlags_t
 
 static qboolean R_ImageWantsSrgbDecode( imageColorSpace_t colorSpace )
 {
-#ifdef USE_FBO
+#ifdef USE_VULKAN
 	return ( colorSpace == IMAGE_COLORSPACE_SRGB &&
 		r_srgbTextures && r_srgbTextures->integer &&
-		r_hdr && r_hdr->integer > 0 ) ? qtrue : qfalse;
+		vk_scene_linear_enabled() ) ? qtrue : qfalse;
 #else
 	(void)colorSpace;
 	return qfalse;
@@ -1104,6 +1108,7 @@ image_t *R_CreateImage( const char *name, const char *name2, byte *pic, int widt
 	image->next = hashTable[ hash ];
 	hashTable[ hash ] = image;
 
+	image->index = tr.numImages;
 	tr.images[ tr.numImages++ ] = image;
 
 	image->flags = flags;
@@ -1351,6 +1356,69 @@ byte *R_LoadImagePixels( const char *name, int *width, int *height )
 }
 
 
+/*
+=================
+R_ImageSums
+
+An image's pixels summed for the path tracer's emitters (rt/rt_material.c):
+its plain average colour and alpha, and, when weight is given, the average
+of each pixel's colour at `scale` times weight() of that colour. All in 0..1.
+=================
+*/
+qboolean R_ImageSums( const char *name, const float scale[3], float ( *weight )( float r, float g, float b ),
+	float rgba[4], float weighted[3] )
+{
+	double sum[4] = { 0.0, 0.0, 0.0, 0.0 };
+	double part[3] = { 0.0, 0.0, 0.0 };
+	byte *pic;
+	const byte *pixel;
+	int width, height, pixels, i;
+
+	rgba[0] = rgba[1] = rgba[2] = 0.0f;
+	rgba[3] = 1.0f;
+	if ( weighted ) {
+		weighted[0] = weighted[1] = weighted[2] = 0.0f;
+	}
+	if ( !name || !name[0] ) {
+		return qfalse;
+	}
+	R_LoadImage( name, &pic, &width, &height );
+	if ( !pic || width <= 0 || height <= 0 ) {
+		if ( pic ) {
+			ri.Free( pic );
+		}
+		return qfalse;
+	}
+	pixels = width * height;
+	pixel = pic;
+	for ( i = 0; i < pixels; i++, pixel += 4 ) {
+		sum[0] += pixel[0];
+		sum[1] += pixel[1];
+		sum[2] += pixel[2];
+		sum[3] += pixel[3];
+		if ( weighted && weight ) {
+			const float r = pixel[0] / 255.0f * scale[0];
+			const float g = pixel[1] / 255.0f * scale[1];
+			const float b = pixel[2] / 255.0f * scale[2];
+			const float w = weight( r, g, b );
+			part[0] += r * w;
+			part[1] += g * w;
+			part[2] += b * w;
+		}
+	}
+	for ( i = 0; i < 4; i++ ) {
+		rgba[i] = (float)( sum[i] / ( (double)pixels * 255.0 ) );
+	}
+	if ( weighted ) {
+		for ( i = 0; i < 3; i++ ) {
+			weighted[i] = (float)( part[i] / (double)pixels );
+		}
+	}
+	ri.Free( pic );
+	return qtrue;
+}
+
+
 qboolean R_ImageAverageColor( const char *name, vec3_t color )
 {
 	byte *pic;
@@ -1473,7 +1541,8 @@ image_t	*R_FindImageFile( const char *name, imgFlags_t flags )
 		return NULL;
 	}
 
-	if ( tr.mapLoading && r_mapGreyScale->value > 0 ) {
+	// a data map (a normal map's directions) is not a colour to grey
+	if ( tr.mapLoading && r_mapGreyScale->value > 0 && !( flags & IMGFLAG_COLORSPACE_DATA ) ) {
 		byte *img;
 		int i;
 		for ( i = 0, img = pic; i < width * height; i++, img += 4 ) {
@@ -1537,17 +1606,21 @@ R_InitFogTable
 =================
 */
 void R_InitFogTable( void ) {
-	int		i;
-	float	d;
-	float	exp;
+	int i;
 
-	exp = 0.5;
-
-	for ( i = 0 ; i < FOG_TABLE_SIZE ; i++ ) {
-		d = powf( (float)i/(FOG_TABLE_SIZE-1), exp );
-
-		tr.fogTable[i] = d;
+	for ( i = 0; i < FOG_TABLE_SIZE; i++ ) {
+		tr.fogTable[i] = powf( (float)i / ( FOG_TABLE_SIZE - 1 ), 0.5f );
 	}
+}
+
+
+/* The lookup the fog texture is built from: Ritual's under the Ritual
+ * profiles (tr_fog_math.h), else Quake III's. */
+static float R_CompatibilityFogFactor( float s, float t ) {
+	if ( COM_GAME_ID_IS_RITUAL( ri.gameId ) ) {
+		return R_RitualFogFactor( s, t, tr.fogTable, FOG_TABLE_SIZE );
+	}
+	return R_LegacyFogFactor( s, t, tr.fogTable, FOG_TABLE_SIZE );
 }
 
 
@@ -1556,39 +1629,15 @@ void R_InitFogTable( void ) {
 R_FogFactor
 
 Returns a 0.0 to 1.0 fog density value
-This is called for each texel of the fog texture on startup
-and for each vertex of transparent shaders in fog dynamically
+This follows r_fogMode for transparent shader vertices. The compatibility
+fog texture is always generated from the profile's lookup above.
 ================
 */
 float R_FogFactor( float s, float t ) {
-	float	d;
-
-	// Ritual's fog image and vertex fog (tr_fog_math.h)
-	if ( COM_GAME_ID_IS_RITUAL( ri.gameId ) ) {
-		return R_RitualFogFactor( s, t, tr.fogTable, FOG_TABLE_SIZE );
+	if ( r_fogMode && r_fogMode->integer ) {
+		return R_AnalyticFogFactor( s, t );
 	}
-
-	s -= 1.0/512;
-	if ( s < 0 ) {
-		return 0;
-	}
-	if ( t < 1.0/32 ) {
-		return 0;
-	}
-	if ( t < 31.0/32 ) {
-		s *= (t - 1.0f/32.0f) / (30.0f/32.0f);
-	}
-
-	// we need to leave a lot of clamp range
-	s *= 8;
-
-	if ( s > 1.0 ) {
-		s = 1.0;
-	}
-
-	d = tr.fogTable[ (uint32_t)(s * (FOG_TABLE_SIZE-1)) ];
-
-	return d;
+	return R_CompatibilityFogFactor( s, t );
 }
 
 
@@ -1609,7 +1658,7 @@ static void R_CreateFogImage( void ) {
 	// S is distance, T is depth
 	for (x=0 ; x<FOG_S ; x++) {
 		for (y=0 ; y<FOG_T ; y++) {
-			d = R_FogFactor( ( x + 0.5f ) / FOG_S, ( y + 0.5f ) / FOG_T );
+			d = R_CompatibilityFogFactor( ( x + 0.5f ) / FOG_S, ( y + 0.5f ) / FOG_T );
 
 			data[(y*FOG_S+x)*4+0] = 
 			data[(y*FOG_S+x)*4+1] = 

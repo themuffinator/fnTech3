@@ -1,4 +1,4 @@
-"""Execute the path tracer's handling of dynamic lights (code/rendererrtx/rt).
+"""Execute the path tracer's handling of dynamic lights (code/renderervk/rt).
 
 RTCW's negdlightshader and flamedlightshader lights are not lights: raster
 projects the $dlight image along world z and each of the material's stages
@@ -31,9 +31,9 @@ def section(text, start, end="\n}\n"):
 
 
 def harness():
-    local = read("code/rendererrtx/tr_local.h")
-    backend = read("code/rendererrtx/rt/rt_backend.c")
-    image = read("code/rendererrtx/tr_image.c")
+    local = read("code/renderervk/tr_local.h")
+    backend = read("code/renderervk/rt/rt_backend.c")
+    image = read("code/renderervk/tr_image.c")
     source = r'''
 #define _CRT_SECURE_NO_WARNINGS 1
 #include "code/qcommon/q_shared.h"
@@ -54,12 +54,11 @@ typedef struct { int numUnfoggedPasses; shaderStage_t *stages[MAX_SHADER_STAGES]
 typedef struct {
     float xyz[4];
     float normal[4];
-    float tangent[4];
     float texCoord[2];
     uint32_t color;
     uint32_t materialIndex;
     float lightmapData[4];
-} rtxRtPackedVertex_t;
+} vkRtPackedVertex_t;
 typedef struct { int unused; } image_t;
 static image_t dlightImageStorage;
 static byte dlightTexels[DLIGHT_SIZE][DLIGHT_SIZE][4];
@@ -104,7 +103,7 @@ static bool GlslProjection( const float origin[3], float r, const float color[3]
     return true;
 }
 
-static uint32_t Flip( rtxRtPackedVertex_t *v, int word ) {
+static uint32_t Flip( vkRtPackedVertex_t *v, int word ) {
     uint32_t bits;
     memcpy( &bits, (byte *)v + word * 4, 4 );
     bits ^= 0x00010000u;
@@ -190,7 +189,7 @@ int main() {
 
     /* a still frame's hash: every word of a vertex a frozen scene can show
      * changed moves it; the normal and tangent follow the position */
-    rtxRtPackedVertex_t vertices[3];
+    vkRtPackedVertex_t vertices[3];
     memset( vertices, 0, sizeof( vertices ) );
     for ( int v = 0; v < 3; ++v ) {
         for ( int word = 0; word < 20; ++word ) {
@@ -202,27 +201,20 @@ int main() {
     assert( RT_HashVertices( 2166136261u, vertices, 3 ) == base );
     assert( RT_HashVertices( 2166136261u, vertices, 2 ) != base );
     assert( RT_HashVertices( 12345u, vertices, 3 ) != base );
-    // A stationary pose may change its shading normal or tangent alone.
-    // Each packed normal/tangent lane therefore restarts accumulation too.
-    const int hashed[] = { 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
+    // Every word of the 64-byte packed vertex (including xyz[3] entity-light lane)
+    // restarts still accumulation when modified.
+    const int hashed[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
     for ( int v = 0; v < 3; ++v ) {
         for ( int word : hashed ) {
-            rtxRtPackedVertex_t copy[3];
+            vkRtPackedVertex_t copy[3];
             memcpy( copy, vertices, sizeof( copy ) );
             Flip( &copy[v], word );
             assert( RT_HashVertices( 2166136261u, copy, 3 ) != base );
         }
-        // The fourth position lane is unused padding.
-        for ( int word = 3; word < 4; ++word ) {
-            rtxRtPackedVertex_t copy[3];
-            memcpy( copy, vertices, sizeof( copy ) );
-            Flip( &copy[v], word );
-            assert( RT_HashVertices( 2166136261u, copy, 3 ) == base );
-        }
     }
     /* two vertices trading places is a different scene */
     {
-        rtxRtPackedVertex_t copy[3];
+        vkRtPackedVertex_t copy[3];
         memcpy( copy, vertices, sizeof( copy ) );
         copy[0] = vertices[1];
         copy[1] = vertices[0];
@@ -244,9 +236,9 @@ int main() {
 def entity_light_harness():
     """Raster's per-vertex model light (tr_shade_calc.c RB_CalcDiffuseColor)
     and the tracer's copy of it (rt_backend.c RT_StampEntityLight)."""
-    backend = read("code/rendererrtx/rt/rt_backend.c")
-    shade = read("code/rendererrtx/tr_shade_calc.c")
-    gpu = read("code/rendererrtx/rt/rt_gpu.h")
+    backend = read("code/renderervk/rt/rt_backend.c")
+    shade = read("code/renderervk/tr_shade_calc.c")
+    gpu = read("code/renderervk/rt/rt_gpu.h")
     source = r"""
 #define _CRT_SECURE_NO_WARNINGS 1
 #include "code/qcommon/q_shared.h"
@@ -265,12 +257,11 @@ def entity_light_harness():
 typedef struct {
     float xyz[4];
     float normal[4];
-    float tangent[4];
     float texCoord[2];
     uint32_t color;
     uint32_t materialIndex;
     float lightmapData[4];
-} rtxRtPackedVertex_t;
+} vkRtPackedVertex_t;
 typedef struct {
     struct { struct { int active; } q3IHV; } e;
     vec3_t lightDir;
@@ -333,7 +324,7 @@ int main( void ) {
         }
         RB_CalcDiffuseColor_scalar( colors );
         for ( i = 0; i < 64; i++ ) {
-            rtxRtPackedVertex_t v;
+            vkRtPackedVertex_t v;
             uint32_t word;
             float lane;
             memset( &v, 0, sizeof( v ) );
@@ -370,17 +361,17 @@ class RtxDynamicLightTests(unittest.TestCase):
         # vertices, the entity's grid light by each normal, clamped as raster
         # clamps it; the shaders interpolate it as raster's colours are
         rtx_surface_owner_tests.compile_run(self, entity_light_harness())
-        geometry = read("code/rendererrtx/shaders/rt_geometry.glsl")
+        geometry = read("code/renderervk/shaders/rt_geometry.glsl")
         attribs = section(geometry, "RtHitAttribs rt_hit_attribs(")
         self.assertIn("uint marker = w0 >> 24u;", attribs)
         self.assertIn("if (marker == RT_ENTITY_LIGHT_GRID || marker == RT_ENTITY_LIGHT_ALL) {", attribs)
         self.assertIn("h.entityLight.w = marker == RT_ENTITY_LIGHT_ALL ? 2.0 : 1.0;", attribs)
-        material = read("code/rendererrtx/shaders/rt_material.glsl")
+        material = read("code/renderervk/shaders/rt_material.glsl")
         evaluate = section(material, "RtSurface rt_evaluate_material(")
-        self.assertIn("if (bakedLighting && ((s.state.y >> 8u) & 0xFFu) == CGEN_LIGHTING_DIFFUSE && h.entityLight.w > 0.5) {",
+        self.assertIn("if (bakedLighting && rgbGen == CGEN_LIGHTING_DIFFUSE && h.entityLight.w > 0.5) {",
                       evaluate)
         self.assertIn("surf.baked = h.entityLight.rgb;", evaluate)
-        path = read("code/rendererrtx/shaders/rt_path.glsl")
+        path = read("code/renderervk/shaders/rt_path.glsl")
         self.assertIn("return bakedLighting && ((material.flags & (RT_MF_LIGHTMAPPED | RT_MF_VERTEX_LIT)) != 0u || "
                       "surf.bakedEntity != 0u);", section(path, "bool baked_light("))
         direct = section(path, "ShadeResult shade_direct(")
@@ -388,20 +379,20 @@ class RtxDynamicLightTests(unittest.TestCase):
         self.assertIn("exclude |= RT_LIGHT_DYNAMIC;", folded[:folded.index("}")])
         # the host stamps a model the raster pass lit, marking whether its
         # light holds the dynamic lights (all but the per-pixel light pass)
-        backend = read("code/rendererrtx/rt/rt_backend.c")
+        backend = read("code/renderervk/rt/rt_backend.c")
         stamp = section(backend, "static void RT_StampEntityVertices(")
         self.assertIn("const uint32_t marker = R_GetDlightMode() == 2 ? RT_ENTITY_LIGHT_GRID : RT_ENTITY_LIGHT_ALL;", stamp)
         self.assertIn("vk_rt_transform_direction( ent, ent->lightDir, lightDir );", stamp)
         self.assertIn("if ( R_GetDlightMode() == 2 && !( R_UsesRTCWLighting() && refdef->rtcw.snooperView ) ) {",
-                      read("code/rendererrtx/tr_light.c"))
-        common = read("code/rendererrtx/shaders/rt_common.glsl")
-        gpu = read("code/rendererrtx/rt/rt_gpu.h")
+                      read("code/renderervk/tr_light.c"))
+        common = read("code/renderervk/shaders/rt_common.glsl")
+        gpu = read("code/renderervk/rt/rt_gpu.h")
         for name in ("RT_ENTITY_LIGHT_GRID", "RT_ENTITY_LIGHT_ALL"):
             self.assertEqual(re.search(rf"#define {name}\s+(0x[0-9A-Fa-f]+)u", gpu).group(1).lower(),
                              re.search(rf"const uint {name} = (0x[0-9A-Fa-f]+)u;", common).group(1).lower())
 
     def test_the_checks_port_the_shader_lines_they_stand_for(self):
-        lighting = read("code/rendererrtx/shaders/rt_lighting.glsl")
+        lighting = read("code/renderervk/shaders/rt_lighting.glsl")
         texel = section(lighting, "float rt_dlight_texel(")
         self.assertIn("vec2 d = vec2(7.5) - vec2(clamp(t, ivec2(0), ivec2(15)));", texel)
         self.assertIn("float b = floor(4000.0 / dot(d, d));", texel)
@@ -421,7 +412,7 @@ class RtxDynamicLightTests(unittest.TestCase):
         # the stage counts the tracer records are the ones it multiplies by
         self.assertLess(factor.index("light.extra.x"), factor.index("factor *= vec3(1.0) + src;"))
         self.assertLess(factor.index("light.extra.y"), factor.index("factor *= vec3(1.0) - src;"))
-        backend = read("code/rendererrtx/rt/rt_backend.c")
+        backend = read("code/renderervk/rt/rt_backend.c")
         upload = section(backend, "static qboolean RT_UploadLights( rtFrame_t *frame )")
         self.assertIn("light->extra[0] = (float)MIN( brighten, 8u );", upload)
         self.assertIn("light->extra[1] = (float)MIN( darken, 8u );", upload)

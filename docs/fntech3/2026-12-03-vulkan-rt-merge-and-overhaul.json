@@ -1,0 +1,119 @@
+{
+  "record": "2026-12-03-vulkan-rt-merge-and-overhaul",
+  "date": "2026-12-03",
+  "baselineCommit": "e0eb45c7e51677cc139703aa8edf2841e07e4f36",
+  "platform": "windows-x86-host-x64",
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "vulkanSdk": "1.4.313.1",
+  "resolution": [960, 540],
+  "compileGate": {
+    "vulkanRtEnabledBytes": 4183552,
+    "vulkanRtDisabledBytes": 2495488,
+    "deltaBytes": -1688064,
+    "strictWarnings": true
+  },
+  "spirvValidation": {
+    "totalVariants": 97,
+    "rtSpirvValidated": 13,
+    "targetEnv": "vulkan1.2",
+    "errors": 0
+  },
+  "vram": {
+    "baselineMiB": 112.50,
+    "baselineImages": 25,
+    "afterMiB": 86.72,
+    "afterImages": 21,
+    "afterPools": 1,
+    "deltaPercent": -22.9,
+    "packedVertexBytesBefore": 80,
+    "packedVertexBytesAfter": 64
+  },
+  "benchmarks": {
+    "win32ComputeFour": {
+      "exe": "meson/build/win32-dev/fntech3.exe",
+      "renderer": "fnql_vk_x86.dll",
+      "backend": "compute",
+      "lightIndicesBytes": {"before": 1093056, "after": 446656},
+      "overflowCells": {"before": 3905, "after": 1518},
+      "omittedLightEntries": {"before": 224879, "after": 88075},
+      "lightGridBuildMs": {"before": 67.3, "after": 37.0},
+      "gpuMs": {
+        "before": {"trace": 14.05, "denoise": 1.98, "composite": 0.06, "total": 16.09},
+        "after": {"trace": 13.74, "denoise": 2.42, "composite": 0.04, "total": 16.20}
+      },
+      "cpuMs": {"beforeRange": [3.41, 4.48], "afterRange": [1.42, 1.65]},
+      "cameraPng": {
+        "beforeSha256": "87d3148c1fa3d5ff674c4f68f8e17688c7260bb454b9ff3df3de744f2b027cd2",
+        "afterSha256": "444c5c34168dd97bb288c1170b5c6d7663a8c5ac5e4603bd513d780afb967d7e",
+        "meanLumaBefore": 85.88,
+        "meanLumaAfter": 74.31,
+        "whiteClipPercentBefore": 0.20,
+        "whiteClipPercentAfter": 0.15
+      }
+    },
+    "win32ComputeQ3dm1Pbr": {
+      "exe": "meson/build/win32-dev/fntech3.exe",
+      "renderer": "fnql_vk_x86.dll",
+      "backend": "compute",
+      "lightIndicesBytes": {"before": 421376, "after": 201600},
+      "overflowCells": {"before": 438, "after": 129},
+      "omittedLightEntries": {"before": 7832, "after": 1499},
+      "gpuMs": {
+        "before": {"trace": 19.20, "denoise": 2.35, "composite": 0.08, "total": 21.63},
+        "after": {"trace": 15.72, "denoise": 2.51, "composite": 0.04, "total": 18.29}
+      },
+      "cpuMs": {"before": 0.72, "after": 0.40},
+      "pbrCameraPng": {
+        "beforeSha256": "11582e9378a6fdb114c741172d95a1118f7fba29f17e2b545c412b061f1d10a8",
+        "afterSha256": "14f46e9aadd8d36a90222e578d30efcbea3e5599d02742b14869743baf7155a3",
+        "meanLumaBefore": 98.49,
+        "meanLumaAfter": 75.70,
+        "whiteClipPercentBefore": 1.31,
+        "whiteClipPercentAfter": 0.48
+      }
+    },
+    "win32RuntimeGating": {
+      "rasterMode0": {
+        "exitCode": 0,
+        "descriptorIndexing": false,
+        "bufferDeviceAddress": false,
+        "rtBackend": "none",
+        "rasterDefaultSha256": "8ee409cb000c75462bb30427bd7efea29f0515fa785cec70f137df2cbb8087d2",
+        "toggledRtSha256": "8eb21ab258b1b97988fa0e6b1f0806c148d23379e6d41b8f1f36417257c7bab9"
+      },
+      "aliasRtx": {
+        "exitCode": 0,
+        "deprecationWarningLogged": true,
+        "loadedRenderer": "fnql_vk_x86.dll",
+        "nativeDispatch": true,
+        "aliasStillSha256": "9d9cb669594d1ab3fe318d6fe7680c54bf50a4bcbc40669181e9f28176fa46a0"
+      }
+    },
+    "win64HardwareRt": {
+      "exe": ".tmp/meson-q3-rtx-x64/fntech3-q3.exe",
+      "renderer": "fnql_vk_x86_64.dll",
+      "backend": "hardware",
+      "tracing": ["VK_KHR_ray_tracing_pipeline", "VK_KHR_ray_query"],
+      "khronosValidation": {
+        "layer": "VK_LAYER_KHRONOS_validation",
+        "validationMessages": 0,
+        "vuids": [],
+        "fatal": [],
+        "exitCode": 0,
+        "cameraSha256": "3f79eaa650dd53d3e080b42b18c8948fe92f28b85e457fe44aaa9f2b45caf765"
+      },
+      "four": {
+        "gpuMs": {"build": 0.13, "trace": 4.62, "denoise": 2.40, "composite": 0.04, "total": 7.20},
+        "cpuMs": 0.93,
+        "vramMiB": 86.72,
+        "cameraSha256": "103b35efb489a0203a57363f243effc0141eb9885749690f482ebad8547cf230"
+      },
+      "q3dm1Pbr": {
+        "gpuMs": {"build": 0.09, "trace": 5.16, "denoise": 2.42, "composite": 0.05, "total": 7.72},
+        "cpuMs": 0.26,
+        "vramMiB": 86.72,
+        "cameraSha256": "a4ba4a35ce7c5654621cc2325721eb4111c972f040f3474310519efde3cdabd3"
+      }
+    }
+  }
+}

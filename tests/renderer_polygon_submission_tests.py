@@ -125,7 +125,7 @@ class RendererPolygonSubmissionTests(unittest.TestCase):
         elif os.name != 'nt':
             target = ['-m32']
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(prefix='render-polys-', dir=ROOT / '.tmp') as temp:
                 source = (ROOT / 'code' / renderer / 'tr_scene.c').read_text(encoding='utf-8')
                 start = source.index('void RE_AddPolyToScene(')

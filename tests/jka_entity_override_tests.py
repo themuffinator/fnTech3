@@ -28,7 +28,7 @@ from compiler_support import compiler_target_args
 import rtx_surface_owner_tests
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 def read(relative):
@@ -517,10 +517,10 @@ class JKAEntityOverrideTests(unittest.TestCase):
                 order = function(main, 'static void R_SortDrawSurfs( drawSurf_t *drawSurfs, int numDrawSurfs ) {')
                 defer = order.index('R_JKADeferForcedAlphaSurfaces( drawSurfs, numDrawSurfs );')
                 self.assertLess(order.index('R_RadixSort( drawSurfs, numDrawSurfs );'), defer)
-                portal = 'R_MirrorViewBySurface' if renderer == 'rendererrtx' else 'R_RenderPortalViewQueue( &portalViews );'
+                portal = 'R_RenderPortalViewQueue( &portalViews );'
                 self.assertLess(order.index(portal), defer)
                 self.assertLess(defer, order.rindex('R_AddDrawSurfCmd( drawSurfs, numDrawSurfs );'))
-        tracer = read('code/rendererrtx/rt/rt_backend.c')
+        tracer = read('code/renderervk/rt/rt_backend.c')
         self.assertIn('if ( ent->e.jka.rgbTint || ent->e.jka.forceAlpha || ent->e.jka.distortion ) {',
                       function(tracer, 'static int RT_EntityClass( const trRefEntity_t *ent )'))
 

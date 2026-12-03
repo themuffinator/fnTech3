@@ -80,8 +80,8 @@ GUIDES: tuple[Guide, ...] = (
           "camera"),
     Guide("docs/GLX.md", "glx.html", "GLx renderer",
           "The default renderer, and what to do when the picture looks wrong.", "chip"),
-    Guide("docs/RTX.md", "rtx.html", "RTX ray tracing",
-          "Path-traced lighting: what you need, turning it on and tuning it.", "rays"),
+    Guide("docs/RAYTRACING.md", "raytracing.html", "Ray tracing",
+          "Vulkan path-traced lighting: what you need, turning it on and tuning it.", "rays"),
 )
 
 # Each game's section in the Games guide, with the icon shown beside it.

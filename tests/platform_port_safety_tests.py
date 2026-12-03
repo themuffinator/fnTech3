@@ -236,21 +236,20 @@ class PlatformPortSafetyTests(unittest.TestCase):
         msvc_driver = read("scripts/msvc_meson.py")
         vscode_build = read(".vscode/build-release.ps1")
 
-        self.assertIn('OPTION(USE_RTX "Build the ray-tracing renderer module" ON)', cmake)
+        self.assertIn('OPTION(USE_VULKAN_RT "Compile ray/path tracing support into the Vulkan renderer" ON)', cmake)
         self.assertIn("SET(RENDERER_DEFAULT glx CACHE STRING", cmake)
-        self.assertIn("RENDERER_DEFAULT PROPERTY STRINGS glx vk rtx", cmake)
-        self.assertIn("USE_RTX          = 1", makefile)
+        self.assertIn("RENDERER_DEFAULT PROPERTY STRINGS glx vk", cmake)
+        self.assertIn("USE_VULKAN_RT    = 1", makefile)
         self.assertIn("RENDERER_DEFAULT = glx", makefile)
-        self.assertIn("TARGET_RENDRTX = $(RENDERER_PREFIX)_rtx_$(SHLIBNAME)", makefile)
-        self.assertIn("RE_DrawScaledText=R_RTX_DrawScaledText", cmake)
-        self.assertIn("RE_DrawScaledText=R_RTX_DrawScaledText", makefile)
+        self.assertIn("RE_DrawScaledText=R_VK_DrawScaledText", cmake)
+        self.assertIn("RE_DrawScaledText=R_VK_DrawScaledText", makefile)
         self.assertIn(
-            'DEFAULT_RENDERERS = ("glx", "vk", "rtx")',
+            'DEFAULT_RENDERERS = ("glx", "vk")',
             msvc_driver,
         )
         self.assertIn("SUPPORTED_RENDERERS = DEFAULT_RENDERERS", msvc_driver)
-        self.assertIn("'glx,vk,rtx'", vscode_build)
-        self.assertIn("'glx', 'vk', 'rtx'", vscode_build)
+        self.assertIn("'glx,vk'", vscode_build)
+        self.assertIn("'glx', 'vk'", vscode_build)
 
     def test_renderer_modules_select_their_backend_by_their_own_macros(self) -> None:
         # Meson and Make define USE_OPENGL_API and USE_VULKAN_API for every
@@ -261,7 +260,7 @@ class PlatformPortSafetyTests(unittest.TestCase):
         # backend from its tr_common.h.
         sources = [
             path
-            for directory in ("renderer", "renderercommon", "rendererglx", "renderervk", "rendererrtx")
+            for directory in ("renderer", "renderercommon", "rendererglx", "renderervk")
             for path in sorted((ROOT / "code" / directory).rglob("*"))
             if path.suffix in {".c", ".cpp", ".h", ".hpp"}
         ]
@@ -275,7 +274,7 @@ class PlatformPortSafetyTests(unittest.TestCase):
                 if macro in text
             ]
         self.assertEqual(offenders, [])
-        for renderer in ("renderervk", "rendererrtx"):
+        for renderer in ("renderervk",):
             self.assertIn("#define USE_VULKAN\n", read(f"code/{renderer}/tr_common.h"))
             source = read(f"code/{renderer}/tr_init.c")
             start = source.index("static void RE_GetTextureCapabilities")
@@ -396,7 +395,7 @@ class PlatformPortSafetyTests(unittest.TestCase):
     def test_cmake_unix_renderer_modules_link_their_math_dependency(self) -> None:
         cmake = read("CMakeLists.txt")
 
-        self.assertIn("FOREACH(FNQL_RENDERER_KIND glx vk rtx)", cmake)
+        self.assertIn("FOREACH(FNQL_RENDERER_KIND glx vk)", cmake)
         self.assertIn(
             "TARGET_LINK_LIBRARIES(${FNQL_RENDERER_TARGET} PRIVATE m)", cmake
         )
@@ -503,7 +502,7 @@ class PlatformPortSafetyTests(unittest.TestCase):
         self.assertIn("meson-linux-renderers", workflow)
         self.assertIn("-Dbuild-client=true", workflow)
         self.assertIn("-Dbuild-server=false", workflow)
-        self.assertIn("-Drenderers=glx,vk,rtx", workflow)
+        self.assertIn("-Drenderers=glx,vk", workflow)
         self.assertIn("fnql_${renderer}_x86.so", workflow)
         self.assertIn("Build bundled SDL3 i686 client", workflow)
         self.assertIn("libxcursor-dev:i386", workflow)
@@ -529,7 +528,7 @@ class PlatformPortSafetyTests(unittest.TestCase):
         self.assertIn("cmake --build .tmp/cmake-linux-server --parallel 2\n", workflow)
         self.assertNotIn("--target fntech3.ded", workflow)
         self.assertIn(
-            "for artifact in fntech3 fntech3.ded fnql_glx_x86.so fnql_vk_x86.so fnql_rtx_x86.so; do",
+            "for artifact in fntech3 fntech3.ded fnql_glx_x86.so fnql_vk_x86.so; do",
             workflow,
         )
         self.assertIn('file ".tmp/cmake-linux-server/${artifact}"', workflow)

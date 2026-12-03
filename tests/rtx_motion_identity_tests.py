@@ -24,7 +24,7 @@ typedef int qboolean;
 typedef int qhandle_t;
 typedef float vec3_t[3];
 '''
-        source += (ROOT / 'code/rendererrtx/rt/rt_motion.h').read_text()
+        source += (ROOT / 'code/renderervk/rt/rt_motion.h').read_text()
         source += r'''
 int main() {
     rtMotionEntity_t previous[2]={}, current[2]={};

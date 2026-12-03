@@ -12,10 +12,9 @@ from model_shader_tests import common
 from rtcw_shader_text_tests import tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 BINDERS = {'renderer': 'void R_BindAnimatedImage( const textureBundle_t *bundle )',
-           'renderervk': 'static VkDescriptorSet R_AnimatedImageDescriptor( const textureBundle_t *bundle )',
-           'rendererrtx': 'static void R_BindAnimatedImage( const textureBundle_t *bundle )'}
+           'renderervk': 'static VkDescriptorSet R_AnimatedImageDescriptor( const textureBundle_t *bundle )'}
 
 # Stand-ins for the renderer state the sliced parser branch and frame
 # selection read. No retail text is used: the stage lines below are written

@@ -101,7 +101,7 @@ class STVEFTextureFormatTests(unittest.TestCase):
             ('compression', 'textureBits', 'alpha', 'format')) for row in fixture['cases']['sp'])+'\n'
         sanitizer = [] if os.name=='nt' else ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
         with tempfile.TemporaryDirectory(prefix='stvef-formats-') as folder:
-            for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+            for renderer in ('renderer', 'renderervk'):
                 with self.subTest(renderer=renderer):
                     source = (ROOT/f'code/{renderer}/tr_image.c').read_text()
                     srgb = renderer=='renderer'

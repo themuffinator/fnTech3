@@ -77,14 +77,9 @@ class QLFontSourceTests(unittest.TestCase):
         # the Vulkan graph into its own object directory so the two backends
         # cannot leak compile-time state into one another.
         self.assertEqual(makefile.count("/tr_font_stash.o"), 2)
-        self.assertIn(
-            "Q3RENDRTXOBJ = $(patsubst $(B)/rendv/%,$(B)/rendrtx/%,$(Q3RENDVOBJ))",
-            makefile,
-        )
         self.assertIn("BASE_CFLAGS += -DBUILD_FONTSTASH", makefile)
         self.assertIn("-DRENDERER_GLX", makefile)
         self.assertIn("-DRENDERER_VULKAN", makefile)
-        self.assertIn("RTX_RENDCFLAGS = -DRENDERER_RTX", makefile)
         self.assertIn("meson subprojects download fontstash", makefile)
         self.assertIn("ADD_COMPILE_DEFINITIONS(BUILD_FONTSTASH)", cmake)
         self.assertIn("PRIVATE USE_RENDERER_DLOPEN RENDERER_VULKAN", cmake)
@@ -107,7 +102,6 @@ class QLFontSourceTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_init.c",
             "code/renderervk/tr_init.c",
-            "code/rendererrtx/tr_init.c",
         ):
             source = read(path)
             self.assertIn("re.DrawScaledText = RE_DrawScaledText;", source)
@@ -182,7 +176,6 @@ class QLFontSourceTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_init.c",
             "code/renderervk/tr_init.c",
-            "code/rendererrtx/tr_init.c",
         ):
             self.assertIn("re.GetFontAtlasDebugShader = RE_GetFontAtlasDebugShader;", read(path))
 

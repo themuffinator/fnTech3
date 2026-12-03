@@ -158,7 +158,7 @@ def check_source(label: str, relative_path: str, failures: list[str]) -> None:
     require(source, "static float R_SurfaceLightProxyShadowConeAngle", f"{label} proxy shadow cone helper", failures)
 
     require(triangle_info, "CrossProduct( edge0, edge1, cross );", f"{label} normal from triangle cross product", failures)
-    require(triangle_info, "if ( doubleArea <= 0.0f )", f"{label} degenerate triangle rejection", failures)
+    require(triangle_info, "if ( doubleArea <= 0.0f", f"{label} degenerate triangle rejection", failures)
     require(triangle_info, "*area = doubleArea * 0.5f;", f"{label} triangle area calculation", failures)
     require(triangle_info, "VectorScale( centroid, 1.0f / 3.0f, centroid );", f"{label} triangle centroid average", failures)
     require(accumulate, "VectorMA( accum->centroidAccum, area, centroid, accum->centroidAccum );", f"{label} area-weighted centroid accumulation", failures)

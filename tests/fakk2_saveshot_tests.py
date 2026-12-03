@@ -131,7 +131,7 @@ class Fakk2SaveshotTests(unittest.TestCase):
                 self.assertNotEqual(fakk2[0::3], fakk2[2::3])
 
     def test_the_renderers_choose_fakk2s_by_the_game(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             take = function(read(f'code/{renderer}/tr_init.c'), 'void RB_TakeSTVEFThumbnail( void ) {')
             with self.subTest(renderer=renderer):
                 # The branch may name other titles that share the reduction.

@@ -257,7 +257,7 @@ def main():
         conversion_source=conversion_path.read_text(encoding='utf-8')
         conversion=function(conversion_source,'long myftol(') if native_x87 else 'static long myftol(float value) { return (long)value; }'
         checks=[('scene','tr_scene.c'),('projection','tr_shade.c')]
-        checks += [('entity-'+renderer,'tr_light.c') for renderer in ('renderer','renderervk','rendererrtx')]
+        checks += [('entity-'+renderer,'tr_light.c') for renderer in ('renderer','renderervk')]
         if variant=='original': checks.append(('color-conversion','tr_shade_calc.c'))
         for kind,filename in checks:
             path=reference/'renderer'/filename; source=path.read_text(encoding='utf-8')

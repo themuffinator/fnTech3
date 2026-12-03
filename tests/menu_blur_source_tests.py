@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-VULKAN_BACKENDS = ("code/renderervk", "code/rendererrtx")
+VULKAN_BACKENDS = ("code/renderervk",)
 
 
 def read_text(path: str) -> str:
@@ -56,7 +56,6 @@ class SharedPlanTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_arb.c",
             "code/renderervk/vk.c",
-            "code/rendererrtx/vk.c",
         ):
             source = read_text(path)
             with self.subTest(path=path):
@@ -103,7 +102,6 @@ class ClientTriggerTests(unittest.TestCase):
             "code/renderer/tr_cmds.c",
             "code/renderer/tr_local.h",
             "code/renderervk/tr_cmds.c",
-            "code/rendererrtx/tr_cmds.c",
         ):
             with self.subTest(path=path):
                 self.assertNotIn("menuDepthOfField", read_text(path))
@@ -295,7 +293,7 @@ class ClientTriggerTests(unittest.TestCase):
         public = read_text("code/renderercommon/tr_public.h")
         self.assertIn("void\t(*DrawMenuBlur)( float strength );", public)
 
-        for path in ("code/renderer", "code/renderervk", "code/rendererrtx"):
+        for path in ("code/renderer", "code/renderervk"):
             init = read_text(path + "/tr_init.c")
             with self.subTest(path=path):
                 self.assertIn("re.DrawMenuBlur = RE_DrawMenuBlur;", init)
@@ -306,7 +304,7 @@ class BackendPipelineTests(unittest.TestCase):
         """The effect samples the finished frame, so it cannot run from the
         frontend: it has to be a command that executes in draw order, after the
         HUD and before the menu."""
-        for base in ("code/renderer", "code/renderervk", "code/rendererrtx"):
+        for base in ("code/renderer", "code/renderervk"):
             local = read_text(base + "/tr_local.h")
             cmds = read_text(base + "/tr_cmds.c")
             backend = read_text(base + "/tr_backend.c")
@@ -408,11 +406,6 @@ class BackendPipelineTests(unittest.TestCase):
                 self.assertIn("const unsigned char menu_blur_frag_spv[", blob)
                 self.assertIn("vk.modules.menu_blur_fs = SHADER_MODULE( menu_blur_frag_spv );",
                     read_text(base + "/vk.c"))
-
-    def test_shader_sources_are_identical_across_the_vulkan_backends(self) -> None:
-        first = read_text(VULKAN_BACKENDS[0] + "/shaders/menu_blur.frag")
-        second = read_text(VULKAN_BACKENDS[1] + "/shaders/menu_blur.frag")
-        self.assertEqual(first, second)
 
     def test_backends_explain_why_they_declined(self) -> None:
         """The predecessor of this effect failed silently, which made an

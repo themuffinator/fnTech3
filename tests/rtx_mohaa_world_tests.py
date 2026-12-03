@@ -39,10 +39,10 @@ struct world_t {
     advertisement_t advertisements[2];
 };
 struct vertex_t { float lightmapData[4]; };
-struct rtxRtCpuGeometry_t { unsigned numVertices; vertex_t vertices[16]; int tags[16]; };
+struct vkRtCpuGeometry_t { unsigned numVertices; vertex_t vertices[16]; int tags[16]; };
 static struct { world_t *world; int worldMapLoaded; const shader_t *defaultShader; } tr;
 static struct { unsigned skyImages[2][4]; } s_rt;
-static struct { int integer; } patchShadows = { 1 }, *rtx_rt_patch_shadows = &patchShadows;
+static struct { int integer; } patchShadows = { 1 }, *r_rt_patch_shadows = &patchShadows;
 static int failTag = -1, freed, remapped, q3map2;
 static int RT_MapIsQ3map2() { return q3map2; }
 static uint32_t RT_MaterialIndexForShader(const shader_t *s) { return s->material; }
@@ -50,10 +50,10 @@ static rtOwner_t RT_MaterialOwner(uint32_t i) { return (rtOwner_t)i; }
 static int RT_ShaderIsSky(const shader_t *s) { return s->isSky; }
 static int RT_ShaderIsLiquid(const shader_t *) { return 0; }
 static void RT_RecordSky(const shader_t *) { s_rt.skyImages[1][3] = RT_SKY_BOX; }
-static void vk_rt_cpu_geometry_init(rtxRtCpuGeometry_t *g) { memset(g, 0, sizeof(*g)); }
-static void vk_rt_cpu_geometry_free(rtxRtCpuGeometry_t *g) { freed++; g->numVertices = 0; }
-static void RT_RemapMaterials(rtxRtCpuGeometry_t *, int entity) { assert(entity == 0); remapped++; }
-static int Append(rtxRtCpuGeometry_t *g, const srfTriangles_t *s, const shader_t *, int entity) {
+static void vk_rt_cpu_geometry_init(vkRtCpuGeometry_t *g) { memset(g, 0, sizeof(*g)); }
+static void vk_rt_cpu_geometry_free(vkRtCpuGeometry_t *g) { freed++; g->numVertices = 0; }
+static void RT_RemapMaterials(vkRtCpuGeometry_t *, int entity) { assert(entity == 0); remapped++; }
+static int Append(vkRtCpuGeometry_t *g, const srfTriangles_t *s, const shader_t *, int entity) {
     assert(entity == 0 && g->numVertices < 16);
     if (s->tag == failTag) return qfalse;
     g->tags[g->numVertices++] = s->tag;
@@ -80,7 +80,7 @@ int main() {
     bmodel_t ad = { surfaces+7, 1 };
     world_t world = { models, surfaces, 7, 3, 4, 0, {} };
     tr.world = &world; tr.worldMapLoaded = 1; tr.defaultShader = &solid;
-    rtxRtCpuGeometry_t geometry;
+    vkRtCpuGeometry_t geometry;
 
     // Model zero then terrain and static scenery, without the inline door
     // or raster decal. A material with q3map2 lightfilter also casts shadows.
@@ -149,13 +149,13 @@ int main() {
 
 class RtxMohaaWorldTests(unittest.TestCase):
     def test_generated_world_geometry_and_failure_paths(self):
-        backend = (ROOT / 'code/rendererrtx/rt/rt_backend.c').read_text(encoding='utf-8')
+        backend = (ROOT / 'code/renderervk/rt/rt_backend.c').read_text(encoding='utf-8')
         source = HOST + function(backend, 'static qboolean RT_ExtractWorldSurface(')
         source += function(backend, 'static qboolean RT_ExtractWorld(')
         compile_run(self, source + CHECKS)
 
     def test_builder_range_reaches_rtx_world(self):
-        bsp = (ROOT / 'code/rendererrtx/tr_bsp.c').read_text(encoding='utf-8')
+        bsp = (ROOT / 'code/renderervk/tr_bsp.c').read_text(encoding='utf-8')
         for field in ('FirstBuiltSurface', 'NumBuiltSurfaces'):
             self.assertIn(f's_worldData.mohaa{field} = mohaaBuilt.{field[0].lower() + field[1:]};', bsp)
 

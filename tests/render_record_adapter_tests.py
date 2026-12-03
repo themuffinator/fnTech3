@@ -415,7 +415,7 @@ class RenderRecordAdapterTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_all_renderers_preserve_the_translated_scene_tail(self):
-        for backend in ['renderer', 'renderervk', 'rendererrtx']:
+        for backend in ['renderer', 'renderervk']:
             source = (ROOT / 'code' / backend / 'tr_scene.c').read_text(encoding='utf-8')
             header = (ROOT / 'code' / backend / 'tr_local.h').read_text(encoding='utf-8')
             self.assertIn('tr.refdef.rtcw = fd->rtcw;', source)

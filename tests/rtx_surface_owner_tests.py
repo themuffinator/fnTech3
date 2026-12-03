@@ -1,6 +1,6 @@
 """Execute the path tracer's draw-surface ownership.
 
-The real RT_EntityClass and vk_rt_surface_owner (code/rendererrtx/rt/
+The real RT_EntityClass and vk_rt_surface_owner (code/renderervk/rt/
 rt_backend.c) run against a bounded host: which surfaces the trace replaces,
 which the base pass keeps, and which the raster overlay draws.
 """
@@ -20,10 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def host():
     """The owner functions and the engine types they read."""
-    local = (ROOT / 'code/rendererrtx/tr_local.h').read_text(encoding='utf-8')
-    vk = (ROOT / 'code/rendererrtx/vk.h').read_text(encoding='utf-8')
-    material = (ROOT / 'code/rendererrtx/rt/rt_material.c').read_text(encoding='utf-8')
-    backend = (ROOT / 'code/rendererrtx/rt/rt_backend.c').read_text(encoding='utf-8')
+    local = (ROOT / 'code/renderervk/tr_local.h').read_text(encoding='utf-8')
+    vk = (ROOT / 'code/renderervk/vk.h').read_text(encoding='utf-8')
+    material = (ROOT / 'code/renderervk/rt/rt_material.c').read_text(encoding='utf-8')
+    backend = (ROOT / 'code/renderervk/rt/rt_backend.c').read_text(encoding='utf-8')
     source = '''
 #define _CRT_SECURE_NO_WARNINGS 1
 #include "code/qcommon/q_shared.h"
@@ -41,11 +41,12 @@ def host():
         source += re.search(pattern, text)[0] + '\n'
     source += r'''
 #define REFENTITYNUM_WORLD 1023
+#define VK_RT_MODE_PATH_TRACING 1
 typedef struct shader_s { uint32_t material; } shader_t;
 typedef struct { modtype_t type; } model_t;
 typedef struct { refEntity_t e; } trRefEntity_t;
 static struct { comGameId_t gameId; } ri = { COM_GAME_QUAKE3 };
-static struct { struct { int activeRtMode; } caps; } vk = { { 2 } };
+static struct { struct { int activeRtMode; } caps; } vk = { { VK_RT_MODE_PATH_TRACING } };
 static struct { qboolean failed; } s_rt;
 static struct {
     struct { trRefEntity_t *entities; int rdflags; } refdef;
@@ -118,19 +119,20 @@ int main() {
     }
     /* Everything the trace does not reproduce stays raster: sprites, beams,
      * rails and lightning (SF_ENTITY), polys, particles, flares, ET foliage and
-     * decals, Alice's models and swipes, and model surfaces with no entity. */
+     * decals, Alice swipes, and model surfaces with no entity. */
     for ( int type : { SF_BAD, SF_SKIP, SF_POLY, SF_FLARE, SF_ENTITY, SF_WOLFET_FOLIAGE, SF_WOLFET_DECAL,
                        SF_IHV_PARTICLES, SF_ALICE_TIKI, SF_ALICE_SWIPE, SF_MD3, SF_MDC, SF_MDS, SF_WOLFET,
                        SF_MOHAA_TIKI } ) {
         assert( vk_rt_surface_owner( world, &tracedShader, 0, type ) == RT_SURFACE_RASTER );
         Model( MOD_MESH );
-        if ( type != SF_MD3 && type != SF_MDC && type != SF_MDS && type != SF_WOLFET && type != SF_MOHAA_TIKI )
+        if ( type != SF_MD3 && type != SF_MDC && type != SF_MDS && type != SF_WOLFET && type != SF_MOHAA_TIKI && type != SF_ALICE_TIKI )
             assert( vk_rt_surface_owner( 0, &tracedShader, 0, type ) == RT_SURFACE_RASTER );
     }
     /* The model formats the trace poses, and brush models. */
     const struct { modtype_t model; int surface; } posed[] = {
         { MOD_MESH, SF_MD3 }, { MOD_MDR, SF_MDR }, { MOD_IQM, SF_IQM }, { MOD_MDC, SF_MDC },
-        { MOD_MDS, SF_MDS }, { MOD_WOLFET_MESH, SF_WOLFET }, { MOD_MOHAA_TIKI, SF_MOHAA_TIKI },
+        { MOD_MDS, SF_MDS }, { MOD_WOLFET_MESH, SF_WOLFET }, { MOD_ALICE_TIKI, SF_ALICE_TIKI },
+        { MOD_MOHAA_TIKI, SF_MOHAA_TIKI },
         { MOD_BRUSH, SF_FACE }, { MOD_BRUSH, SF_GRID }, { MOD_BRUSH, SF_TRIANGLES } };
     for ( const auto &p : posed ) {
         Model( p.model );
@@ -142,7 +144,7 @@ int main() {
         assert( vk_rt_surface_owner( 0, &skyShader, 0, p.surface ) == RT_SURFACE_RASTER );
     }
     /* Models the trace does not pose, other entity types and bad handles. */
-    for ( modtype_t type : { MOD_BAD, MOD_WOLFET_SKELETON, MOD_IHV_BEAM, MOD_ALICE_TIKI, MOD_ALICE_SPRITE } ) {
+    for ( modtype_t type : { MOD_BAD, MOD_WOLFET_SKELETON, MOD_IHV_BEAM, MOD_ALICE_SPRITE } ) {
         Model( type );
         assert( RT_EntityClass( &entities[0] ) < 0 );
         assert( vk_rt_surface_owner( 0, &tracedShader, 0, SF_MD3 ) == RT_SURFACE_RASTER );
@@ -221,12 +223,10 @@ int main() {
         assert( vk_rt_surface_owner( 0, &tracedShader, 0, SF_MD3 ) == RT_SURFACE_TRACED );
     }
     /* Raster mode, or a failed tracer, leaves every surface to raster. */
-    for ( int mode : { 0, 1 } ) {
-        vk.caps.activeRtMode = mode;
-        assert( vk_rt_surface_owner( world, &tracedShader, 0, SF_FACE ) == RT_SURFACE_RASTER );
-        assert( vk_rt_surface_owner( 0, &tracedShader, 0, SF_MD3 ) == RT_SURFACE_RASTER );
-    }
-    vk.caps.activeRtMode = 2;
+    vk.caps.activeRtMode = 0;
+    assert( vk_rt_surface_owner( world, &tracedShader, 0, SF_FACE ) == RT_SURFACE_RASTER );
+    assert( vk_rt_surface_owner( 0, &tracedShader, 0, SF_MD3 ) == RT_SURFACE_RASTER );
+    vk.caps.activeRtMode = VK_RT_MODE_PATH_TRACING;
     s_rt.failed = qtrue;
     assert( vk_rt_surface_owner( world, &tracedShader, 0, SF_FACE ) == RT_SURFACE_RASTER );
     assert( vk_rt_surface_owner( world, &skyShader, 0, SF_FACE ) == RT_SURFACE_RASTER );

@@ -40,16 +40,449 @@ static	shaderStage_t	stages[MAX_SHADER_STAGES];
 static	shader_t		shader;
 static	texModInfo_t	texMods[MAX_SHADER_STAGES][TR_MAX_TEXMODS+1]; // reserve one additional texmod for lightmap atlas correction
 
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+#include "rt/rt_stage_source.h"
+
+// The shader being finished's stages before multitexture folding; copied into
+// the permanent shader for the path tracer's material programs.
+static	rtStageSource_t	rtStageSnapshot[MAX_SHADER_STAGES];
+static	int				rtStageSnapshotCount;
+// each snapshot entry's stage's material words (shaderStage_t.rtMaterialWords)
+static	int				rtStageSnapshotWords[MAX_SHADER_STAGES];
+// qer_editorimage and q3map_lightImage of the shader being parsed
+static	char			rtEditorImage[MAX_QPATH];
+static	char			rtLightImage[MAX_QPATH];
+
+#define RT_COMPANION_MISS_SLOTS 4096
+static char rtCompanionMissCache[RT_COMPANION_MISS_SLOTS][MAX_QPATH];
+
+static void R_RtClearCompanionMissCache( void )
+{
+	Com_Memset( rtCompanionMissCache, 0, sizeof( rtCompanionMissCache ) );
+}
+
+static unsigned int R_RtCompanionMissSlot( const char *name )
+{
+	unsigned int h = 2166136261u;
+	while ( *name ) {
+		unsigned char c = (unsigned char)*name++;
+		if ( c >= 'A' && c <= 'Z' ) {
+			c = (unsigned char)( c - 'A' + 'a' );
+		} else if ( c == '\\' ) {
+			c = '/';
+		}
+		h = ( h ^ c ) * 16777619u;
+	}
+	return h & ( RT_COMPANION_MISS_SLOTS - 1 );
+}
+
+static qboolean R_RtCompanionIsKnownMissing( const char *name )
+{
+	unsigned int slot = R_RtCompanionMissSlot( name );
+	int probe;
+	for ( probe = 0; probe < 8; probe++ ) {
+		const char *entry = rtCompanionMissCache[( slot + (unsigned int)probe ) & ( RT_COMPANION_MISS_SLOTS - 1 )];
+		if ( !entry[0] ) {
+			return qfalse;
+		}
+		if ( !Q_stricmp( entry, name ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static void R_RtCompanionRememberMissing( const char *name )
+{
+	unsigned int slot = R_RtCompanionMissSlot( name );
+	int probe;
+	for ( probe = 0; probe < 8; probe++ ) {
+		char *entry = rtCompanionMissCache[( slot + (unsigned int)probe ) & ( RT_COMPANION_MISS_SLOTS - 1 )];
+		if ( !entry[0] || !Q_stricmp( entry, name ) ) {
+			Q_strncpyz( entry, name, MAX_QPATH );
+			return;
+		}
+	}
+	Q_strncpyz( rtCompanionMissCache[slot], name, MAX_QPATH );
+}
+
+/*
+q3map colours a surface light with q3map_lightRGB, else the normalised
+average colour of q3map_lightImage, qer_editorimage or the image named like
+the shader, in that order (q3map/shaders.c LoadShaderImage and light.c).
+*/
+static void R_RtResolveEmitColor( void )
+{
+	vec3_t color;
+	float maxColor;
+
+	shader.rtEmitColorValid = qfalse;
+	VectorSet( shader.rtEmitColor, 1.0f, 1.0f, 1.0f );
+	if ( !vk_rt_tracing() ) {
+		return;
+	}
+	// q3map2 lights a sky light in the colour a surface light would have
+	if ( ( !shader.surfaceLightValid || shader.surfaceLight <= 0.0f ) && !( shader.rtSkyLightValue > 0.0f ) ) {
+		return;
+	}
+
+	if ( shader.surfaceLightColorValid ) {
+		VectorCopy( shader.surfaceLightColor, color );
+	} else if ( shader.surfaceLightImageColorValid ) {
+		VectorCopy( shader.surfaceLightImageColor, color );
+	} else if ( !( rtEditorImage[0] && R_ImageAverageColor( rtEditorImage, color ) ) &&
+		!R_ImageAverageColor( shader.name, color ) ) {
+		// q3map lights a surface whose image it cannot find in white
+		VectorSet( color, 1.0f, 1.0f, 1.0f );
+	}
+
+	maxColor = MAX( color[0], MAX( color[1], color[2] ) );
+	if ( !( maxColor > 0.0f ) ) {
+		return;
+	}
+	VectorScale( color, 1.0f / maxColor, shader.rtEmitColor );
+	shader.rtEmitColorValid = qtrue;
+}
+
+static void R_RtSnapshotStages( int numStages )
+{
+	int i, n;
+
+	rtStageSnapshotCount = 0;
+	if ( !vk_rt_tracing() ) {
+		return;
+	}
+	for ( i = 0; i < numStages && i < MAX_SHADER_STAGES; i++ ) {
+		const shaderStage_t *pStage = &stages[i];
+		const textureBundle_t *bundle = &pStage->bundle[0];
+		rtStageSource_t *source;
+
+		if ( !pStage->active || !bundle->image[0] ) {
+			continue;
+		}
+
+		rtStageSnapshotWords[ rtStageSnapshotCount ] = pStage->rtMaterialWords;
+		source = &rtStageSnapshot[ rtStageSnapshotCount++ ];
+		Com_Memset( source, 0, sizeof( *source ) );
+		source->numImages = MAX( 1, MIN( bundle->numImageAnimations, RT_STAGE_MAX_ANIMATIONS ) );
+		for ( n = 0; n < source->numImages; n++ ) {
+			source->images[n] = bundle->image[n] ? bundle->image[n] : bundle->image[0];
+		}
+		source->animSpeed = (float)bundle->imageAnimationSpeed;
+		source->animPhase = bundle->mohaaAnimPhase;
+		source->animHoldLast = ( bundle->aliceAnimMapOnce || bundle->jkaOneShotAnimMap ) ? qtrue : qfalse;
+		source->animFrameFromEntity = bundle->aliceFrameFromEntity ? qtrue : qfalse;
+		source->stateBits = pStage->stateBits;
+		source->tcGen = bundle->tcGen;
+		VectorCopy( bundle->tcGenVectors[0], source->tcGenVectors[0] );
+		VectorCopy( bundle->tcGenVectors[1], source->tcGenVectors[1] );
+		source->numTexMods = MIN( bundle->numTexMods, RT_STAGE_MAX_TEXMODS );
+		if ( source->numTexMods > 0 && bundle->texMods ) {
+			Com_Memcpy( source->texMods, bundle->texMods, source->numTexMods * sizeof( texModInfo_t ) );
+		}
+		source->rgbGen = bundle->rgbGen;
+		source->rgbWave = bundle->rgbWave;
+		source->alphaGen = bundle->alphaGen;
+		source->alphaWave = bundle->alphaWave;
+		source->constantColor = bundle->constantColor;
+		source->lightmap = bundle->lightmap;
+		source->vertexLightmap = bundle->vertexLightmap;
+		source->isDetail = pStage->isDetail;
+		source->isVideoMap = bundle->isVideoMap;
+		source->isScreenMap = bundle->isScreenMap;
+	}
+}
+#endif
+
 #include "../renderercommon/tr_wolfet_shader.h"
 #include "../renderercommon/tr_q3_ihv_stageless.h"
 #include "../renderercommon/tr_jka_shader.h"
 #include "../renderercommon/tr_jedi_sprite_shader.h"
 #include "../renderercommon/tr_material_words.h"
 
+// The material words (tr_material_words.h) of the stages of the shader being
+// parsed; a stage names its entry in shaderStage_t.rtMaterialWords.
+static	rMaterialWords_t	rtStageWords[MAX_SHADER_STAGES];
+static	int					rtStageWordCount;
+typedef char rtPbrMapTypesAgree[ ( RT_MATERIAL_MAP_SPECGLOSS == R_PBR_MAP_SPECGLOSS &&
+	RT_MATERIAL_MAP_RMO == R_PBR_MAP_RMO && RT_MATERIAL_MAP_ORM == R_PBR_MAP_ORM &&
+	RT_MATERIAL_MAP_RMOS == R_PBR_MAP_RMOS && RT_MATERIAL_MAP_MOXR == R_PBR_MAP_MOXR &&
+	RT_MATERIAL_MAP_MOSR == R_PBR_MAP_MOSR && RT_MATERIAL_MAP_ORMS == R_PBR_MAP_ORMS ) ? 1 : -1 ];
+
+// Keeps a stage's words once it reads any, in the entry it holds
+static void R_RtKeepMaterialWords( shaderStage_t *stage, const rMaterialWords_t *words )
+{
+	if ( stage->rtMaterialWords <= 0 ) {
+		if ( rtStageWordCount >= MAX_SHADER_STAGES ) {
+			return;
+		}
+		stage->rtMaterialWords = ++rtStageWordCount;
+	}
+	rtStageWords[ stage->rtMaterialWords - 1 ] = *words;
+}
+
 static image_t *R_FindShaderImage( const char *name, imgFlags_t flags ) {
 	flags = R_JKAShaderImageFlags( flags, shader.jkaNoTC );
 	return R_FindImageFile( name, R_RTCWShaderImageFlags( name, flags, shader.rtcwCompression, shader.rtcwCharacterMip ? qtrue : qfalse ) );
 }
+
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+static qboolean R_RtSnapshotLit( void )
+{
+	int i;
+
+	for ( i = 0; i < rtStageSnapshotCount; i++ ) {
+		const rtStageSource_t *s = &rtStageSnapshot[i];
+		if ( s->lightmap != LIGHTMAP_INDEX_NONE || s->tcGen == TCGEN_LIGHTMAP ||
+			s->rgbGen == CGEN_LIGHTING_DIFFUSE ) {
+			return qtrue;
+		}
+		if ( ( s->rgbGen == CGEN_VERTEX || s->rgbGen == CGEN_EXACT_VERTEX ) &&
+			( s->vertexLightmap || shader.lightmapIndex == LIGHTMAP_BY_VERTEX ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+// A companion map the shader draws in a stage of its own stays a stage.
+static image_t *R_RtCompanionMap( const char *base, const char *suffix, imgFlags_t flags )
+{
+	char name[MAX_QPATH];
+	image_t *image;
+	int i, n;
+
+	COM_StripExtension( base, name, sizeof( name ) );
+	if ( strlen( name ) + strlen( suffix ) >= sizeof( name ) ) {
+		return NULL;
+	}
+	Q_strcat( name, sizeof( name ), suffix );
+	if ( R_RtCompanionIsKnownMissing( name ) ) {
+		return NULL;
+	}
+	image = R_FindShaderImage( name, flags );
+	if ( !image ) {
+		R_RtCompanionRememberMissing( name );
+		return NULL;
+	}
+	for ( i = 0; i < rtStageSnapshotCount; i++ ) {
+		for ( n = 0; n < rtStageSnapshot[i].numImages; n++ ) {
+			if ( rtStageSnapshot[i].images[n] == image ) {
+				return NULL;
+			}
+		}
+	}
+	return image;
+}
+
+/*
+Quake III materials give the path tracer their colours and emission. A
+texture pack may add the rest to a lit material, in one stage's material
+words (renderercommon/tr_material_words.h, OpenJK rend2's), else as companion
+images named after the texture of that stage or of the material's first
+stage, as rend2 finds them (a reference observation of
+codemp/rd-rend2/tr_shader.cpp and tr_image.cpp):
+
+- normalMap or normalHeightMap, else <texture>_nh, a normal map with height
+  in alpha, else <texture>_n;
+- specularMap, rmoMap, rmosMap, moxrMap, mosrMap, ormMap or ormsMap, else
+  <texture>_specGloss (specular colour, gloss in alpha), else <texture>_rmo
+  (roughness, metalness, occlusion), else <texture>_orm (occlusion,
+  roughness, metalness), and then, beyond rend2, <texture>_rmos, _orms, _moxr
+  and _mosr in the channel orders of rend2's words; with none, a stage's
+  gloss, roughness, specularReflectance or specularScale words alone are a
+  specular map of constants;
+- and, beyond rend2, <texture>_emissive, else <texture>_luma (DarkPlaces's
+  name), the light the surface gives off over what its stages show.
+
+No retail pak of the sixteen profiles pairs a texture with an image under the
+companion names. Every other suffix a texture pack might use collides
+somewhere: _glow, _light and _e are retail glow and trim textures, and
+ioquake3 rend2's _s specular map is a retail texture in Return to Castle
+Wolfenstein, Enemy Territory, both Jedi games and Medal of Honor. The maps
+follow the stage's own coordinates and modifiers; only the path tracer
+samples them.
+*/
+static image_t *R_RtMaterialWordImage( const char *name, imgFlags_t flags )
+{
+	if ( !Q_stricmp( name, "$whiteimage" ) || !Q_stricmp( name, "*white" ) ) {
+		return tr.whiteImage;
+	}
+	return R_FindShaderImage( name, flags );
+}
+
+static void R_RtFindMaterialMaps( void )
+{
+	static const struct {
+		const char	*suffix;
+		int			type;
+	} companions[] = {
+		{ "_specGloss", RT_MATERIAL_MAP_SPECGLOSS },
+		{ "_rmo", RT_MATERIAL_MAP_RMO },
+		{ "_orm", RT_MATERIAL_MAP_ORM },
+		{ "_rmos", RT_MATERIAL_MAP_RMOS },
+		{ "_orms", RT_MATERIAL_MAP_ORMS },
+		{ "_moxr", RT_MATERIAL_MAP_MOXR },
+		{ "_mosr", RT_MATERIAL_MAP_MOSR },
+	};
+	const rtStageSource_t *base = NULL;
+	const rMaterialWords_t *words = NULL;
+	imgFlags_t dataFlags, colorFlags;
+	qboolean named;
+	const char *name;
+	int i;
+
+	shader.rtNormalMap = NULL;
+	shader.rtNormalHeight = qfalse;
+	shader.rtMaterialMap = NULL;
+	shader.rtMaterialMapType = RT_MATERIAL_MAP_NONE;
+	shader.rtEmissiveMap = NULL;
+	Vector4Set( shader.rtPbrScale, 1.0f, 1.0f, 1.0f, 1.0f );
+	Vector4Set( shader.rtNormalScale, 1.0f, 1.0f, 0.05f, 0.0f );
+	shader.rtMaterialStage = -1;
+	if ( !r_rt_material_maps || !r_rt_material_maps->integer || !vk_rt_tracing() ||
+		!R_RtSnapshotLit() ) {
+		return;
+	}
+
+	// the stage that reads material words is the one they belong to
+	for ( i = 0; i < rtStageSnapshotCount; i++ ) {
+		const int entry = rtStageSnapshotWords[i];
+		if ( entry > 0 && entry <= rtStageWordCount && rtStageWords[entry - 1].words ) {
+			base = &rtStageSnapshot[i];
+			words = &rtStageWords[entry - 1];
+			shader.rtMaterialStage = i;
+			break;
+		}
+	}
+	for ( i = 0; !base && i < rtStageSnapshotCount; i++ ) {
+		const rtStageSource_t *s = &rtStageSnapshot[i];
+		if ( s->lightmap != LIGHTMAP_INDEX_NONE || s->tcGen == TCGEN_LIGHTMAP ||
+			s->tcGen == TCGEN_ENVIRONMENT_MAPPED || s->tcGen == TCGEN_ENVIRONMENT_MAPPED_FP ||
+			s->tcGen == TCGEN_FOG || s->isDetail || s->isVideoMap || s->isScreenMap ||
+			!s->images[0] || ( s->images[0]->flags & IMGFLAG_LIGHTMAP ) ) {
+			continue;
+		}
+		base = s;
+		shader.rtMaterialStage = i;
+	}
+	if ( !base || !base->images[0] ) {
+		shader.rtMaterialStage = -1;
+		return;
+	}
+	name = base->images[0]->imgName;
+	named = ( name[0] && name[0] != '*' && name[0] != '$' ) ? qtrue : qfalse;
+
+	dataFlags = ( base->images[0]->flags & ( IMGFLAG_MIPMAP | IMGFLAG_PICMIP | IMGFLAG_CLAMPTOEDGE ) ) |
+		IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_COLORSPACE_DATA;
+	// a specular colour and an emission are colours, loaded as the texture is
+	colorFlags = base->images[0]->flags & ~IMGFLAG_RGB;
+
+	if ( words && words->normalMap[0] && Q_stricmp( words->normalMap, "$whiteimage" ) ) {
+		shader.rtNormalMap = R_FindShaderImage( words->normalMap, dataFlags );
+		shader.rtNormalHeight = words->normalHeight;
+	}
+	if ( !shader.rtNormalMap && named ) {
+		shader.rtNormalMap = R_RtCompanionMap( name, "_nh", dataFlags );
+		if ( shader.rtNormalMap ) {
+			shader.rtNormalHeight = qtrue;
+		} else {
+			shader.rtNormalMap = R_RtCompanionMap( name, "_n", dataFlags );
+		}
+	}
+
+	if ( words && words->materialType != RT_MATERIAL_MAP_NONE && words->materialMap[0] ) {
+		const qboolean specGloss = words->materialType == RT_MATERIAL_MAP_SPECGLOSS ? qtrue : qfalse;
+		image_t *map = R_RtMaterialWordImage( words->materialMap, specGloss ? colorFlags : dataFlags );
+		if ( map ) {
+			shader.rtMaterialMap = map;
+			// a white packed map holds its constants in all four channels
+			shader.rtMaterialMapType = ( map == tr.whiteImage && !specGloss ) ?
+				RT_MATERIAL_MAP_ORMS : words->materialType;
+			// rend2 scales a specular map, and a map of constants, by the
+			// stage's scales, and takes a packed image's channels as they are
+			if ( specGloss || map == tr.whiteImage ) {
+				Vector4Copy( words->specularScale, shader.rtPbrScale );
+			}
+		}
+	}
+	for ( i = 0; !shader.rtMaterialMap && named && i < (int)ARRAY_LEN( companions ); i++ ) {
+		const qboolean specGloss = companions[i].type == RT_MATERIAL_MAP_SPECGLOSS ? qtrue : qfalse;
+		shader.rtMaterialMap = R_RtCompanionMap( name, companions[i].suffix, specGloss ? colorFlags : dataFlags );
+		if ( shader.rtMaterialMap ) {
+			shader.rtMaterialMapType = companions[i].type;
+			if ( specGloss ) {
+				Vector4Set( shader.rtPbrScale, 1.0f, 1.0f, 1.0f, 0.0f );
+			}
+		}
+	}
+	if ( !shader.rtMaterialMap && words && words->scalars ) {
+		// the stage's scales alone: a white specular map's constants
+		shader.rtMaterialMap = tr.whiteImage;
+		shader.rtMaterialMapType = RT_MATERIAL_MAP_SPECGLOSS;
+		Vector4Copy( words->specularScale, shader.rtPbrScale );
+	}
+
+	if ( named ) {
+		shader.rtEmissiveMap = R_RtCompanionMap( name, "_emissive", colorFlags );
+		if ( !shader.rtEmissiveMap ) {
+			shader.rtEmissiveMap = R_RtCompanionMap( name, "_luma", colorFlags );
+		}
+	}
+
+	if ( words ) {
+		if ( words->normalScaleSet ) {
+			shader.rtNormalScale[0] = words->normalScale[0];
+			shader.rtNormalScale[1] = words->normalScale[1];
+		}
+		shader.rtNormalScale[2] = MAX( words->normalScale[3], 0.0f );
+		shader.rtNormalScale[3] = words->parallaxBias;
+	}
+
+	if ( !shader.rtNormalMap && !shader.rtMaterialMap && !shader.rtEmissiveMap ) {
+		shader.rtMaterialStage = -1;
+		return;
+	}
+	ri.Printf( PRINT_DEVELOPER, "Vulkan RT: %s takes%s%s%s%s%s%s\n", shader.name,
+		shader.rtNormalMap ? " normal " : "", shader.rtNormalMap ? shader.rtNormalMap->imgName : "",
+		shader.rtMaterialMap ? " material " : "", shader.rtMaterialMap ? shader.rtMaterialMap->imgName : "",
+		shader.rtEmissiveMap ? " emissive " : "", shader.rtEmissiveMap ? shader.rtEmissiveMap->imgName : "" );
+}
+
+/*
+The image the map compilers filtered light with at an alphashadow or
+lightfilter surface: q3map_lightImage, else qer_editorimage, else the image
+named like the shader (q3map/shaders.c LoadShaderImage; q3map2's
+LoadShaderImages), whatever the shader draws. Neither found, they used a
+white, opaque image (rtLightImageMissing). The path tracer reads it as they
+did, texel by texel at the surface's own texture coordinates
+(rt_filter.glsl).
+*/
+static void R_RtFindLightImage( void )
+{
+	const char *names[3];
+	int i;
+
+	shader.rtLightImage = NULL;
+	shader.rtLightImageMissing = qfalse;
+	if ( !vk_rt_tracing() || !( shader.surfaceFlags & ( SURF_ALPHASHADOW | SURF_LIGHTFILTER ) ) ) {
+		return;
+	}
+	names[0] = rtLightImage;
+	names[1] = rtEditorImage;
+	names[2] = shader.name;
+	for ( i = 0; i < 3; i++ ) {
+		if ( names[i][0] ) {
+			shader.rtLightImage = R_FindShaderImage( names[i],
+				IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_COLORSPACE_DATA );
+			if ( shader.rtLightImage ) {
+				return;
+			}
+		}
+	}
+	shader.rtLightImageMissing = qtrue;
+}
+#endif
 
 #include "../renderercommon/tr_q3_ihv_shader.h"
 #include "../renderercommon/tr_q3_ihv_2d.h"
@@ -177,6 +610,9 @@ void RE_RemapShader(const char *shaderName, const char *newShaderName, const cha
 			} else {
 				sh->remappedShader = NULL;
 			}
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+			vk_rt_invalidate_shader( sh );
+#endif
 		}
 	}
 
@@ -1330,12 +1766,12 @@ static qboolean ParseStage( shaderStage_t *stage, const char **text )
 		}
 		//
 		// a texture pack's material words (rend2's normalMap, specularMap,
-		// rmoMap and the like): the path tracer's alone, read past here so
-		// the stage draws as the rest of it says
-		// (renderercommon/tr_material_words.h)
+		// rmoMap and the like): the path tracer reads them
+		// (R_RtFindMaterialMaps), raster draws the stage as the rest of it says
 		//
 		else if ( R_MaterialStageWord( token, text, &materialWords, shader.name ) )
 		{
+			R_RtKeepMaterialWords( stage, &materialWords );
 			continue;
 		}
 		else
@@ -2128,6 +2564,34 @@ static void ParseQ3MapSurfaceLight( const char **text )
 	}
 }
 
+/*
+q3map_backsplash <percent> <distance>: the point light the map compilers put
+in front of this shader's area lights (rt/rt_lights.c). Values the compilers
+could not have meant (not finite, out of any sane range) leave their default.
+*/
+static void ParseQ3MapBacksplash( const char **text )
+{
+	const char *token;
+	float percent, distance;
+
+	token = COM_ParseExt( text, qfalse );
+	if ( !token[0] ) {
+		return;
+	}
+	percent = Q_atof( token );
+	token = COM_ParseExt( text, qfalse );
+	if ( !token[0] ) {
+		return;
+	}
+	distance = Q_atof( token );
+	if ( !( percent >= 0.0f && percent <= 1000.0f ) || !( distance >= -65536.0f && distance <= 65536.0f ) ) {
+		return;
+	}
+	shader.rtBacksplashValid = qtrue;
+	shader.rtBacksplashFraction = percent * 0.01f;
+	shader.rtBacksplashDistance = distance;
+}
+
 static void ParseQ3MapLightSubdivide( const char **text )
 {
 	const char *token;
@@ -2198,6 +2662,9 @@ static void ParseQ3MapLightImage( const char **text )
 	if ( !token[0] ) {
 		return;
 	}
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	Q_strncpyz( rtLightImage, token, sizeof( rtLightImage ) );
+#endif
 
 	if ( !R_ImageAverageColor( token, color ) ) {
 		ri.Printf( PRINT_DEVELOPER,
@@ -2239,12 +2706,22 @@ static qboolean ParseShader( const char **text )
 	vec3_t skySunDirection = { 0.0f, 0.0f, 0.0f };
 	vec3_t skySunLight = { 0.0f, 0.0f, 0.0f };
 	float skySunIntensity;
+	float skySunDeviance;
+	int skySunSamples;
+	qboolean skySunExtended;
 	int aliceIfDepth;
 
 	numStages = 0;
 	skySunValid = qfalse;
 	skySunIntensity = 0.0f;
+	skySunDeviance = 0.0f;
+	skySunSamples = 1;
+	skySunExtended = qfalse;
 	aliceIfDepth = 0;
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	rtEditorImage[0] = '\0';
+	rtLightImage[0] = '\0';
+#endif
 
 	s_extendedShader = (*text >= s_extensionOffset);
 
@@ -2322,6 +2799,14 @@ static qboolean ParseShader( const char **text )
 		}
 		// skip stuff that only the QuakeEdRadient needs
 		else if ( !Q_stricmpn( token, "qer", 3 ) ) {
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+			// q3map colours a surface light from the editor image when no
+			// q3map_lightImage is given (q3map/shaders.c LoadShaderImage)
+			if ( !Q_stricmp( token, "qer_editorimage" ) ) {
+				token = COM_ParseExt( text, qfalse );
+				Q_strncpyz( rtEditorImage, token, sizeof( rtEditorImage ) );
+			}
+#endif
 			SkipRestOfLine( text );
 			continue;
 		}
@@ -2333,6 +2818,9 @@ static qboolean ParseShader( const char **text )
 			if ( SkySunFromParms( sunParms, skySunColor,
 				skySunDirection, skySunLight, &skySunIntensity ) ) {
 				skySunValid = qtrue;
+				skySunDeviance = 0.0f;
+				skySunSamples = 1;
+				skySunExtended = qfalse;
 			}
 			continue;
 		}
@@ -2350,9 +2838,23 @@ static qboolean ParseShader( const char **text )
 		else if ( !Q_stricmp( token, "q3map_sun" ) ||
 			!Q_stricmp( token, "q3map_sunExt" ) ||
 			!Q_stricmp( token, "q3map_sunExt2" ) ) {
+			const qboolean extended = !Q_stricmp( token, "q3map_sunExt" ) ? qtrue : qfalse;
 			if ( ParseSkySunParms( text, skySunColor,
 				skySunDirection, skySunLight, &skySunIntensity ) ) {
 				skySunValid = qtrue;
+				// q3map2's extended sun spreads it over an angular deviance
+				// (degrees) in as many samples (shaders.c, CreateSunLight)
+				skySunDeviance = 0.0f;
+				skySunSamples = 1;
+				skySunExtended = extended;
+				if ( extended ) {
+					token = COM_ParseExt( text, qfalse );
+					if ( token[0] ) {
+						skySunDeviance = Q_atof( token );
+						token = COM_ParseExt( text, qfalse );
+						skySunSamples = token[0] ? atoi( token ) : 0;
+					}
+				}
 			}
 			SkipRestOfLine( text );
 			continue;
@@ -2385,6 +2887,11 @@ static qboolean ParseShader( const char **text )
 			SkipRestOfLine( text );
 			continue;
 		}
+		else if ( !Q_stricmp( token, "q3map_backsplash" ) ) {
+			ParseQ3MapBacksplash( text );
+			SkipRestOfLine( text );
+			continue;
+		}
 		else if ( !Q_stricmp( token, "q3map_lightRGB" ) ||
 			!Q_stricmp( token, "q3map_lightColor" ) ) {
 			ParseQ3MapLightRGB( text );
@@ -2393,6 +2900,16 @@ static qboolean ParseShader( const char **text )
 		}
 		else if ( !Q_stricmp( token, "q3map_lightImage" ) ) {
 			ParseQ3MapLightImage( text );
+			SkipRestOfLine( text );
+			continue;
+		}
+		// q3map2's sky light: q3map_skyLight <value> <iterations>, a negative
+		// value none and at least two iterations (shaders.c)
+		else if ( !Q_stricmp( token, "q3map_skyLight" ) ) {
+			token = COM_ParseExt( text, qfalse );
+			shader.rtSkyLightValue = MAX( Q_atof( token ), 0.0f );
+			token = COM_ParseExt( text, qfalse );
+			shader.rtSkyLightIterations = MAX( atoi( token ), 2 );
 			SkipRestOfLine( text );
 			continue;
 		}
@@ -2674,6 +3191,17 @@ static qboolean ParseShader( const char **text )
 		VectorCopy( skySunLight, shader.skySunLight );
 		shader.skySunIntensity = skySunIntensity;
 	}
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	if ( skySunValid ) {
+		shader.rtSunValid = qtrue;
+		VectorCopy( skySunColor, shader.rtSunColor );
+		VectorCopy( skySunDirection, shader.rtSunDirection );
+		shader.rtSunIntensity = skySunIntensity;
+		shader.rtSunDeviance = skySunDeviance;
+		shader.rtSunSamples = skySunSamples;
+		shader.rtSunExtended = skySunExtended;
+	}
+#endif
 
 	return qtrue;
 }
@@ -3515,6 +4043,18 @@ static shader_t *GeneratePermanentShader( void ) {
 		}
 	}
 
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	newShader->rtNumStages = 0;
+	newShader->rtStages = NULL;
+	if ( rtStageSnapshotCount > 0 && vk_rt_tracing() ) {
+		size = rtStageSnapshotCount * sizeof( rtStageSource_t );
+		newShader->rtStages = ri.Hunk_Alloc( size, h_low );
+		Com_Memcpy( newShader->rtStages, rtStageSnapshot, size );
+		newShader->rtNumStages = rtStageSnapshotCount;
+	}
+	rtStageSnapshotCount = 0;
+#endif
+
 	SortNewShader();
 
 	hash = generateHashValue(newShader->name, FILE_HASH_SIZE);
@@ -3633,6 +4173,7 @@ static void InitShader( const char *name, int lightmapIndex ) {
 	// clear the global shader
 	Com_Memset( &shader, 0, sizeof( shader ) );
 	Com_Memset( &stages, 0, sizeof( stages ) );
+	rtStageWordCount = 0;
 
 	Q_strncpyz( shader.name, name, sizeof( shader.name ) );
 	shader.lightmapIndex = lightmapIndex;
@@ -4090,6 +4631,16 @@ static shader_t *FinishShader( void ) {
 			pStage->bundle[0].alphaGen = AGEN_SKIP;
 	}
 
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	// The path tracer takes the stages as authored, before vertex-light mode
+	// collapses them for raster (it supplies the light either way); RTCW's
+	// diffuse-lit brush-model copy below still applies to them.
+	if ( vk_rt_tracing() ) {
+		R_RtSnapshotStages( stage );
+		R_RtFindMaterialMaps();
+	}
+#endif
+
 	// Vertex-light mode must consume the original stage layout before white
 	// lightmap stages are simplified away. Retail applies this collapse whenever
 	// vertex lighting is active, including when r_fullbright is also set.
@@ -4140,6 +4691,11 @@ static shader_t *FinishShader( void ) {
 	if ( shader.rtcwModelDiffuse && stage > 0 ) {
 		stages[0].bundle[0].rgbGen = CGEN_LIGHTING_DIFFUSE;
 		shader.needsNormal = qtrue;
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+		if ( rtStageSnapshotCount > 0 ) {
+			rtStageSnapshot[0].rgbGen = CGEN_LIGHTING_DIFFUSE;
+		}
+#endif
 	}
 
 	for ( i = 0; i < stage; i++ ) {
@@ -4148,6 +4704,14 @@ static shader_t *FinishShader( void ) {
 
 #ifdef USE_PMLIGHT
 	FindLightingStage( stage );
+#endif
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	if ( vk_rt_tracing() ) {
+		R_RtResolveEmitColor();
+		R_RtFindLightImage();
+	}
+	rtEditorImage[0] = '\0';
+	rtLightImage[0] = '\0';
 #endif
 
 	//
@@ -5613,6 +6177,9 @@ void R_InitShaders( void ) {
 	ri.Printf( PRINT_ALL, "Initializing Shaders\n" );
 
 	Com_Memset(hashTable, 0, sizeof(hashTable));
+#if defined(USE_VULKAN) && defined(USE_VULKAN_RT)
+	R_RtClearCompanionMissCache();
+#endif
 
 	CreateInternalShaders();
 

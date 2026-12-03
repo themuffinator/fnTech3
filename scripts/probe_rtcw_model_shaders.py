@@ -91,7 +91,7 @@ def main():
     target = ['--target=' + args.target] if args.target else (['-m32'] if os.name != 'nt' else [])
     triple = subprocess.run([args.compiler, *target, '-dumpmachine'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
     own = ['code/renderercommon/tr_model_shader.h', 'tests/model_shader_tests.py']
-    own += [f'code/{r}/{f}' for r in ('renderer', 'renderervk', 'rendererrtx') for f in ('tr_shader.c', 'tr_image.c', 'tr_local.h')]
+    own += [f'code/{r}/{f}' for r in ('renderer', 'renderervk') for f in ('tr_shader.c', 'tr_image.c', 'tr_local.h')]
     report = {'kind': __doc__, 'dateUtc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'target': triple, 'compiler': args.compiler, 'sanitized': args.sanitize,
               'implementationSha256': {name: digest(ROOT / name) for name in own}, 'results': []}

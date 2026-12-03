@@ -25,6 +25,7 @@ class RtxLightProposalTests(unittest.TestCase):
 #include <cstring>
 #include <cstdio>
 #include <initializer_list>
+#include <vector>
 using uint = uint32_t;
 static uint min(uint a,uint b) { return a<b?a:b; }
 struct uvec2 { uint x,y; uvec2(uint a=0,uint b=0):x(a),y(b){} };
@@ -43,11 +44,11 @@ static bool rt_light_eval(uint i,vec3,vec3,uint exclude,uint&,RtLightSample &s) 
     s.E=vec3(exclude==2 ? 0 : energy(i)); return exclude!=1;
 }
 '''
-        source += (ROOT / 'code/rendererrtx/shaders/rt_light_proposal.glsl').read_text()
-        lighting = (ROOT / 'code/rendererrtx/shaders/rt_lighting.glsl').read_text()
-        source += function((ROOT / 'code/rendererrtx/shaders/rt_common.glsl').read_text(), 'hash_u32')
+        source += (ROOT / 'code/renderervk/shaders/rt_light_proposal.glsl').read_text()
+        lighting = (ROOT / 'code/renderervk/shaders/rt_lighting.glsl').read_text()
+        source += function((ROOT / 'code/renderervk/shaders/rt_common.glsl').read_text(), 'hash_u32')
         source += function(lighting, 'rt_light_stream')
-        source += (ROOT / 'code/rendererrtx/shaders/rt_light_reuse.glsl').read_text()
+        source += (ROOT / 'code/renderervk/shaders/rt_light_reuse.glsl').read_text()
         candidate = function(lighting, 'rt_light_candidate')
         candidate = re.sub(r'out (\w+) (\w+)', r'\1 &\2', candidate)
         source += candidate
@@ -59,12 +60,35 @@ int main() {
     u_frame.flags={0,0,0,2};
     double sum=0;
     for(uint i=0;i<lights;i++) sum+=energy(i);
-    double cumulative=0; float previous=0;
+    // Build Vose/Walker alias table and packed exact float PMFs matching
+    // rt/rt_lights.c RT_BuildLightAliasTable.
+    std::vector<double> scaled(lights), pmf(lights, 0.0);
+    std::vector<uint> smallS, largeS, alias(lights, 0);
+    std::vector<float> prob(lights, 1.0f);
     for(uint i=0;i<lights;i++) {
-        cumulative+=energy(i);
-        float cdf=i+1==lights?1.0f:float(0.9*cumulative/sum+0.1*(i+1)/lights);
-        u_lightGrid.cells[2+i]=uvec2(floatBitsToUint(cdf),floatBitsToUint(cdf-previous));
-        previous=cdf;
+        double p = 0.9 * (energy(i) / sum) + 0.1 / lights;
+        scaled[i] = p * lights;
+        if (scaled[i] < 1.0) smallS.push_back(i); else largeS.push_back(i);
+    }
+    while (!smallS.empty() && !largeS.empty()) {
+        uint s = smallS.back(); smallS.pop_back();
+        uint g = largeS.back(); largeS.pop_back();
+        prob[s] = float(scaled[s] < 0.0 ? 0.0 : (scaled[s] > 1.0 ? 1.0 : scaled[s]));
+        alias[s] = g;
+        scaled[g] = (scaled[g] + scaled[s]) - 1.0;
+        if (scaled[g] < 1.0) smallS.push_back(g); else largeS.push_back(g);
+    }
+    for (uint g : largeS) { prob[g] = 1.0f; alias[g] = g; }
+    for (uint s : smallS) { prob[s] = 1.0f; alias[s] = s; }
+    for (uint i=0;i<lights;i++) {
+        pmf[i] += double(prob[i]) / lights;
+        pmf[alias[i]] += (1.0 - double(prob[i])) / lights;
+        u_lightGrid.cells[2+i] = uvec2(floatBitsToUint(prob[i]), alias[i]);
+    }
+    for (uint i=0;i<lights;i+=2) {
+        uint px = floatBitsToUint(float(pmf[i]));
+        uint py = (i + 1 < lights) ? floatBitsToUint(float(pmf[i+1])) : 0u;
+        u_lightGrid.cells[2+lights+(i>>1)] = uvec2(px, py);
     }
     // Adjacent cells contain disjoint top-64 lists. Another 32 emitters
     // occur in neither list; two dynamic lights occur in both proposals.

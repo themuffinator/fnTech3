@@ -15,7 +15,7 @@ import zipfile
 import model_shader_tests
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 MOHAA_ROOT = pathlib.Path(os.environ.get('FNTECH3_MOHAA_ROOT', r'E:\Games\Medal of Honor Allied Assault'))
 
 

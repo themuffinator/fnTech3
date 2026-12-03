@@ -232,7 +232,7 @@ class MeshTagTests(unittest.TestCase):
             elif os.name != 'nt':
                 target = ['-m32']
             (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
-            for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+            for renderer in ('renderer', 'renderervk'):
                 with self.subTest(language=language, renderer=renderer), tempfile.TemporaryDirectory(prefix='mesh-tags-', dir=ROOT / '.tmp') as temp:
                     path = Path(temp)
                     source = path / ('probe.c' if language == 'c' else 'probe.cpp')

@@ -116,7 +116,7 @@ class RTCWShaderTextTests(unittest.TestCase):
         base = PRELUDE + tokenizer() + '\n#include "code/renderercommon/tr_rtcw_shader_text.h"\n#include "code/renderercommon/tr_q3_ihv_shader_text.h"\n#include "code/renderercommon/tr_q3test_shader_text.h"\n'
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='rtcw-shaders-', dir=ROOT / '.tmp') as temporary:
-            for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+            for renderer in ('renderer', 'renderervk'):
                 with self.subTest(renderer=renderer):
                     source = (ROOT / 'code' / renderer / 'tr_shader.c').read_text()
                     cpp = Path(temporary) / 'test.cpp'

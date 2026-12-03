@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ("glx", "vk", "rtx")
+RENDERERS = ("glx", "vk")
 
 
 class RendererContractSourceTests(unittest.TestCase):
@@ -15,7 +15,6 @@ class RendererContractSourceTests(unittest.TestCase):
         shader_paths = (
             "code/renderer/tr_shader.c",
             "code/renderervk/tr_shader.c",
-            "code/rendererrtx/tr_shader.c",
         )
 
         for relative_path in shader_paths:
@@ -71,7 +70,6 @@ class RendererContractSourceTests(unittest.TestCase):
         shader_paths = (
             "code/renderer/tr_shader.c",
             "code/renderervk/tr_shader.c",
-            "code/rendererrtx/tr_shader.c",
         )
 
         for relative_path in shader_paths:
@@ -93,7 +91,6 @@ class RendererContractSourceTests(unittest.TestCase):
         bsp_paths = (
             "code/renderer/tr_bsp.c",
             "code/renderervk/tr_bsp.c",
-            "code/rendererrtx/tr_bsp.c",
         )
 
         for relative_path in bsp_paths:
@@ -114,7 +111,6 @@ class RendererContractSourceTests(unittest.TestCase):
         shader_paths = (
             "code/renderer/tr_shader.c",
             "code/renderervk/tr_shader.c",
-            "code/rendererrtx/tr_shader.c",
         )
 
         for relative_path in shader_paths:
@@ -150,7 +146,7 @@ class RendererContractSourceTests(unittest.TestCase):
 
     def test_cmake_exposes_exactly_three_renderers(self) -> None:
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn("set(FNQL_CMAKE_RENDERERS glx vk rtx)", cmake)
+        self.assertIn("set(FNQL_CMAKE_RENDERERS glx vk)", cmake)
         for renderer in RENDERERS:
             self.assertIn(f"${{RENDERER_PREFIX}}_{renderer}${{RENDEXT}}", cmake)
 
@@ -159,7 +155,7 @@ class RendererContractSourceTests(unittest.TestCase):
         self.assertRegex(makefile, r"(?m)^RENDERER_DEFAULT\s*=\s*glx$")
         self.assertRegex(makefile, r"(?m)^USE_GLX\s*=\s*1$")
         self.assertRegex(makefile, r"(?m)^USE_VK\s*=\s*1$")
-        self.assertRegex(makefile, r"(?m)^USE_RTX\s*=\s*1$")
+        self.assertRegex(makefile, r"(?m)^USE_VULKAN_RT\s*=\s*1$")
         for renderer in RENDERERS:
             self.assertIn(f"ifeq ($(RENDERER_DEFAULT),{renderer})", makefile)
 
@@ -174,13 +170,14 @@ class RendererContractSourceTests(unittest.TestCase):
         )
         self.assertIsNotNone(allowlist)
         assert allowlist is not None
+        # Client accepts glx, vk, and the deprecated alias 'rtx' (mapped to vk + r_rt_mode 1)
         self.assertEqual(
             tuple(
                 re.findall(
                     r'strcmp\( s, "([^"]+)" \) == 0', allowlist.group("body")
                 )
             ),
-            RENDERERS,
+            RENDERERS + ("rtx",),
         )
         self.assertIn(
             'Cvar_Get( "cl_renderer", "glx", CVAR_ARCHIVE | CVAR_LATCH )', client
@@ -193,9 +190,9 @@ class RendererContractSourceTests(unittest.TestCase):
         launch_script = (ROOT / ".vscode" / "launch-release.ps1").read_text(
             encoding="utf-8"
         )
-        self.assertIn("ValidateSet('all', 'glx', 'vk', 'rtx')", build_script)
-        self.assertIn("else { 'glx,vk,rtx' }", build_script)
-        self.assertIn("ValidateSet('glx', 'vk', 'rtx')", launch_script)
+        self.assertIn("ValidateSet('all', 'glx', 'vk')", build_script)
+        self.assertIn("else { 'glx,vk' }", build_script)
+        self.assertIn("ValidateSet('glx', 'vk')", launch_script)
 
         tasks = json.loads((ROOT / ".vscode" / "tasks.json").read_text(encoding="utf-8"))
         build_tasks = [
@@ -264,7 +261,7 @@ class RendererContractSourceTests(unittest.TestCase):
         legacy = ROOT / "code" / "win32" / "msvc2005"
         self.assertEqual(
             {path.stem for path in legacy.glob("renderer*.vcproj")},
-            {"rendererglx", "renderervk", "rendererrtx"},
+            {"rendererglx", "renderervk"},
         )
         legacy_solution = (legacy / "fnql.sln").read_text(encoding="utf-8")
         for renderer in RENDERERS:
@@ -283,7 +280,7 @@ class RendererContractSourceTests(unittest.TestCase):
         self.assertGreaterEqual(project.count("RENDERER_DEFAULT=glx"), 6)
         self.assertEqual(
             {path.stem for path in modern.glob("renderer*.vcxproj")},
-            {"rendererglx", "renderervk", "rendererrtx"},
+            {"rendererglx", "renderervk"},
         )
 
     def test_static_vulkan_family_renderers_keep_shared_display_queries(self) -> None:
@@ -307,13 +304,12 @@ class RendererContractSourceTests(unittest.TestCase):
 
         meson = (ROOT / "meson.build").read_text(encoding="utf-8")
         self.assertIn("static_library('renderer_static_vk'", meson)
-        self.assertIn("static_library('renderer_static_rtx'", meson)
 
     def test_static_renderers_isolate_host_font_symbols(self) -> None:
         meson = (ROOT / "meson.build").read_text(encoding="utf-8")
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        for private_prefix in ("GLX", "VK", "RTX"):
+        for private_prefix in ("GLX", "VK"):
             for symbol in ("DrawScaledText", "MeasureScaledText"):
                 definition = f"RE_{symbol}=R_{private_prefix}_{symbol}"
                 self.assertIn(definition, meson)
@@ -324,13 +320,9 @@ class RendererContractSourceTests(unittest.TestCase):
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
         self.assertIn("GNU GENERAL PUBLIC LICENSE", license_text)
         self.assertIn("Version 2, June 1991", license_text)
-        rtx_license = (ROOT / "code" / "rendererrtx" / "LICENSE.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("GNU General Public License, version 2", rtx_license)
         notices = "\n".join(
             path.read_text(encoding="utf-8", errors="ignore")
-            for path in (ROOT / "code" / "rendererrtx").rglob("*")
+            for path in (ROOT / "code" / "renderervk" / "rt").rglob("*")
             if path.is_file()
         )
         self.assertNotRegex(notices, r"GPL(?:-|\s).*?3|Version 3")

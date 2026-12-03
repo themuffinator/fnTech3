@@ -23,7 +23,7 @@ class STVEFWaveTests(unittest.TestCase):
         noise = function(noise_source, 'static float GetNoiseValue(')
         noise += function(noise_source, 'float R_NoiseGet4f(').replace(
             'float R_NoiseGet4f(', 'static float ProductionNoise(')
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             production = (ROOT / f'code/{renderer}/tr_shade_calc.c').read_text()
             macro = next(line for line in production.splitlines() if line.startswith('#define\tWAVEVALUE'))
             source = r'''
@@ -200,7 +200,7 @@ int main(void) {
         # C floating constants require a decimal point when no exponent is used.
         native_cases = re.sub(r'(?<![\w.])(-?\d+)f\b', r'\1.0f', native_cases)
         noise = function((ROOT / 'code/renderercommon/tr_noise.c').read_text(), 'float R_NoiseRandom(')
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(
                     prefix='stvef-wave-', dir=ROOT / '.tmp') as folder:
                 folder = Path(folder)

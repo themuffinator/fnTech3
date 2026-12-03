@@ -157,9 +157,6 @@ class VulkanGLFilterParityTests(unittest.TestCase):
     def test_vulkan_samplers_take_gl_anisotropy(self):
         self.run_sampler('code/renderervk/vk.c', VULKAN, 'vk-sampler-')
 
-    def test_rtx_samplers_take_gl_anisotropy(self):
-        self.run_sampler('code/rendererrtx/vk.c', RTX, 'rtx-sampler-')
-
     def test_gl_still_gives_every_mipmapped_image_anisotropy(self):
         image = read('code/renderer/tr_image.c')
         block = image[image.index('\tif ( image->flags & IMGFLAG_MIPMAP )\n\t{\n\t\tif ( textureFilterAnisotropic ) {'):]
@@ -178,14 +175,13 @@ class VulkanGLFlareParityTests(unittest.TestCase):
             depth = (z + w) / (2 * w)
             self.assertAlmostEqual(depth - (z + w - 1.5) / (2 * w), 0.75 / w)
             self.assertAlmostEqual(depth - (z + w - 0.5) / (2 * w), 0.25 / w)
-        for path in ('code/renderervk/vk_flares.c', 'code/rendererrtx/vk_flares.c'):
+        for path in ('code/renderervk/vk_flares.c',):
             with self.subTest(renderer=path):
                 add = function(read(path), 'void RB_AddFlare( void *surface, int fogNum, vec3_t point, vec3_t color, vec3_t normal ) {')
                 self.assertIn('bias = R_ViewPassIsPortal( &backEnd.viewParms ) ? 0.75f : 0.25f;', add)
                 self.assertIn('#ifdef USE_REVERSED_DEPTH\n\tf->drawZ = (clip[2] + bias) / clip[3];\n#else\n'
                               '\tf->drawZ = (clip[2] - bias) / clip[3];\n#endif', add)
                 self.assertNotIn('0.20', add)
-        self.assertEqual(read('code/renderervk/vk_flares.c'), read('code/rendererrtx/vk_flares.c'))
 
 
 if __name__ == '__main__':

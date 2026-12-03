@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class RtxDirectFilterTests(unittest.TestCase):
     def test_uncertain_light_gets_bounded_exposure_invariant_support(self):
-        shader = (ROOT / 'code/rendererrtx/shaders/rt_denoise_atrous.comp').read_text()
+        shader = (ROOT / 'code/renderervk/shaders/rt_denoise_atrous.comp').read_text()
         source = r'''
 #include <cassert>
 #include <cstdint>

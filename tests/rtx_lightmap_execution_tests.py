@@ -1,6 +1,6 @@
 """Execute the path tracer's material classification and packed vertex contracts.
 
-The functions under test are compiled from code/rendererrtx/rt/rt_material.c
+The functions under test are compiled from code/renderervk/rt/rt_material.c
 and vk.c into small C harnesses; the GLS, sort and surface-flag values come
 from the engine headers, so the harness cannot drift from the renderer.
 """
@@ -22,7 +22,7 @@ def function(source, signature):
 
 def engine_constants():
     """The GLS bits, shader sorts and surface flags the classifier reads."""
-    local = (ROOT / "code/rendererrtx/tr_local.h").read_text(encoding="utf-8")
+    local = (ROOT / "code/renderervk/tr_local.h").read_text(encoding="utf-8")
     gls = "\n".join(re.findall(r"^#define\s+GLS_\w+\s+[^\n]+", local, re.M))
     sort = re.search(r"typedef enum \{\s*SS_BAD,.*?\} shaderSort_t;", local, re.S)
     assert sort is not None
@@ -52,7 +52,7 @@ class RtxLightmapExecutionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def material_harness(self):
-        source = (ROOT / "code/rendererrtx/rt/rt_material.c").read_text(encoding="utf-8")
+        source = (ROOT / "code/renderervk/rt/rt_material.c").read_text(encoding="utf-8")
         owner = re.search(r"typedef enum \{\s*RT_OWNER_RASTER,.*?\} rtOwner_t;", source, re.S)
         assert owner is not None
         pieces = [
@@ -65,7 +65,7 @@ class RtxLightmapExecutionTests(unittest.TestCase):
             function(source, "static rtOwner_t RT_ClassifyOwner( const shader_t *shader, qboolean *masked )"),
             function(source, "static uint32_t RT_StageRole( const rtStageSource_t *s, int index, int lightingStage )"),
         ]
-        gpu = (ROOT / "code/rendererrtx/rt/rt_gpu.h").read_text(encoding="utf-8")
+        gpu = (ROOT / "code/renderervk/rt/rt_gpu.h").read_text(encoding="utf-8")
         roles = "\n".join(re.findall(r"^#define\s+RT_ROLE_\w+\s+\w+", gpu, re.M))
         return r'''
 #include <assert.h>
@@ -77,7 +77,7 @@ class RtxLightmapExecutionTests(unittest.TestCase):
 enum { DEFORM_WAVE = 1 };
 typedef struct { int integer; } cvar_t;
 static cvar_t liquids = {1};
-static cvar_t *rtx_rt_liquids = &liquids;
+static cvar_t *r_rt_liquids = &liquids;
 typedef int qboolean;
 enum { qfalse, qtrue };
 enum { LIGHTMAP_INDEX_NONE = -1, LIGHTMAP_INDEX_SHADER = 0, IMGFLAG_LIGHTMAP = 8,
@@ -107,9 +107,12 @@ int main(void) {
     /* an explicit replace blend is still opaque */
     stages[0].stateBits |= GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO;
     assert(classify(&masked) == RT_OWNER_TRACED);
-    /* an alpha test anywhere makes the material masked, still traced */
-    reset(); shader.rtNumStages = 2; stages[1].stateBits = GLS_ATEST_GE_80;
+    /* an alpha test on the depth-writing base stage makes the material masked;
+       an alpha-tested overlay stage does not punch holes through an opaque base */
+    reset(); stages[0].stateBits |= GLS_ATEST_GE_80;
     assert(classify(&masked) == RT_OWNER_TRACED && masked);
+    reset(); shader.rtNumStages = 2; stages[1].stateBits = GLS_ATEST_GE_80;
+    assert(classify(&masked) == RT_OWNER_TRACED && !masked);
     reset(); shader.sort = SS_SEE_THROUGH; assert(classify(&masked) == RT_OWNER_TRACED);
     /* sky and portals keep their raster colour but stay in the scene */
     reset(); shader.isSky = 1; assert(classify(&masked) == RT_OWNER_BASE_RASTER);
@@ -187,11 +190,11 @@ int main(void) {
 ''')
 
     def test_vertex_layout_and_unlit_geometry_do_not_inherit_lightmap_data(self):
-        source = (ROOT / "code/rendererrtx/vk.c").read_text(encoding="utf-8")
-        end = source.index("} rtxRtPackedVertex_t;") + len("} rtxRtPackedVertex_t;")
+        source = (ROOT / "code/renderervk/rt/rt_vulkan.c").read_text(encoding="utf-8")
+        end = source.index("} vkRtPackedVertex_t;") + len("} vkRtPackedVertex_t;")
         start = source.rindex("typedef struct {", 0, end)
         vertex = source[start:end]
-        signature = "static qboolean vk_rt_cpu_geometry_add_vertex( rtxRtCpuGeometry_t *geometry, const vec3_t xyz, const vec3_t normal, const vec4_t tangent, const vec2_t texCoord, uint32_t color, uint32_t materialIndex, uint32_t *outIndex )"
+        signature = "static qboolean vk_rt_cpu_geometry_add_vertex( vkRtCpuGeometry_t *geometry, const vec3_t xyz,\n\tconst vec3_t normal, const vec2_t texCoord, uint32_t color, uint32_t materialIndex, uint32_t *outIndex )"
         self.run_c(r'''
 #include <assert.h>
 #include <stddef.h>
@@ -202,23 +205,23 @@ enum {qfalse,qtrue};
 typedef float vec2_t[2], vec3_t[3], vec4_t[4];
 #define Com_Memset memset
 ''' + vertex + r'''
-typedef struct { rtxRtPackedVertex_t vertices[2]; uint32_t numVertices; } rtxRtCpuGeometry_t;
-static qboolean vk_rt_cpu_geometry_reserve(rtxRtCpuGeometry_t *g, uint32_t v, uint32_t i) {
+typedef struct { vkRtPackedVertex_t vertices[2]; uint32_t numVertices; } vkRtCpuGeometry_t;
+static qboolean vk_rt_cpu_geometry_reserve(vkRtCpuGeometry_t *g, uint32_t v, uint32_t i) {
     (void)i; return g->numVertices+v<=2;
 }
 ''' + function(source, signature) + r'''
 int main(void) {
-    _Static_assert(sizeof(rtxRtPackedVertex_t)==80, "GPU vertex stride");
-    _Static_assert(offsetof(rtxRtPackedVertex_t, lightmapData)==64, "GPU lightmap offset");
-    rtxRtCpuGeometry_t g; memset(&g,0xa5,sizeof(g)); g.numVertices=0;
-    vec3_t xyz={1,2,3}, n={0,0,1}; vec4_t t={1,0,0,1}; vec2_t uv={.2f,.8f}; uint32_t index=7;
-    assert(vk_rt_cpu_geometry_add_vertex(&g,xyz,n,t,uv,0xff123456,3,&index));
+    _Static_assert(sizeof(vkRtPackedVertex_t)==64, "GPU vertex stride");
+    _Static_assert(offsetof(vkRtPackedVertex_t, lightmapData)==48, "GPU lightmap offset");
+    vkRtCpuGeometry_t g; memset(&g,0xa5,sizeof(g)); g.numVertices=0;
+    vec3_t xyz={1,2,3}, n={0,0,1}; vec2_t uv={.2f,.8f}; uint32_t index=7;
+    assert(vk_rt_cpu_geometry_add_vertex(&g,xyz,n,uv,0xff123456,3,&index));
     assert(index==0 && g.numVertices==1 && g.vertices[0].materialIndex==3);
     for (int i=0;i<4;++i) assert(g.vertices[0].lightmapData[i]==0);
     /* Verify the packed float bytes, independent of x87 excess precision. */
     assert(!memcmp(g.vertices[0].texCoord,uv,sizeof(uv)) && g.vertices[0].xyz[2]==3);
-    assert(vk_rt_cpu_geometry_add_vertex(&g,xyz,n,t,uv,0,0,0));
-    assert(!vk_rt_cpu_geometry_add_vertex(&g,xyz,n,t,uv,0,0,0));
+    assert(vk_rt_cpu_geometry_add_vertex(&g,xyz,n,uv,0,0,0));
+    assert(!vk_rt_cpu_geometry_add_vertex(&g,xyz,n,uv,0,0,0));
     assert(g.numVertices==2);
     return 0;
 }
@@ -229,12 +232,12 @@ int main(void) {
         # to $lightmap; the path tracer then takes the vertex colours as the
         # baked light, as raster's VertexLightingCollapse does, and reads the
         # stages as authored, before that collapse.
-        material = (ROOT / "code/rendererrtx/rt/rt_material.c").read_text(encoding="utf-8")
+        material = (ROOT / "code/renderervk/rt/rt_material.c").read_text(encoding="utf-8")
         translate = function(material, "static qboolean RT_TranslateMaterial( const shader_t *shader, rtGpuMaterial_t *out, rtMaterialInfo_t *info )")
         self.assertIn("if ( shader->lightmapIndex == LIGHTMAP_BY_VERTEX ) {", translate)
         self.assertIn("vertexLit = qtrue;", translate)
         self.assertIn("( RT_StageIsLightmap( s ) && shader->lightmapIndex == LIGHTMAP_BY_VERTEX )", translate)
-        shader = (ROOT / "code/rendererrtx/tr_shader.c").read_text(encoding="utf-8")
+        shader = (ROOT / "code/renderervk/tr_shader.c").read_text(encoding="utf-8")
         snapshot = shader.index("\tR_RtSnapshotStages( stage );")
         collapse = shader.index("\t\tVertexLightingCollapse();")
         self.assertLess(snapshot, collapse)

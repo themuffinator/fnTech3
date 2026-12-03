@@ -30,7 +30,7 @@ USER_GUIDES = (
     "docs/GETTING_STARTED.md",
     "docs/GAMES.md",
     "docs/DISPLAY.md",
-    "docs/RTX.md",
+    "docs/RAYTRACING.md",
     "docs/VISUALS.md",
     "docs/ASPECT_CORRECTION.md",
     "docs/AUDIO.md",

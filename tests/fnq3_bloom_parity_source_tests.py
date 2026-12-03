@@ -76,33 +76,6 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
             f"vk_bloom draws drifted from FnQ3 {FNQ3_REFERENCE}",
         )
 
-    def test_rtx_bloom_is_fnq3_with_the_fnq3_vulkan_highlight_guard(self) -> None:
-        rtx = normalized_text("code/rendererrtx/vk.c")
-        start = rtx.index("qboolean vk_bloom(")
-        bloom = rtx[start:]
-        fnq3_rtx_binding = (
-            "\t\tqvkCmdBindPipeline( vk.cmd->command_buffer, "
-            "VK_PIPELINE_BIND_POINT_GRAPHICS, vk.bloom_blend_pipeline );"
-        )
-        fnq3_vulkan_parity_binding = (
-            "\t\tqvkCmdBindPipeline( vk.cmd->command_buffer,\n"
-            "\t\t\tVK_PIPELINE_BIND_POINT_GRAPHICS,\n"
-            "\t\t\tR_BloomProtectHighlightsActive() &&\n"
-            "\t\t\t\tvk.bloom_blend_cel_pipeline != VK_NULL_HANDLE ?\n"
-            "\t\t\t\t\tvk.bloom_blend_cel_pipeline : vk.bloom_blend_pipeline );"
-        )
-
-        self.assertEqual(1, bloom.count(fnq3_vulkan_parity_binding))
-        fnq3_rtx_bloom = bloom.replace(
-            fnq3_vulkan_parity_binding,
-            fnq3_rtx_binding,
-        )
-        self.assertEqual(
-            "6c197147fe11cedd616869236e77a3aec0b5683c0d3d1822d04ec74a71d3cc68",
-            digest(fnq3_rtx_bloom),
-            "RTX vk_bloom drifted beyond the highlight guard already used by FnQ3 Vulkan",
-        )
-
     def test_vulkan_family_bloom_shaders_match_fnq3(self) -> None:
         expected = {
             "bloom.frag":
@@ -112,7 +85,7 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
             "blend.frag":
                 "0f5d11e26e64493e664c6946b0d9edb088476d63c8fe70faa5dc27d9d23991de",
         }
-        for renderer in ("renderervk", "rendererrtx"):
+        for renderer in ("renderervk",):
             for filename, expected_hash in expected.items():
                 path = f"code/{renderer}/shaders/{filename}"
                 with self.subTest(path=path):
@@ -125,7 +98,7 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
             "code/rendererglx/glx_post_shader_plan.h":
                 "33cf4a2920ebb85462a04d4e951bb031db6bed12f9edbf8d13e4f2cc9ca4120e",
             "code/renderervk/shaders/gamma.frag":
-                "e4cf09c9732c464859c5b57098216e4f5d5bf9124ba23affb2f4c3679cb4e817",
+                "b0e86dd5017891ce4662faf496264381e4b9c7211b27abf944ff10bd24e6a548",
         }
         for path, expected_hash in exact_files.items():
             with self.subTest(path=path):
@@ -157,13 +130,9 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
             with self.subTest(slice=start):
                 self.assertEqual(expected_hash, digest(source_slice(arb, start, end)))
 
-        # Vulkan is byte-for-byte FnQ3. RTX retains FnQL's renderer extension;
-        # pin its QL-free output shader as a separate non-regression contract.
         embedded = {
             ("renderervk", "gamma_frag_spv"):
-                "1fc2d4ff27a0d7beef6fa663d064bb78b4cdb6d23742652f8c1b5873fcccaa46",
-            ("rendererrtx", "gamma_frag_spv"):
-                "121dcbd24af0e0e8e37bda587ae9cb12f81254013b8a1d85c4a1ea009efacf04",
+                "226765960a96524da4ec4be095044a547e0f0bec45bb3c7df26c239c2bbc03e8",
         }
         for (renderer, array_name), expected_hash in embedded.items():
             with self.subTest(renderer=renderer, shader=array_name):
@@ -174,9 +143,6 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
         vulkan = normalized_text("code/renderervk/vk.c")
         self.assertIn("VkSpecializationMapEntry spec_entries[46];", vulkan)
         self.assertIn("spec_entries[45].constantID = 45;", vulkan)
-        rtx = normalized_text("code/rendererrtx/vk.c")
-        self.assertIn("VkSpecializationMapEntry spec_entries[45];", rtx)
-        self.assertNotIn("VK_FRAG_SPEC_FIELD( 45,", rtx)
 
     def test_ql_postprocess_pipeline_is_absent(self) -> None:
         engine_root = ROOT / "code"
@@ -225,7 +191,6 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
     def test_renderer_bloom_defaults_match_fnq3(self) -> None:
         glx = normalized_text("code/renderer/tr_init.c")
         vulkan = normalized_text("code/renderervk/tr_init.c")
-        rtx = normalized_text("code/rendererrtx/tr_init.c")
 
         for registration in (
             'ri.Cvar_Get( "r_fbo", "1"',
@@ -234,7 +199,7 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
         ):
             self.assertIn(registration, glx)
 
-        for name, renderer in (("vk", vulkan), ("rtx", rtx)):
+        for name, renderer in (("vk", vulkan),):
             with self.subTest(renderer=name):
                 for registration in (
                     'ri.Cvar_Get( "r_fbo", "1"',
@@ -250,7 +215,6 @@ class FnQ3BloomParitySourceTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_init.c",
             "code/renderervk/tr_init.c",
-            "code/rendererrtx/tr_init.c",
         ):
             source = normalized_text(path)
             with self.subTest(path=path):

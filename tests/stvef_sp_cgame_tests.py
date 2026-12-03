@@ -152,7 +152,7 @@ class STVEFSPCgameTests(unittest.TestCase):
 
     def test_renderers_hold_frames_and_take_noise_waves(self):
         self.assertIn('#define	RF_CAP_FRAMES		0x0400', read('code/renderercommon/tr_types.h'))
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             mesh = read(f'code/{renderer}/tr_mesh.c')
             cap = mesh.index('} else if ( ent->e.renderfx & RF_CAP_FRAMES ) {')
             self.assertLess(cap, mesh.index('} else if ( ent->e.renderfx & RF_WRAP_FRAMES ) {'))

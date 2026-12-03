@@ -16,8 +16,8 @@ seta cl_renderer "glx"
 vid_restart
 ```
 
-The other choices are `cl_renderer vk` (Vulkan) and `cl_renderer rtx`
-(ray tracing). `renderer_switch` changes renderer in one step, which is handy
+The other choice is `cl_renderer vk` (Vulkan, with built-in optional ray
+tracing via `r_rt_mode 1`; `cl_renderer rtx` stays as a deprecated alias). `renderer_switch` changes renderer in one step, which is handy
 for comparing them:
 
 ```cfg

@@ -21,7 +21,6 @@ class DlightShadowBiasTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_init.c",
             "code/renderervk/tr_init.c",
-            "code/rendererrtx/tr_init.c",
         ):
             with self.subTest(path=path):
                 source = read_text(path)
@@ -35,7 +34,6 @@ class DlightShadowBiasTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_init.c",
             "code/renderervk/tr_init.c",
-            "code/rendererrtx/tr_init.c",
         ):
             with self.subTest(path=path):
                 source = read_text(path)
@@ -46,7 +44,7 @@ class DlightShadowBiasTests(unittest.TestCase):
                 self.assertIn("Maximum receiver bias in world units for directional sky-sun shadow-map sampling", source)
 
     def test_correctness_mode_reports_separated_bias_classes(self):
-        for renderer in ("code/renderer", "code/renderervk", "code/rendererrtx"):
+        for renderer in ("code/renderer", "code/renderervk"):
             with self.subTest(renderer=renderer):
                 header = read_text(f"{renderer}/tr_local.h")
                 backend = read_text(f"{renderer}/tr_backend.c")
@@ -65,7 +63,6 @@ class DlightShadowBiasTests(unittest.TestCase):
     def test_vulkan_receiver_bias_is_angle_aware_and_texel_limited(self):
         for path in (
             "code/renderervk/shaders/light_frag.tmpl",
-            "code/rendererrtx/shaders/light_frag.tmpl",
         ):
             with self.subTest(path=path):
                 source = read_text(path)
@@ -151,7 +148,6 @@ class DlightShadowBiasTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_shade.c",
             "code/renderervk/tr_shade.c",
-            "code/rendererrtx/tr_shade.c",
         ):
             with self.subTest(path=path):
                 source = read_text(path)
@@ -177,7 +173,7 @@ class DlightShadowBiasTests(unittest.TestCase):
         self.assertIn("r_csmCasterSlopeBias ? r_csmCasterSlopeBias->value : 1.5f", glx_backend)
         self.assertIn("r_csmCasterDepthBias ? r_csmCasterDepthBias->value : 1.5f", glx_backend)
 
-        for path in ("code/renderervk/vk.c", "code/rendererrtx/vk.c"):
+        for path in ("code/renderervk/vk.c",):
             with self.subTest(path=path):
                 vk_backend = read_text(path)
                 self.assertIn("r_dlightShadowCasterDepthBias->value : 1.0f", vk_backend)
@@ -189,7 +185,6 @@ class DlightShadowBiasTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_backend.c",
             "code/renderervk/tr_backend.c",
-            "code/rendererrtx/tr_backend.c",
         ):
             with self.subTest(path=path):
                 source = read_text(path)
@@ -203,7 +198,6 @@ class DlightShadowBiasTests(unittest.TestCase):
         for path in (
             "code/renderer/tr_backend.c",
             "code/renderervk/tr_backend.c",
-            "code/rendererrtx/tr_backend.c",
         ):
             with self.subTest(path=path):
                 source = read_text(path)

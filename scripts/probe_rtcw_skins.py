@@ -124,7 +124,7 @@ def main():
     triple = subprocess.run([args.compiler, *target, '-dumpmachine'], cwd=ROOT,
                             capture_output=True, text=True, check=True).stdout.strip()
     own_paths = ['code/renderercommon/tr_skin.h', 'tests/skin_model_tests.py']
-    own_paths += [f'code/{renderer}/{name}' for renderer in ('renderer', 'renderervk', 'rendererrtx') for name in ('tr_image.c', 'tr_local.h')]
+    own_paths += [f'code/{renderer}/{name}' for renderer in ('renderer', 'renderervk') for name in ('tr_image.c', 'tr_local.h')]
     report = {'kind': __doc__, 'dateUtc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'target': triple, 'compiler': args.compiler, 'sanitized': args.sanitize,
               'implementationSha256': {name: digest(ROOT / name) for name in own_paths},

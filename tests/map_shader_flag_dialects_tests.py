@@ -20,7 +20,7 @@ from compiler_support import engine_fixture_args
 from mesh_tag_tests import function
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 PRELUDE = r'''
 #include "code/qcommon/q_shared.h"
@@ -146,14 +146,14 @@ class MapShaderFlagDialectTests(unittest.TestCase):
         compiler = shutil.which('clang')
         if not compiler:
             self.skipTest('Clang C compiler unavailable')
-        source = (ROOT / 'code/rendererrtx/tr_bsp.c').read_text(encoding='utf-8')
+        source = (ROOT / 'code/renderervk/tr_bsp.c').read_text(encoding='utf-8')
         probe_source = '\n'.join((PRELUDE, function(source, 'static shader_t *ShaderForShaderNum('), CHECKS))
         (ROOT / '.tmp').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='map-flag-dialects-', dir=ROOT / '.tmp') as temp:
             folder = Path(temp); probe = folder / 'probe.c'
             executable = folder / ('probe.exe' if os.name == 'nt' else 'probe')
             probe.write_text(probe_source, encoding='utf-8')
-            compiled = subprocess.run([compiler, *engine_fixture_args(compiler), '-std=c11', '-Wall', '-Wextra',
+            compiled = subprocess.run([compiler, *engine_fixture_args(compiler), '-DUSE_VULKAN', '-DUSE_VULKAN_RT', '-std=c11', '-Wall', '-Wextra',
                 '-Werror', '-I', str(ROOT), str(probe), '-o', str(executable)],
                 cwd=ROOT, capture_output=True, text=True, timeout=60)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)

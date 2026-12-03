@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 QFILES = ROOT / "code" / "qcommon" / "qfiles.h"
-RENDERER_DIRS = ("renderer", "renderervk", "rendererrtx")
+RENDERER_DIRS = ("renderer", "renderervk")
 
 # Retail Quake Live doubled Quake III's per-surface tessellator budget; QLSRP
 # qcommon/qfiles.h carries SHADER_MAX_VERTEXES 2000 and retail's R_LoadMD3

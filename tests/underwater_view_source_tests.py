@@ -6,8 +6,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ("renderer", "renderervk", "rendererrtx")
-VULKAN_RENDERERS = ("renderervk", "rendererrtx")
+RENDERERS = ("renderer", "renderervk")
+VULKAN_RENDERERS = ("renderervk",)
 
 
 def read(relative_path: str) -> str:
@@ -264,11 +264,6 @@ class UnderwaterViewControlTests(unittest.TestCase):
 
 
 class UnderwaterViewBackendParityTests(unittest.TestCase):
-    def test_vulkan_shader_is_identical_across_both_vulkan_renderers(self) -> None:
-        first = read("code/renderervk/shaders/underwater.frag")
-        second = read("code/rendererrtx/shaders/underwater.frag")
-        self.assertEqual(first, second)
-
     def test_vulkan_shader_carries_the_shared_constants(self) -> None:
         shader = read("code/renderervk/shaders/underwater.frag")
 
@@ -423,49 +418,16 @@ class UnderwaterViewBackendParityTests(unittest.TestCase):
 
     def test_vulkan_post_process_push_range_covers_the_layer(self) -> None:
         self.assertIn("post_push_range.size = 128;", read("code/renderervk/vk.c"))
-        self.assertIn("32 * sizeof( float ),", read("code/rendererrtx/vk.c"))
 
     def test_vulkan_depth_copy_is_requested_for_the_layer(self) -> None:
         """Without this the absorption tint silently vanishes on maps with no fog sidecar."""
         backend = read("code/renderervk/tr_backend.c")
-        request = backend[backend.index("!vk_depth_fade_ready() &&") :]
+        request = backend[backend.rindex("!vk_depth_fade_ready() &&") :]
         request = request[: request.index("vk_copy_depth_fade();")]
         self.assertIn("r_underwater && r_underwater->integer", request)
         self.assertIn("cmd->refdef.underwaterStrength > 0.0f", request)
         self.assertIn("( r_underwater && r_underwater->integer ) ||",
                       read("code/renderervk/vk.c"))
-
-    def test_rtx_depth_attachment_is_sampleable_for_the_layer(self) -> None:
-        """RTX samples the scene depth attachment directly rather than a private
-        copy, so the layer has to claim the sampled usage and the post-main store
-        on its own account. Deriving both from the global-fog sidecar alone left
-        the absorption uploading a zero density on every map with no fog file:
-        the warp and the edge falloff still ran, the medium tint never did."""
-        vk = read("code/rendererrtx/vk.c")
-
-        start = vk.index("&vk.depth_image, &vk.depth_image_view,")
-        call = vk[vk.rindex("create_depth_attachment(", 0, start) :]
-        call = call[: call.index(");") + 2]
-        self.assertIn("vk_global_fog_enabled() || vk_underwater_depth_enabled()", call)
-        # The transient hint has to drop for the layer too, not just for fog.
-        transient = call[: call.index("? qfalse : qtrue")]
-        self.assertIn("vk_underwater_depth_enabled()", transient)
-
-        needs = vk[vk.index("const qboolean needsPostMainPass =") :]
-        needs = needs[: needs.index(";")]
-        self.assertIn("vk_underwater_depth_enabled()", needs)
-
-    def test_rtx_transitions_the_sampled_depth_attachment(self) -> None:
-        """RTX samples the depth attachment directly rather than a private copy."""
-        draw = function_body(read("code/rendererrtx/vk.c"), "vk_draw_underwater")
-
-        self.assertEqual(draw.count("record_image_layout_transition"), 2)
-        self.assertLess(
-            draw.index("VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,\n\t\t\tVK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL"),
-            draw.index("VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,\n\t\t\tVK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL"),
-        )
-        # A successful ray-traced frame must not be suppressed by the resume.
-        self.assertIn("vk_begin_post_bloom_render_pass();", draw)
 
 
 class UnderwaterViewDocumentationTests(unittest.TestCase):

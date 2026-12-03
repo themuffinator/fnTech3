@@ -81,17 +81,13 @@ def fixture(renderer, source=None):
     result = PRELUDE + function((ROOT / 'code/qcommon/q_math.c').read_text(), 'float Q_rsqrt( float number )\n{')
     result += function(surface, 'static void VectorArrayNormalize(')
     result += function(surface, 'static void LerpMeshVertexes_scalar(')
-    if renderer == 'rendererrtx':
-        result += function((ROOT / 'code/rendererrtx/vk.c').read_text(), 'static void vk_rt_decode_md3_normal( short packedNormal, vec3_t outNormal )\n{')
+    if renderer == 'renderervk':
+        result += function((ROOT / 'code/renderervk/rt/rt_vulkan.c').read_text(), 'static void vk_rt_decode_md3_normal( short packedNormal, vec3_t outNormal )\n{')
         result += r'''
 static void CheckRay(unsigned packed,const float *raster,bool rtcw) {
- vec3_t ray;vk_rt_decode_md3_normal(static_cast<short>(packed),ray);
- if(rtcw) Expect(ray,raster);
- else {
-  // Preserve the native Q3/QL ray path's existing 255-period analytical decoder.
-  float a=(packed>>8)*(2.0f*(float)M_PI/255.0f), b=(packed&255)*(2.0f*(float)M_PI/255.0f);
-  vec3_t expected={cosf(a)*sinf(b),sinf(a)*sinf(b),cosf(b)};Expect(ray,expected);
- }
+ (void)rtcw; vec3_t ray; vk_rt_decode_md3_normal(static_cast<short>(packed),ray);
+ // Both RTCW (MDC table) and Q3/QL (256-period sinTable) match raster.
+ Expect(ray,raster);
 }
 #define CHECK_RAY CheckRay
 '''
@@ -102,7 +98,7 @@ static void CheckRay(unsigned packed,const float *raster,bool rtcw) {
 
 class RTCWMD3NormalTests(unittest.TestCase):
     def test_all_packed_normals_profile_isolation_and_head_interpolation(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 interaction.RTCWPlayerInteractionTests.compile_and_run(self, fixture(renderer))
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-GLx is FnQL's canonical OpenGL-lineage renderer module and the default renderer. Normal builds expose exactly `glx`, `vk`, and `rtx`; modular builds emit `fnql_glx_<arch>`, `fnql_vk_<arch>`, and `fnql_rtx_<arch>`.
+GLx is FnQL's canonical OpenGL-lineage renderer module and the default renderer. Normal builds expose `glx` and `vk` (with Vulkan ray tracing built into `vk` and gated by `r_rt_mode`; `rtx` remains a deprecated client alias); modular builds emit `fnql_glx_<arch>`, `fnql_vk_<arch>`, and `fnql_rtx_<arch>`.
 
 The historical release-candidate gate policy is retained in [GLX_RC_GATES.md](GLX_RC_GATES.md). Current validation still uses its runtime corpus, while [GLX_PROMOTION.md](GLX_PROMOTION.md) records the completed consolidation decision and `scripts/glx_promotion.py` verifies that the repository remains in the consolidated state.
 

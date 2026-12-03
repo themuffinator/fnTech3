@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-RENDERERS = ("renderer", "renderervk", "rendererrtx")
+RENDERERS = ("renderer", "renderervk")
 
 
 def read(relative_path: str) -> str:
@@ -418,7 +418,7 @@ class RendererLightmapTests(unittest.TestCase):
 
 class VulkanRendererTests(unittest.TestCase):
     def test_rtx_instances_reference_only_acceleration_structures_built_this_frame(self) -> None:
-        source = read("code/rendererrtx/rt/rt_backend.c")
+        source = read("code/renderervk/rt/rt_backend.c")
         block = body(source, "static qboolean RT_RecordAccelerationStructures(", "\n}\n")
         # a class's BLAS from an earlier use of this frame slot is never
         # instanced: its flag is cleared before this frame's build is prepared
@@ -442,8 +442,8 @@ class VulkanRendererTests(unittest.TestCase):
         self.assertIn("if ( !tree->valid || frame->swInstanceCount >= RT_SW_MAX_INSTANCES ) {", add)
         # vk_rt_create_as() zeroes the structure before creating it
         create = body(
-            read("code/rendererrtx/vk.c"),
-            "rtxVkRtAccelerationStructure_t *outAs )\n{",
+            read("code/renderervk/rt/rt_vulkan.c"),
+            "vkRtAccelerationStructure_t *outAs )\n{",
             "\n}\n",
         )
         self.assertIn("Com_Memset( outAs, 0, sizeof( *outAs ) );", create)
@@ -465,7 +465,7 @@ class VulkanRendererTests(unittest.TestCase):
     def test_sampler_descriptor_pools_budget_every_bloom_set(self) -> None:
         # bloom_image_descriptor is [1 + VK_NUM_BLOOM_PASSES*2]; the pools
         # reserved only VK_NUM_BLOOM_PASSES*2
-        for renderer in ("renderervk", "rendererrtx"):
+        for renderer in ("renderervk",):
             with self.subTest(renderer=renderer):
                 header = read(f"code/{renderer}/vk.h")
                 self.assertIn("bloom_image_descriptor[1+VK_NUM_BLOOM_PASSES*2]", header)

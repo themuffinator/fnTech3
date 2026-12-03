@@ -35,7 +35,7 @@ class MapOverbrightCapSourceTests(unittest.TestCase):
             'ri.Cvar_Get( "r_mapOverBrightCap", "255", '
             'CVAR_ARCHIVE | CVAR_LATCH | CVAR_VM_CREATED | CVAR_CLOUD )'
         )
-        for renderer in ("renderer", "renderervk", "rendererrtx"):
+        for renderer in ("renderer", "renderervk"):
             init = read(f"code/{renderer}/tr_init.c")
             local = read(f"code/{renderer}/tr_local.h")
             self.assertIn("cvar_t\t*r_mapOverBrightCap;", init)
@@ -47,7 +47,7 @@ class MapOverbrightCapSourceTests(unittest.TestCase):
             )
 
     def test_byte_lightmap_and_lightgrid_paths_use_the_configured_cap(self) -> None:
-        for renderer in ("renderer", "renderervk", "rendererrtx"):
+        for renderer in ("renderer", "renderervk"):
             bsp = read(f"code/{renderer}/tr_bsp.c")
             self.assertIn(
                 "const int\tcap = r_mapOverBrightCap ? r_mapOverBrightCap->integer : 255;",

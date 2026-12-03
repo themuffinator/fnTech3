@@ -4,8 +4,9 @@ fnTech3 builds one engine for every supported game. A build produces:
 
 - a single client executable, `fntech3` (`fntech3.exe` on Windows);
 - a dedicated server, `fntech3.ded` (`fntech3.ded.exe`);
-- exactly three renderer modules, `fnql_glx_<arch>`, `fnql_vk_<arch>` and
-  `fnql_rtx_<arch>`, loaded beside the client and chosen at runtime with
+- two renderer modules, `fnql_glx_<arch>` and `fnql_vk_<arch>` (with Vulkan
+  ray/path tracing compiled into `fnql_vk_<arch>` and gated by `r_rt_mode`),
+  loaded beside the client and chosen at runtime with
   `\cl_renderer`, so no renderer needs its own executable;
 - `fntech3-pkg.fnz`, the engine package of per-game sidecars; and
 - `fnql-web.pak`, fnTech3's overlay for Quake Live's WebUI.
@@ -109,8 +110,9 @@ python = 'C:/Python313/python.exe'
 | `-Dbuild-client=true\|false` | `true` | Build the client executable. |
 | `-Dbuild-server=true\|false` | `true` | Build the dedicated server. |
 | `-Drenderer-dlopen=true\|false` | `true` | Build the renderers as external modules beside one client executable. |
-| `-Drenderers=glx,vk,rtx` | all three | Which renderer modules to build; valid entries are exactly `glx`, `vk` and `rtx`. |
-| `-Drenderer-default=glx\|vk\|rtx` | `glx` | The default `\cl_renderer`, or the linked renderer when `renderer-dlopen=false`. |
+| `-Drenderers=glx,vk` | both | Which renderer modules to build; valid entries are `glx` and `vk`. |
+| `-Drenderer-default=glx\|vk` | `glx` | The default `\cl_renderer`, or the linked renderer when `renderer-dlopen=false`. |
+| `-Dvulkan-rt=true\|false` | `true` | Compile ray/path tracing support into the Vulkan renderer (`-DUSE_VULKAN_RT`, gated at runtime by `r_rt_mode`). |
 | `-Dsdl=auto\|enabled\|disabled` | `auto` | Use SDL3 for video, input and audio output. |
 | `-Dlauncher=auto\|enabled\|disabled` | `auto` | Build `fntech3-launcher`, which finds game installations and starts the client (see the [Launcher Guide](docs/LAUNCHER.md)). It needs Dear ImGui and SDL3 and takes SDL3 from `subprojects/sdl3.wrap` even when `-Dsdl=disabled`; the client is unaffected. Requires `build-client`. |
 | `-Dcurl=auto\|enabled\|disabled` | `auto` | cURL download support. |
@@ -126,9 +128,9 @@ python = 'C:/Python313/python.exe'
 | `-Dq3-only=true\|false` | `false` | The Windows x86_64 diagnostic target described below. |
 
 Two renderer-linking modes remain for testing:
-`-Drenderer-dlopen=false -Drenderer-default=vk` links one renderer into the
-client, and `-Drenderer-dlopen=false -Drenderer-default=rtx` is the explicit
-static RTX linkage and initialization gate.
+`-Drenderer-dlopen=false -Drenderer-default=vk` links the unified Vulkan
+renderer (including ray tracing when `-Dvulkan-rt=true`) directly into the
+client as the static linkage and initialization gate.
 
 The Windows build helpers select the static MSVC runtime and pin the nested
 `zlib` fallback to a static library. Build directories configured by hand
@@ -389,7 +391,7 @@ See the [Medal of Honor gate matrix](docs/fntech3/COMPATIBILITY.md#medal-of-hono
 ### Visual Studio Code tasks and launches
 
 VS Code's default `meson: build all games` task builds the client, dedicated
-server, all three renderers, and runtime packages in `meson/build/win32-dev`
+server, both renderer modules (`glx`, `vk`), and runtime packages in `meson/build/win32-dev`
 with debug symbols (`RelWithDebInfo`). It still accepts the legacy switches:
 `-RTCWDevelopment`, `-WolfETDevelopment`, `-STVEFDevelopment`,
 `-JKADevelopment`, `-JK2Development`, `-Q3IHVDevelopment`, `-AliceDevelopment`,
@@ -526,13 +528,14 @@ configure a separate build directory:
 
 ```bat
 meson setup .tmp/meson-q3-rtx-x64 --buildtype=release -Dq3-only=true ^
-  -Dbuild-server=false -Drenderers=rtx -Drenderer-default=rtx ^
+  -Dbuild-server=false -Drenderers=vk -Drenderer-default=vk -Dvulkan-rt=true ^
   -Db_vscrt=static_from_buildtype -Ddefault_library=static -Dstrict-warnings=true
-meson compile -C .tmp/meson-q3-rtx-x64 fntech3-q3 fnql_rtx_x86_64
+meson compile -C .tmp/meson-q3-rtx-x64 fntech3-q3 fnql_vk_x86_64
 meson test -C .tmp/meson-q3-rtx-x64 --print-errorlogs
 ```
 
-The outputs are `fntech3-q3.exe` and `fnql_rtx_x86_64.dll`; enabling
+The outputs are `fntech3-q3.exe` and `fnql_vk_x86_64.dll` (enable path tracing
+with `+set cl_renderer vk +set r_rt_mode 1`); enabling
 `-Dbuild-server=true` also produces `fntech3.ded-q3.exe`. The legacy option
 and output names remain for existing scripts. All profiles are selectable;
 games requiring x86 native modules still need the shared Win32 binary. Keep this build separate from
@@ -677,7 +680,7 @@ sudo apt install gcc-multilib g++-multilib make python3 pkg-config \
   mesa-common-dev:i386
 meson subprojects download fontstash minimp3 imgui
 make -j"$(nproc)" release ARCH=x86 COMPILE_ARCH=x86 USE_SDL=0 \
-  USE_RENDERER_DLOPEN=1 USE_GLX=1 USE_VK=1 USE_RTX=1
+  USE_RENDERER_DLOPEN=1 USE_GLX=1 USE_VK=1 USE_VULKAN_RT=1
 make install ARCH=x86 COMPILE_ARCH=x86 USE_SDL=0 DESTDIR="$PWD/.tmp/linux-x86/"
 python3 scripts/verify_release_layout.py .tmp/linux-x86/fntech3-pkg.fnz
 file .tmp/linux-x86/fntech3 .tmp/linux-x86/fntech3.ded
@@ -725,8 +728,8 @@ Makefile options for Linux i686 and MinGW32 builds:
 | `BUILD_SERVER=1` | Build the dedicated server, enabled by default. |
 | `USE_SDL=0` | Use the legacy non-SDL Unix backend instead of SDL3 for video, audio and input. |
 | `USE_GLX=1` | Build the GLx renderer, the canonical OpenGL-lineage renderer with capability tiers, debug callbacks, GPU timing, static-world acceleration, dynamic streaming, material execution, post-processing and output; enabled by default. |
-| `USE_VK=1` | Build the Vulkan raster renderer (`vk`), enabled by default. |
-| `USE_RTX=1` | Build the Vulkan ray-tracing renderer (`rtx`), enabled by default. |
+| `USE_VK=1` | Build the unified Vulkan renderer (`vk`), enabled by default. |
+| `USE_VULKAN_RT=1` | Compile ray/path tracing into the Vulkan renderer (`-DUSE_VULKAN_RT`), enabled by default. |
 | `USE_RENDERER_DLOPEN=1` | Build every enabled renderer as a module, switchable with `\cl_renderer`, instead of linking one into the client; enabled by default. |
 | `RENDERER_DEFAULT=glx` | The default `\cl_renderer`, or the renderer a static build links when `USE_RENDERER_DLOPEN=0`; exactly `glx`, `vk` or `rtx`. Choosing `glx` also enables `USE_GLX=1`. |
 | `USE_SYSTEM_JPEG=1` | Use the system JPEG library, enabled by default. |

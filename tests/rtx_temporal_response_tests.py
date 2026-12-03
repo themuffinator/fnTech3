@@ -16,7 +16,7 @@ class RtxTemporalResponseTests(unittest.TestCase):
         compiler = shutil.which('clang++') or shutil.which('g++')
         if compiler is None:
             self.skipTest('requires a C++ compiler')
-        helpers = (ROOT / 'code/rendererrtx/shaders/rt_temporal_response.glsl').read_text()
+        helpers = (ROOT / 'code/renderervk/shaders/rt_temporal_response.glsl').read_text()
         source = r'''
 #include <cassert>
 #include <cmath>

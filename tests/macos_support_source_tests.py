@@ -49,10 +49,10 @@ class MacOSSupportSourceTests(unittest.TestCase):
             "renderer_module_type = darwin ? 'shared_module' : 'shared_library'",
             renderer_block,
         )
-        self.assertEqual(renderer_block.count("build_target("), 3)
+        self.assertEqual(renderer_block.count("build_target("), 2)
         self.assertEqual(
             renderer_block.count("target_type: renderer_module_type"),
-            3,
+            2,
         )
         self.assertNotIn("shared_library(", renderer_block)
 
@@ -120,7 +120,7 @@ class MacOSSupportSourceTests(unittest.TestCase):
     def test_moltenvk_portability_subset_is_enabled_if_advertised(self) -> None:
         header = read("code/renderercommon/vulkan/vulkan_core.h")
         self.assertIn('VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME "VK_KHR_portability_subset"', header)
-        for source_name in ("code/renderervk/vk.c", "code/rendererrtx/vk.c"):
+        for source_name in ("code/renderervk/vk.c",):
             source = read(source_name)
             self.assertIn("qboolean portabilitySubset = qfalse", source)
             self.assertIn("portabilitySubset = qtrue", source)

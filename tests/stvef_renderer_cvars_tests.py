@@ -145,7 +145,7 @@ class STVEFRendererCvarTests(unittest.TestCase):
         elif os.name != 'nt':
             target = ['-m32', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
         with tempfile.TemporaryDirectory(prefix='stvef-cvars-') as folder:
-            for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+            for renderer in ('renderer', 'renderervk'):
                 with self.subTest(renderer=renderer):
                     source = (ROOT / f'code/{renderer}/tr_init.c').read_text()
                     registration = re.search(r'r_ext_compressed_textures\s*=\s*[^;]+;', source)

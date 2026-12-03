@@ -184,15 +184,15 @@ static const mohaaRenderImport_t engine = { NumSurfaces, Surface, PoseFloats, Po
     RegisterStatic, StaticPose, LodMetric };
 
 /* ---- the RTX transport's geometry helpers, bounded ---- */
-enum { RTX_RT_MATFLAG_MASKED = 1 };
+enum { VK_RT_MATFLAG_MASKED = 1 };
 #define MAXV 512
-typedef struct { int flags; } rtxRtMaterial_t;
+typedef struct { int flags; } vkRtMaterial_t;
 typedef struct {
     uint32_t numVertices, numIndices, numMaterials, sourceTriangleCount, maskedTriangleCount, sourceEntityCount;
     struct { vec3_t xyz, normal; vec2_t st; uint32_t color, material; } vertices[MAXV];
     uint32_t indices[MAXV * 3];
-    rtxRtMaterial_t materials[16]; const shader_t *shaders[16];
-} rtxRtCpuGeometry_t;
+    vkRtMaterial_t materials[16]; const shader_t *shaders[16];
+} vkRtCpuGeometry_t;
 static int failure, allocations;
 #define RT_HostAlloc( bytes ) ( allocations++, malloc( (size_t)( bytes ) ) )
 #define RT_HostFree( block ) free( block )
@@ -205,16 +205,16 @@ static qboolean vk_rt_cpu_array_growth( uint32_t current, uint32_t required, uin
     *capacity = c; *bytes = (size_t)c * size;
     return qtrue;
 }
-static qboolean vk_rt_cpu_geometry_find_or_add_material( rtxRtCpuGeometry_t *g, const shader_t *shader, uint32_t *out ) {
+static qboolean vk_rt_cpu_geometry_find_or_add_material( vkRtCpuGeometry_t *g, const shader_t *shader, uint32_t *out ) {
     uint32_t i;
     if ( failure == 1 ) return qfalse;
     for ( i = 0; i < g->numMaterials; i++ ) if ( g->shaders[i] == shader ) { *out = i; return qtrue; }
     assert( g->numMaterials < 16 );
-    g->shaders[g->numMaterials] = shader; g->materials[g->numMaterials].flags = shader->masked ? RTX_RT_MATFLAG_MASKED : 0;
+    g->shaders[g->numMaterials] = shader; g->materials[g->numMaterials].flags = shader->masked ? VK_RT_MATFLAG_MASKED : 0;
     *out = g->numMaterials++;
     return qtrue;
 }
-static qboolean vk_rt_cpu_geometry_reserve( rtxRtCpuGeometry_t *g, uint32_t verts, uint32_t indexes ) {
+static qboolean vk_rt_cpu_geometry_reserve( vkRtCpuGeometry_t *g, uint32_t verts, uint32_t indexes ) {
     assert( g->numVertices + verts <= MAXV && g->numIndices + indexes <= MAXV * 3 );
     return failure == 2 ? qfalse : qtrue;
 }
@@ -229,16 +229,16 @@ static void vk_rt_transform_direction( const trRefEntity_t *ent, const vec3_t lo
     for ( i = 0; i < 3; i++ ) world[i] = local[0] * ent->e.axis[0][i] + local[1] * ent->e.axis[1][i] + local[2] * ent->e.axis[2][i];
     if ( VectorNormalize( world ) == 0.0f ) VectorSet( world, 0, 0, 1 );
 }
-static qboolean vk_rt_cpu_geometry_add_vertex( rtxRtCpuGeometry_t *g, const vec3_t xyz, const vec3_t normal,
-    const vec4_t tangent, const vec2_t st, uint32_t color, uint32_t material, uint32_t *out ) {
-    assert( !out && tangent[0] == 1 && tangent[3] == 1 && material < g->numMaterials );
+static qboolean vk_rt_cpu_geometry_add_vertex( vkRtCpuGeometry_t *g, const vec3_t xyz, const vec3_t normal,
+    const vec2_t st, uint32_t color, uint32_t material, uint32_t *out ) {
+    assert( !out && material < g->numMaterials );
     if ( failure == 3 ) return qfalse;
     VectorCopy( xyz, g->vertices[g->numVertices].xyz ); VectorCopy( normal, g->vertices[g->numVertices].normal );
     g->vertices[g->numVertices].st[0] = st[0]; g->vertices[g->numVertices].st[1] = st[1];
     g->vertices[g->numVertices].color = color; g->vertices[g->numVertices++].material = material;
     return qtrue;
 }
-static qboolean vk_rt_cpu_geometry_add_triangle( rtxRtCpuGeometry_t *g, uint32_t a, uint32_t b, uint32_t c ) {
+static qboolean vk_rt_cpu_geometry_add_triangle( vkRtCpuGeometry_t *g, uint32_t a, uint32_t b, uint32_t c ) {
     assert( a < g->numVertices && b < g->numVertices && c < g->numVertices );
     if ( failure == 4 ) return qfalse;
     g->indices[g->numIndices++] = a; g->indices[g->numIndices++] = b; g->indices[g->numIndices++] = c;
@@ -273,7 +273,7 @@ static int Raster( trRefEntity_t *ent, drawn_t *out ) {
     return n;
 }
 /* the trace's geometry is raster's, vertex for vertex, in world space */
-static void Same( const trRefEntity_t *ent, const drawn_t *drawn, int count, const rtxRtCpuGeometry_t *g ) {
+static void Same( const trRefEntity_t *ent, const drawn_t *drawn, int count, const vkRtCpuGeometry_t *g ) {
     uint32_t first = 0, firstIndex = 0, triangles = 0;
     int s, i, j;
     for ( s = 0; s < count; s++ ) {
@@ -296,7 +296,7 @@ static void Same( const trRefEntity_t *ent, const drawn_t *drawn, int count, con
     assert( g->numVertices == first && g->numIndices == firstIndex );
     assert( g->sourceTriangleCount == triangles && g->sourceEntityCount == (uint32_t)count );
 }
-static rtxRtCpuGeometry_t geometry;
+static vkRtCpuGeometry_t geometry;
 static drawn_t drawn[16];
 static void Entity( trRefEntity_t *ent, int number ) {
     memset( ent, 0, sizeof( *ent ) );
@@ -529,17 +529,17 @@ class MOHAARayGeometryTests(unittest.TestCase):
         if os.name == 'nt' and not flags:
             flags = ['-DFNTECH3_Q3_ONLY']
         surface = re.search(r'typedef struct mohaaSurface_s \{.*?\} mohaaSurface_t;',
-                            read('code/rendererrtx/tr_local.h'), re.S)[0]
+                            read('code/renderervk/tr_local.h'), re.S)[0]
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='mohaa-ray-', dir=ROOT / '.tmp') as temp:
             folder = Path(temp)
             # the RTX renderer's own file, beside a stand-in for its tr_local.h
-            (folder / 'tr_mohaa.c').write_text(read('code/rendererrtx/tr_mohaa.c'), encoding='utf-8')
+            (folder / 'tr_mohaa.c').write_text(read('code/renderervk/tr_mohaa.c'), encoding='utf-8')
             (folder / 'tr_local.h').write_text(STUB.replace('@MOHAA_SURFACE@', surface), encoding='utf-8')
             (folder / 'probe.c').write_text(PROBE, encoding='utf-8')
             exe = folder / 'probe.exe'
             built = subprocess.run([compiler, *flags, '-std=gnu11', '-Wall', '-Wno-unused-function',
-                                    '-I', str(folder), '-I', str(ROOT), '-I', str(ROOT / 'code' / 'rendererrtx'),
+                                    '-I', str(folder), '-I', str(ROOT), '-I', str(ROOT / 'code' / 'renderervk'),
                                     str(folder / 'probe.c'), '-o', str(exe),
                                     *([] if os.name == 'nt' else ['-lm'])],
                                    cwd=ROOT, capture_output=True, text=True, timeout=120)
@@ -549,8 +549,8 @@ class MOHAARayGeometryTests(unittest.TestCase):
             self.assertEqual(ran.stdout.strip(), 'ok')
 
     def test_the_tracer_takes_tiki_entities_and_their_surfaces(self):
-        vk = read('code/rendererrtx/vk.c')
-        backend = read('code/rendererrtx/rt/rt_backend.c')
+        vk = read('code/renderervk/rt/rt_vulkan.c')
+        backend = read('code/renderervk/rt/rt_backend.c')
         self.assertIn('#include "../renderercommon/tr_mohaa_ray_geometry.h"', vk)
         extract = vk[vk.index('static qboolean vk_rt_extract_dynamic_model_entity_geometry('):]
         extract = extract[:extract.index('\n}\n')]
@@ -564,14 +564,14 @@ class MOHAARayGeometryTests(unittest.TestCase):
         owner = owner[:owner.index('\n}\n')]
         self.assertLess(owner.index('case SF_MOHAA_TIKI:'), owner.index('// the model formats RT_ExtractDynamic poses'))
         # the skinning scratch goes with the tracer's other host arrays
-        self.assertIn('s_rtIqmScratchCount = 0;\n\tRT_MOHAAScratchFree();', backend)
+        self.assertIn('s_rtIqmScratchCount = 0;\n\tRT_IhvScratchFree();\n\tRT_MOHAAScratchFree();', backend)
         # a frame's pose is no geometry-cache key
-        cache = read('code/rendererrtx/rt/rt_geometry_cache.h')
+        cache = read('code/renderervk/rt/rt_geometry_cache.h')
         key = cache[cache.index('static qboolean RT_GeometryKey('):]
         key = key[:key.index('\n}\n')]
         self.assertNotIn('MOD_MOHAA_TIKI', key)
         # the front end draws each surface with the same choice the trace takes
-        model = read('code/rendererrtx/tr_mohaa.c')
+        model = read('code/renderervk/tr_mohaa.c')
         add = model[model.index('void R_AddMOHAATikiSurfaces('):]
         add = add[:add.index('\n}\n')]
         self.assertIn('shader_t *shader = R_MOHAASurfaceShader( ent, surface, &second, &pass );', add)

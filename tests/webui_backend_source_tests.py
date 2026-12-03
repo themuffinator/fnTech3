@@ -170,7 +170,7 @@ class WebUiBackendSourceTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("DrawWebUISurface", public_renderer)
 
-        for renderer in ("renderer", "renderervk", "rendererrtx"):
+        for renderer in ("renderer", "renderervk"):
             with self.subTest(renderer=renderer):
                 backend = (
                     ROOT / "code" / renderer / "tr_backend.c"

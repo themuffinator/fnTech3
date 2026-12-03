@@ -25,7 +25,7 @@ from pathlib import Path
 from mohaa_permanent_decal_tests import BUILD_FIXTURE, build_and_run, function, read
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 SQUARES = r'''
 #include "code/qcommon/q_shared.h"

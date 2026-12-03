@@ -2,7 +2,7 @@
 #ifndef FNTECH3_TR_MDC_RAY_GEOMETRY_H
 #define FNTECH3_TR_MDC_RAY_GEOMETRY_H
 
-/* Included by the RTX transport after its checked geometry/material helpers. */
+/* Included by the Vulkan RT transport after its checked geometry/material helpers. */
 #include "tr_mesh_material.h"
 
 static const shader_t *vk_rt_resolve_mdc_shader( const trRefEntity_t *ent, const mdcMeshSurface_t *surface ) {
@@ -18,7 +18,7 @@ static const shader_t *vk_rt_resolve_mdc_shader( const trRefEntity_t *ent, const
 	return tr.defaultShader;
 }
 
-static qboolean vk_rt_append_mdc_entity_geometry( rtxRtCpuGeometry_t *geometry, const trRefEntity_t *ent ) {
+static qboolean vk_rt_append_mdc_entity_geometry( vkRtCpuGeometry_t *geometry, const trRefEntity_t *ent ) {
 	const model_t *model = R_GetModelByHandle( ent->e.hModel );
 	const mdcModel_t *mdc;
 	int frame = ent->e.frame, oldFrame = ent->e.oldframe;
@@ -26,6 +26,7 @@ static qboolean vk_rt_append_mdc_entity_geometry( rtxRtCpuGeometry_t *geometry, 
 	uint32_t i;
 	if ( !model || model->type != MOD_MDC ) return qtrue;
 	mdc = model->mdc[0]; // Stable highest-detail caster geometry, independent of the camera.
+	if ( !mdc || mdc->view.numFrames == 0 ) return qtrue;
 	if ( ent->e.renderfx & RF_WRAP_FRAMES ) {
 		frame %= (int)mdc->view.numFrames;
 		oldFrame %= (int)mdc->view.numFrames;
@@ -39,7 +40,6 @@ static qboolean vk_rt_append_mdc_entity_geometry( rtxRtCpuGeometry_t *geometry, 
 		const fnMdcSurfaceView_t *surface = &mesh->view;
 		const shader_t *shader = vk_rt_resolve_mdc_shader( ent, mesh );
 		uint32_t material, base, vertex, triangle, indexCount;
-		vec4_t tangent = { 1, 0, 0, 1 };
 		if ( !surface->numVerts || !surface->numTriangles || R_MeshSurfaceHidden( &ent->e, mesh->name ) ) continue;
 		if ( !vk_rt_checked_u32_multiply( surface->numTriangles, 3, &indexCount ) ||
 			!vk_rt_cpu_geometry_find_or_add_material( geometry, shader, &material ) ||
@@ -54,7 +54,7 @@ static qboolean vk_rt_append_mdc_entity_geometry( rtxRtCpuGeometry_t *geometry, 
 			vk_rt_transform_point( ent, local, world );
 			vk_rt_transform_direction( ent, normal, worldNormal );
 			uv[0] = FnMdc_Float( st ); uv[1] = FnMdc_Float( st + 4 );
-			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, tangent, uv, 0xffffffffu, material, NULL ) )
+			if ( !vk_rt_cpu_geometry_add_vertex( geometry, world, worldNormal, uv, 0xffffffffu, material, NULL ) )
 				return qfalse;
 		}
 		for ( triangle = 0; triangle < surface->numTriangles; ++triangle ) {
@@ -63,7 +63,7 @@ static qboolean vk_rt_append_mdc_entity_geometry( rtxRtCpuGeometry_t *geometry, 
 				base + FnMdc_U32( indices + 4 ), base + FnMdc_U32( indices + 8 ) ) ) return qfalse;
 		}
 		geometry->sourceTriangleCount += surface->numTriangles;
-		if ( geometry->materials[material].flags & RTX_RT_MATFLAG_MASKED ) geometry->maskedTriangleCount += surface->numTriangles;
+		if ( geometry->materials[material].flags & VK_RT_MATFLAG_MASKED ) geometry->maskedTriangleCount += surface->numTriangles;
 		++geometry->sourceEntityCount;
 	}
 	return qtrue;

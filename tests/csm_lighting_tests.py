@@ -118,7 +118,7 @@ int main() {
 
 class CasterTests(unittest.TestCase):
     def test_cutout_materials_cache_policy_and_split_bounds(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 vulkan = renderer != 'renderer'
                 prelude = MODEL_PRELUDE[:MODEL_PRELUDE.index('struct trRefEntity_t')]
@@ -186,7 +186,7 @@ int main() {
 ''')
 
     def test_all_backends_keep_cutout_stages_and_bound_receivers(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 backend = read(f'code/{renderer}/tr_backend.c')
                 caster = function(backend, 'static int RB_RenderCSMShadowCascade(')
@@ -268,7 +268,7 @@ int main() {
 ''')
 
     def test_each_backend_checks_after_atlas_passes(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 source = read(f'code/{renderer}/tr_backend.c')
                 scheduler = function(source, 'static void RB_RunScheduledShadowManagerPreMainPasses(')

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class RtxSoftwareTraversalTests(unittest.TestCase):
     def test_closest_shadow_masked_solid_and_dynamic_hits(self):
-        shader = (ROOT / 'code/rendererrtx/shaders/rt_trace_sw.glsl').read_text()
+        shader = (ROOT / 'code/renderervk/shaders/rt_trace_sw.glsl').read_text()
         shader = shader[shader.index('const uint RT_SW_STACK'):shader.index('// The nearest hit along the ray')]
         shader = re.sub(r'\b(?:inout|out) (\w+) (\w+)', r'\1 &\2', shader)
         shader = shader.replace('.xyz', '.xyz()')
@@ -55,7 +55,10 @@ struct RtBvhNode {vec4 bmin,bmax;};
 struct RtBvhTri {vec4 v0,v1,v2;};
 struct RtHitPayload {float hitT; uint customIndex,primitive,geometry; vec2 bary;};
 struct RtTriangle {uint cls,local;};
+struct RtMaterial {uint cls,local;};
+struct RtHitAttribs {vec2 bary;};
 constexpr uint RT_SW_MAX_INSTANCES=8u,RT_HIT_FRONT_FACING=0x80000000u;
+constexpr uint RT_TRI_MASKED=1u,RT_TRI_TWO_SIDED=2u,RT_TRI_CULL_FRONT=4u,RT_TRI_NOSHADOW=8u;
 struct {uvec4 swInfo; uvec4 swInstances[16];} u_frame;
 template<class T> struct Buffer : std::vector<T> {
     const T &operator[](size_t i) const {return this->at(i);}
@@ -66,8 +69,11 @@ struct {Buffer<RtBvhTri> tris;} u_worldTris,u_dynamicTris;
 uint floatBitsToUint(float x) {uint y;std::memcpy(&y,&x,4);return y;}
 float uintBitsToFloat(uint x) {float y;std::memcpy(&y,&x,4);return y;}
 RtTriangle rt_fetch_triangle(uint cls,uint geometry,uint local) {assert(geometry==1);return {cls>>20,local};}
+RtMaterial rt_triangle_material(RtTriangle t) {return {t.cls,t.local};}
+RtHitAttribs rt_hit_attribs_masked(RtTriangle,vec2 bary,vec3) {return {bary};}
 bool rt_casts_shadow(RtTriangle t) {return (t.local+t.cls)%5!=0;}
 bool rt_hit_accepted(RtTriangle t,vec2,bool front,vec3) {return (t.local+2*t.cls)%3!=0 && (front || t.local%2==0);}
+bool rt_material_covered(RtMaterial m,RtHitAttribs) {return (m.local+2*m.cls)%3!=0;}
 ''' + shader + r'''
 uint seed=7129;
 float random01() {seed=seed*1664525u+1013904223u;return float(seed>>8)/16777216;}
@@ -75,8 +81,11 @@ float random01() {seed=seed*1664525u+1013904223u;return float(seed>>8)/16777216;
 // A nonzero base offset in both buffers checks per-instance addressing.
 void build(Buffer<RtBvhNode> &nodes,const Buffer<RtBvhTri> &tris,uint base,uint triBase,uint n,uint first,uint count) {
     vec3 lo(1e9f),hi(-1e9f);
-    for(uint i=first;i<first+count;++i) for(vec3 v:{tris[triBase+i].v0.xyz(),tris[triBase+i].v1.xyz(),tris[triBase+i].v2.xyz()}) {
-        lo=min(lo,v);hi=max(hi,v);
+    for(uint i=first;i<first+count;++i) {
+        vec3 p0=tris[triBase+i].v0.xyz();
+        vec3 e1=tris[triBase+i].v1.xyz(), e2=tris[triBase+i].v2.xyz();
+        vec3 p1(p0.x+e1.x,p0.y+e1.y,p0.z+e1.z), p2(p0.x+e2.x,p0.y+e2.y,p0.z+e2.z);
+        for(vec3 v:{p0,p1,p2}) { lo=min(lo,v); hi=max(hi,v); }
     }
     nodes[base+n]={vec4(lo),vec4(hi)};
     if(count==1) {
@@ -97,7 +106,9 @@ bool reference(const RtBvhTri &tri,vec3 o,vec3 d,double lo,double hi,double &t,b
     t=(double(tri.v0.z)-o.z)/d.z;
     if(!(t>lo && t<hi)) return false;
     double x=o.x+t*d.x,y=o.y+t*d.y;
-    vec3 a=tri.v0.xyz(),b=tri.v1.xyz(),c=tri.v2.xyz();
+    vec3 a=tri.v0.xyz();
+    vec3 e1=tri.v1.xyz(), e2=tri.v2.xyz();
+    vec3 b(a.x+e1.x,a.y+e1.y,a.z+e1.z), c(a.x+e2.x,a.y+e2.y,a.z+e2.z);
     double area=(double(b.x)-a.x)*(double(c.y)-a.y)-(double(b.y)-a.y)*(double(c.x)-a.x);
     double u=((x-a.x)*(c.y-a.y)-(y-a.y)*(c.x-a.x))/area;
     double v=((b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x))/area;
@@ -116,9 +127,26 @@ int main() {
             float x=8*random01()-4,y=8*random01()-4,z=1+i*0.23f+cls*0.07f;
             vec3 a(x-1,y-1,z),b(x+1,y-1,z),c(x,y+1,z);
             if(i%2) std::swap(b,c);
-            tris.push_back({vec4(a,uintBitsToFloat(100+i)),vec4(b),vec4(c)});
+            uint triFlags = 0u;
+            if (i >= 64) {
+                uint local = i - 64;
+                triFlags |= RT_TRI_MASKED;
+                if ((local + cls) % 5 == 0) triFlags |= RT_TRI_NOSHADOW;
+                if (local % 2 == 0) triFlags |= RT_TRI_TWO_SIDED;
+            }
+            tris.push_back({vec4(a,uintBitsToFloat(100+i)),vec4(b-a,uintBitsToFloat(triFlags)),vec4(c-a)});
         }
         build(nodes,tris,5,3,0,0,128);
+    }
+    // FMA-safe grazing slab test at large map coordinates (origin ~ 8192):
+    // subtracting origin before multiplying by invDir must not miss a tight box.
+    {
+        RtBvhNode box{vec4(vec3(8191.5f, 8191.5f, 10.0f)), vec4(vec3(8192.5f, 8192.5f, 11.0f))};
+        vec3 o(8192.0f, 8192.0f, 0.0f);
+        vec3 d(1e-7f, -1e-7f, 1.0f);
+        vec3 invDir(1.0f / d.x, 1.0f / d.y, 1.0f / d.z);
+        float enter = rt_sw_box(o, invDir, box, 0.01f, 100.0f);
+        assert(enter >= 9.99f && enter <= 10.01f);
     }
     int hits=0,misses=0;
     for(int ray=0;ray<2000;++ray) {

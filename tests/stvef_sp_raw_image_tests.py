@@ -20,7 +20,7 @@ from spawn_view_angle_source_tests import function_body
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'tests/fixtures/stvef_sp_raw_image_retail.json'
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 CASES = json.loads(FIXTURE.read_text())['cases']
 
 

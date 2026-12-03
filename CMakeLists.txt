@@ -70,12 +70,12 @@ SET(DNAME "fntech3.ded")
 
 # Keep the renderer loader ABI names independent of the engine identity.
 SET(RENDERER_PREFIX "fnql")
-SET(RENDERER_DEFAULT glx CACHE STRING "Default renderer: glx, vk, or rtx")
-set_property(CACHE RENDERER_DEFAULT PROPERTY STRINGS glx vk rtx)
-set(FNQL_CMAKE_RENDERERS glx vk rtx)
+SET(RENDERER_DEFAULT glx CACHE STRING "Default renderer: glx or vk")
+set_property(CACHE RENDERER_DEFAULT PROPERTY STRINGS glx vk)
+set(FNQL_CMAKE_RENDERERS glx vk)
 list(FIND FNQL_CMAKE_RENDERERS "${RENDERER_DEFAULT}" FNQL_RENDERER_DEFAULT_INDEX)
 if(FNQL_RENDERER_DEFAULT_INDEX EQUAL -1)
-	message(FATAL_ERROR "Unsupported RENDERER_DEFAULT='${RENDERER_DEFAULT}'; choose glx, vk, or rtx")
+	message(FATAL_ERROR "Unsupported RENDERER_DEFAULT='${RENDERER_DEFAULT}'; choose glx or vk")
 endif()
 
 OPTION(USE_SDL "" ON)
@@ -87,7 +87,7 @@ ELSE()
 ENDIF()
 OPTION(USE_OGG_VORBIS "Enable Ogg/Vorbis audio through a system vorbisfile dependency" ON)
 OPTION(USE_VK "Build the Vulkan renderer module" ON)
-OPTION(USE_RTX "Build the ray-tracing renderer module" ON)
+OPTION(USE_VULKAN_RT "Compile ray/path tracing support into the Vulkan renderer" ON)
 OPTION(USE_GLX "Build the GLx OpenGL-lineage renderer module" ON)
 OPTION(USE_SYSTEM_JPEG "Use a system libjpeg instead of the Meson-fetched libjpeg-turbo source tree" OFF)
 SET(USE_FREETYPE AUTO CACHE STRING "Rasterize TrueType fonts with FreeType: AUTO, ON or OFF")
@@ -119,10 +119,6 @@ IF(RENDERER_DEFAULT STREQUAL "vk")
 	SET(USE_VK ON CACHE BOOL "Build the Vulkan renderer module" FORCE)
 ENDIF()
 
-IF(RENDERER_DEFAULT STREQUAL "rtx")
-	SET(USE_RTX ON CACHE BOOL "Build the ray-tracing renderer module" FORCE)
-ENDIF()
-
 IF(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 	# win_resource.rc already embeds q3.manifest; CMake's Windows-Clang rule
 	# can add a generated manifest that lld-link rejects as a duplicate resource.
@@ -138,9 +134,6 @@ ENDIF()
 IF(NOT USE_RENDERER_DLOPEN)
 	IF(NOT RENDERER_DEFAULT STREQUAL "vk")
 		SET(USE_VK OFF)
-	ENDIF()
-	IF(NOT RENDERER_DEFAULT STREQUAL "rtx")
-		SET(USE_RTX OFF)
 	ENDIF()
 ENDIF()
 
@@ -856,7 +849,6 @@ AUX_SOURCE_DIRECTORY(code/renderercommon RENDERER_COMMON_SRCS)
 AUX_SOURCE_DIRECTORY(code/renderer RENDERER_GL_SRCS)
 AUX_SOURCE_DIRECTORY(code/rendererglx RENDERER_GLX_SRCS)
 AUX_SOURCE_DIRECTORY(code/renderervk RENDERER_VK_SRCS)
-AUX_SOURCE_DIRECTORY(code/rendererrtx RENDERER_RTX_SRCS)
 
 IF(USE_RENDERER_DLOPEN)
 	SET(AUX_SRCS
@@ -876,20 +868,17 @@ IF(USE_RENDERER_DLOPEN)
 	IF(USE_VK)
 		ADD_LIBRARY(${RENDERER_PREFIX}_vk${RENDEXT} SHARED ${RENDERER_VK_SRCS} ${RENDERER_COMMON_SRCS} ${AUX_SRCS})
 		TARGET_COMPILE_DEFINITIONS(${RENDERER_PREFIX}_vk${RENDEXT} PRIVATE USE_RENDERER_DLOPEN RENDERER_VULKAN)
+		IF(USE_VULKAN_RT)
+			TARGET_COMPILE_DEFINITIONS(${RENDERER_PREFIX}_vk${RENDEXT} PRIVATE USE_VULKAN_RT)
+		ENDIF()
 		SET_TARGET_PROPERTIES(${RENDERER_PREFIX}_vk${RENDEXT} PROPERTIES PREFIX "")
-	ENDIF()
-
-	IF(USE_RTX)
-		ADD_LIBRARY(${RENDERER_PREFIX}_rtx${RENDEXT} SHARED ${RENDERER_RTX_SRCS} ${RENDERER_COMMON_SRCS} ${AUX_SRCS})
-		TARGET_COMPILE_DEFINITIONS(${RENDERER_PREFIX}_rtx${RENDEXT} PRIVATE USE_RENDERER_DLOPEN RENDERER_RTX)
-		SET_TARGET_PROPERTIES(${RENDERER_PREFIX}_rtx${RENDEXT} PROPERTIES PREFIX "")
 	ENDIF()
 
 	# q_shared.h pins legacy glibc math symbols for binary compatibility.  Each
 	# independently loaded Unix renderer therefore needs its own libm linkage;
 	# linking libm only into the client does not resolve a module's symbols.
 	IF(UNIX)
-		FOREACH(FNQL_RENDERER_KIND glx vk rtx)
+		FOREACH(FNQL_RENDERER_KIND glx vk)
 			SET(FNQL_RENDERER_TARGET ${RENDERER_PREFIX}_${FNQL_RENDERER_KIND}${RENDEXT})
 			IF(TARGET ${FNQL_RENDERER_TARGET})
 				TARGET_LINK_LIBRARIES(${FNQL_RENDERER_TARGET} PRIVATE m)
@@ -903,25 +892,19 @@ ELSE()
 			RENDERER_GLX
 			RE_DrawScaledText=R_GLX_DrawScaledText
 			RE_MeasureScaledText=R_GLX_MeasureScaledText)
-	ELSEIF(RENDERER_DEFAULT STREQUAL "rtx")
-		ADD_LIBRARY(${RENDERER_PREFIX}_rtx OBJECT ${RENDERER_RTX_SRCS} ${RENDERER_COMMON_SRCS})
-		# The statically linked client owns fallback host-font wrappers with the
-		# public RE_* names. Keep the renderer implementation private so both
-		# halves can coexist in one executable while GetRefAPI supplies the ABI.
-		TARGET_COMPILE_DEFINITIONS(${RENDERER_PREFIX}_rtx PRIVATE
-			RENDERER_RTX
-			RE_DrawScaledText=R_RTX_DrawScaledText
-			RE_MeasureScaledText=R_RTX_MeasureScaledText)
 	ELSEIF(RENDERER_DEFAULT STREQUAL "vk")
 		ADD_LIBRARY(${RENDERER_PREFIX}_vk OBJECT ${RENDERER_VK_SRCS} ${RENDERER_COMMON_SRCS})
 		TARGET_COMPILE_DEFINITIONS(${RENDERER_PREFIX}_vk PRIVATE
 			RENDERER_VULKAN
 			RE_DrawScaledText=R_VK_DrawScaledText
 			RE_MeasureScaledText=R_VK_MeasureScaledText)
+		IF(USE_VULKAN_RT)
+			TARGET_COMPILE_DEFINITIONS(${RENDERER_PREFIX}_vk PRIVATE USE_VULKAN_RT)
+		ENDIF()
 	ENDIF()
 ENDIF()
 
-FOREACH(FNQL_RENDERER_KIND glx vk rtx)
+FOREACH(FNQL_RENDERER_KIND glx vk)
 	IF(USE_RENDERER_DLOPEN)
 		SET(FNQL_RENDERER_TARGET ${RENDERER_PREFIX}_${FNQL_RENDERER_KIND}${RENDEXT})
 	ELSE()
@@ -972,7 +955,7 @@ IF(UNIX)
 		IF(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 			list(APPEND Q3_UI_SRCS code/unix/linux_joystick.cpp)
 		ENDIF()
-		IF(USE_VK OR USE_RTX)
+		IF(USE_VK)
 			list(APPEND Q3_UI_SRCS code/unix/linux_qvk.cpp)
 		ENDIF()
 	ENDIF()
@@ -1013,7 +996,7 @@ ELSEIF(WIN32)
 		code/win32/win_qgl.cpp
 		code/win32/win_snd.cpp
 		code/win32/win_wndproc.cpp)
-	IF(USE_VK OR USE_RTX)
+	IF(USE_VK)
 		list(APPEND Q3_UI_SRCS code/win32/win_qvk.cpp)
 	ENDIF()
 ENDIF(UNIX)
@@ -1048,7 +1031,7 @@ ELSEIF(UNIX AND NOT MSVC)
 	ENDIF()
 ENDIF()
 
-IF(USE_VK OR USE_RTX)
+IF(USE_VK)
 	TARGET_COMPILE_DEFINITIONS(q3ui PRIVATE USE_VULKAN_API)
 	TARGET_COMPILE_DEFINITIONS(client PRIVATE USE_VULKAN_API)
 ENDIF()
@@ -1084,8 +1067,6 @@ ENDIF()
 IF(NOT USE_RENDERER_DLOPEN)
 	IF(RENDERER_DEFAULT STREQUAL "glx")
 		TARGET_LINK_LIBRARIES(${CNAME}${BINEXT} ${RENDERER_PREFIX}_glx)
-	ELSEIF(RENDERER_DEFAULT STREQUAL "rtx")
-		TARGET_LINK_LIBRARIES(${CNAME}${BINEXT} ${RENDERER_PREFIX}_rtx)
 	ELSEIF(RENDERER_DEFAULT STREQUAL "vk")
 		TARGET_LINK_LIBRARIES(${CNAME}${BINEXT} ${RENDERER_PREFIX}_vk)
 	ENDIF()

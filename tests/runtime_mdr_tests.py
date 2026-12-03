@@ -8,7 +8,7 @@ import unittest
 from compiler_support import engine_fixture_args
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKENDS = ('renderer', 'renderervk', 'rendererrtx')
+BACKENDS = ('renderer', 'renderervk')
 
 PRELUDE = r'''
 #define _CRT_SECURE_NO_WARNINGS 1
@@ -56,7 +56,7 @@ void R_IssueRuntimeMDRCommands(void) {
 '''
 
 CHECKS = r'''
-#include "code/rendererrtx/rtx_mdr_geometry.h"
+#include "code/renderervk/tr_mdr_ray_geometry.h"
 static unsigned char input[2048];
 static uint32_t length,frames,lod,surface,vertices,triangles;
 static const float identity[24]={1,0,0,0,0,1,0,0,0,0,1,0, 1,0,0,0,0,1,0,0,0,0,1,0};
@@ -106,11 +106,11 @@ static void PoseCheck(qhandle_t handle) {
     memcpy(geometryBefore,(byte *)header+header->ofsLODs,geometryBytes);
     assert(RE_UpdateRuntimeMDRPose(handle,1,posed,2,lo,hi));
     assert(!memcmp(geometryBefore,(byte *)header+header->ofsLODs,geometryBytes));
-    assert(RTX_MDRPreparePose(header,(size_t)model->dataSize,0,0,qfalse,0,palette));
-    level=RTX_MDRGetLOD(header,0);assert(level && level->numSurfaces==1);
+    assert(RT_MDRPreparePose(header,(size_t)model->dataSize,0,0,qfalse,0,palette));
+    level=RT_MDRGetLOD(header,0);assert(level && level->numSurfaces==1);
     s=(const mdrSurface_t *)((const byte *)level+level->ofsSurfaces);
-    assert(RTX_MDRValidateSurface(s,(size_t)s->ofsEnd,2));
-    v=(const mdrVertex_t *)((const byte *)s+s->ofsVerts);assert(RTX_MDRSkinVertex(v,palette,position,normal));
+    assert(RT_MDRValidateSurface(s,(size_t)s->ofsEnd,2));
+    v=(const mdrVertex_t *)((const byte *)s+s->ofsVerts);assert(RT_MDRSkinVertex(v,palette,position,normal));
     assert(position[0]==3.5f && position[1]==8.25f && position[2]==12.75f);
     assert(normal[0]==0 && normal[1]==0 && normal[2]==1.75f && v->texCoords[0]==0);
     assert(frame->localOrigin[0]==15.5f && frame->localOrigin[2]==19.5f);
@@ -165,8 +165,8 @@ int main(void) {
     newHandle=RE_RegisterRuntimeMDR(4,input,(int)length);assert(newHandle==1);
     tr.registered=qfalse;assert(!RE_UpdateRuntimeMDRPose(newHandle,2,identity,2,lo,hi));assert(!RE_RegisterRuntimeMDR(3,input,(int)length));
     assert(!RE_UpdateRuntimeMDRPose(0,2,posed,2,lo,hi) && !RE_UpdateRuntimeMDRPose(MAX_MOD_KNOWN,2,posed,2,lo,hi));
-    { rtxRtPackedVertex_t v[2];uint32_t initial;
-      memset(v,0,sizeof(v));v[0].xyz[0]=v[1].xyz[0]=1;v[0].normal[2]=v[1].normal[2]=1;v[0].tangent[0]=v[1].tangent[0]=1;
+    { vkRtPackedVertex_t v[2];uint32_t initial;
+      memset(v,0,sizeof(v));v[0].xyz[0]=v[1].xyz[0]=1;v[0].normal[2]=v[1].normal[2]=1;v[0].texCoord[0]=v[1].texCoord[0]=1;
       initial=RT_HashVertices(2166136261u,v,2);assert(RT_HashVertices(2166136261u,v,2)==initial);
       for(int word=4;word<12;++word) { byte *p=(byte *)&v[1]+word*4;PutFloat(p,2);assert(RT_HashVertices(2166136261u,v,2)!=initial);memcpy(&v[1],&v[0],sizeof(v[0])); }
       assert(RT_HashVertices(2166136261u,v,2)==initial);
@@ -274,7 +274,7 @@ class RuntimeMdrTests(unittest.TestCase):
                 + function(cmds, 'static void R_IssueRenderCommands(')
                 + function(cmds, 'void R_IssuePendingRenderCommands(')
                 + function(cmds, 'void R_IssueRuntimeMDRCommands(')
-                + f'\n#define EXPECT_GRAPH_ENDS {int(backend == "rendererrtx")}\n' + FRAME_CHECKS)
+                + f'\n#define EXPECT_GRAPH_ENDS {int(backend == "renderervk")}\n' + FRAME_CHECKS)
             with tempfile.TemporaryDirectory(prefix='runtime-mdr-frame-', dir=scratch) as folder:
                 path = Path(folder)
                 source = path / 'frame.c'
@@ -294,10 +294,10 @@ class RuntimeMdrTests(unittest.TestCase):
             self.skipTest('C compiler unavailable')
         scratch = ROOT / '.tmp'
         scratch.mkdir(exist_ok=True)
-        vk = (ROOT / 'code/rendererrtx/vk.c').read_text(encoding='utf-8')
+        vk = (ROOT / 'code/renderervk/rt/rt_vulkan.c').read_text(encoding='utf-8')
         struct_start = vk.index('typedef struct {\n\tfloat xyz[4];')
-        packed_vertex = vk[struct_start:vk.index('} rtxRtPackedVertex_t;', struct_start) + len('} rtxRtPackedVertex_t;')]
-        rt = (ROOT / 'code/rendererrtx/rt/rt_backend.c').read_text(encoding='utf-8')
+        packed_vertex = vk[struct_start:vk.index('} vkRtPackedVertex_t;', struct_start) + len('} vkRtPackedVertex_t;')]
+        rt = (ROOT / 'code/renderervk/rt/rt_backend.c').read_text(encoding='utf-8')
         shared = (ROOT / 'code/qcommon/q_shared.c').read_text(encoding='utf-8')
         format_functions = ('\n#ifdef _WIN32\n'
             + function(shared, 'int Q_vsnprintf( char *str, size_t size, const char *format, va_list ap )')

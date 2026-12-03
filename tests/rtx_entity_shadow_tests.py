@@ -10,7 +10,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-SHADERS = ROOT / 'code/rendererrtx/shaders'
+SHADERS = ROOT / 'code/renderervk/shaders'
 
 
 class RtxEntityShadowTests(unittest.TestCase):
@@ -60,13 +60,15 @@ int main() {
         hw = (SHADERS / 'rt_trace_hw.glsl').read_text()
         shadow = (SHADERS / 'rt_shadow.rahit').read_text()
         primary = (SHADERS / 'rt_main.rahit').read_text()
-        host = (ROOT / 'code/rendererrtx/rt/rt_backend.c').read_text()
-        self.assertIn('(firstHit || solid) && !rt_casts_shadow(shaded)', sw)
+        bvh = (ROOT / 'code/renderervk/rt/rt_bvh.c').read_text()
+        host = (ROOT / 'code/renderervk/rt/rt_backend.c').read_text()
+        self.assertIn('(firstHit || solid) && (triFlags & RT_TRI_NOSHADOW) != 0u', sw)
+        self.assertIn('if ( dynamic && v0->normal[3] < 0.0f ) {', bvh)
+        self.assertIn('flags |= RT_TRI_NOSHADOW;', bvh)
         self.assertIn('!rt_casts_shadow(tri) || !rt_hit_accepted', shadow)
         self.assertNotIn('rt_casts_shadow', primary)
-        # Both first-hit point-light rays and nearest-sky queries use SBT 2.
-        self.assertIn('mask & RT_MASK_MOVING, 2, 0, 0,', hw)
-        self.assertIn('mask & RT_MASK_MOVING, 2, 0, 1,', hw)
+        # Hardware solid and shadow rays use inline rayQueryEXT and enforce rt_casts_shadow.
+        self.assertEqual(hw.count('if (rt_casts_shadow(tri) && rt_hit_accepted(tri, bary, front, dir))'), 2)
         self.assertIn('groups[6].closestHitShader = 4;', host)
         self.assertIn('groups[6].anyHitShader = 7;', host)
         # the lane's sign carries RF_NOSHADOW beside the entity's animMap frame

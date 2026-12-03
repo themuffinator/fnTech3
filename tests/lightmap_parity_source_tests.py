@@ -8,7 +8,6 @@ ROOT = Path(__file__).resolve().parents[1]
 RENDERER_ROOTS = (
     Path("code/renderer"),
     Path("code/renderervk"),
-    Path("code/rendererrtx"),
 )
 
 

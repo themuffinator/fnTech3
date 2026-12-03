@@ -16,7 +16,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 PROBE = r'''
 #include <assert.h>
@@ -182,7 +182,7 @@ class STVEFForcedAlphaTests(unittest.TestCase):
                   'TYPE_SIGNLE_TEXTURE_ENT_COLOR', 'TYPE_SIGNLE_TEXTURE_DF', 'TYPE_SIGNLE_TEXTURE_ENV',
                   'TYPE_SIGNLE_TEXTURE_IDENTITY_ENV', 'TYPE_SIGNLE_TEXTURE_FIXED_COLOR_ENV',
                   'TYPE_SIGNLE_TEXTURE_ENT_COLOR_ENV']
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 shade = read(f'code/{renderer}/tr_shade.c')
                 self.assertIn('#include "../renderercommon/tr_stvef_alpha.h"', shade)
@@ -197,7 +197,7 @@ class STVEFForcedAlphaTests(unittest.TestCase):
                 self.assertIn('RB_STVEFSetVertexAlpha( tess.svars.colors[0], tess.numVertexes, forcedAlpha );', generic)
                 self.assertIn('tess_flags |= TESS_RGBA0;', generic)
                 self.assertIn('pipeline = forcedPipeline;', generic)
-                depth_only = ' && !tess.rtDepthOnly' if renderer == 'rendererrtx' else ''
+                depth_only = '\n#ifdef USE_VULKAN_RT\n\t\t\t\t&& !tess.rtDepthOnly\n#endif' if renderer == 'renderervk' else ''
                 # CSM caster passes also suppress the extra depth-fragment draw.
                 condition = f'if ( pStage->depthFragment && !forced{depth_only}'
                 self.assertRegex(generic, re.escape(condition) +

@@ -193,7 +193,7 @@ class ReleasePackagingTests(unittest.TestCase):
                     for name in (*release.LINUX_RELEASE_EXECUTABLES, *release.LINUX_RELEASE_RENDERER_MODULES):
                         (directory / name).write_bytes(make_elf_i386())
                 else:
-                    for name in ("fntech3.exe", "fntech3.ded.exe", "fnql_glx_x86.dll", "fnql_vk_x86.dll", "fnql_rtx_x86.dll"):
+                    for name in ("fntech3.exe", "fntech3.ded.exe", "fnql_glx_x86.dll", "fnql_vk_x86.dll"):
                         (directory / name).write_bytes(make_pe(dll=name.endswith(".dll")))
             version = str(base_metadata()["version"])
             source = release.resolve_proof_source_commit(None)
@@ -287,10 +287,10 @@ class ReleasePackagingTests(unittest.TestCase):
         self.assertIn("docs/fntech3/COMPATIBILITY.md", destinations)
         self.assertIn("README.html", destinations)
         self.assertIn("docs/fnql/TECHNICAL.md", destinations)
-        self.assertIn("docs/fnql/RTX_RENDERER.md", destinations)
+        self.assertIn("docs/fnql/VULKAN_RAYTRACING.md", destinations)
         self.assertIn("docs/fnql/STEAM_PROVIDER_BINARY_NOTICE.txt", destinations)
         self.assertIn("docs/GLX.md", destinations)
-        self.assertIn("docs/RTX.md", destinations)
+        self.assertIn("docs/RAYTRACING.md", destinations)
         self.assertNotIn("docs/fnql/GLX_PROMOTION.md", destinations)
         self.assertNotIn("docs/fnql/GLX_ROLLBACK_PACKAGE.md", destinations)
         self.assertNotIn("docs/fnql/GLX_VISUAL_DOSSIER.md", destinations)
@@ -789,22 +789,21 @@ class ReleasePackagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing required release files"):
                 release.validate_release_archive_contents(archive_path)
 
-    def test_release_layout_rejects_renderer_modules_outside_public_three(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "fnql.x86.exe").write_text("binary", encoding="utf-8")
-            (root / "fnql_opengl_x86.dll").write_text(
-                "old renderer", encoding="utf-8"
-            )
+    def test_release_layout_rejects_renderer_modules_outside_public_two(self) -> None:
+        for disallowed in ("fnql_opengl_x86.dll", "fnql_rtx_x86.dll"):
+            with self.subTest(renderer=disallowed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "fnql.x86.exe").write_text("binary", encoding="utf-8")
+                (root / disallowed).write_text("old renderer", encoding="utf-8")
 
-            with self.assertRaisesRegex(ValueError, "only glx, vk, and rtx"):
-                release.validate_stage_tree(root)
+                with self.assertRaisesRegex(ValueError, "only glx and vk"):
+                    release.validate_stage_tree(root)
 
     def test_release_layout_accepts_the_public_renderer_modules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "fnql.x86.exe").write_text("binary", encoding="utf-8")
-            for renderer in ("glx", "vk", "rtx"):
+            for renderer in ("glx", "vk"):
                 (root / f"fnql_{renderer}_x86.dll").write_text(
                     renderer, encoding="utf-8"
                 )

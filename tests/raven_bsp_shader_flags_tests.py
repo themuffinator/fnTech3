@@ -18,7 +18,7 @@ from compiler_support import engine_fixture_args
 from mesh_tag_tests import function
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 NODRAW_TEST = 's_worldData.shaders[ LittleLong( ds->shaderNum ) ].surfaceFlags & SURF_NODRAW'
 
 PRELUDE = r'''
@@ -220,8 +220,8 @@ class RavenBspShaderFlagsTests(unittest.TestCase):
             self.skipTest('Clang C compiler unavailable')
         math_source = (ROOT / 'code/qcommon/q_math.c').read_text(encoding='utf-8')
         normalize = function(math_source, 'vec_t VectorNormalize2(')
-        lights = (ROOT / 'code/rendererrtx/rt/rt_lights.c').read_text(encoding='utf-8')
-        material = (ROOT / 'code/rendererrtx/rt/rt_material.c').read_text(encoding='utf-8')
+        lights = (ROOT / 'code/renderervk/rt/rt_lights.c').read_text(encoding='utf-8')
+        material = (ROOT / 'code/renderervk/rt/rt_material.c').read_text(encoding='utf-8')
         for renderer in RENDERERS:
             source = (ROOT / 'code' / renderer / 'tr_bsp.c').read_text(encoding='utf-8')
             # ParseMesh tests the loaded record, which the checks above read
@@ -229,9 +229,10 @@ class RavenBspShaderFlagsTests(unittest.TestCase):
             parts = [PRELUDE, normalize, function(source, 'static void R_ReplaceMapShaders('),
                      function(source, 'static void R_LoadShaders(')]
             defines = []
-            if renderer == 'rendererrtx':
-                defines = ['-DRTX_CHAIN']
-                parts += [function(source, 'static shader_t *ShaderForShaderNum('),
+            if renderer == 'renderervk':
+                defines = ['-DRTX_CHAIN', '-DUSE_VULKAN', '-DUSE_VULKAN_RT']
+                parts += ['static const shader_t *RT_ResolveShader( const shader_t *shader ) { return shader; }',
+                          function(source, 'static shader_t *ShaderForShaderNum('),
                           function(material, 'static qboolean RT_ShaderIsSky('),
                           function(lights, 'static qboolean RT_FloatValid('),
                           function(lights, 'static qboolean RT_Vec3Valid('),

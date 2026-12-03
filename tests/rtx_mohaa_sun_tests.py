@@ -1,4 +1,4 @@
-"""Execute the path tracer's Medal of Honor sun (code/rendererrtx/rt/rt_lights.c)
+"""Execute the path tracer's Medal of Honor sun (code/renderervk/rt/rt_lights.c)
 against a bounded host.
 
 2015's maps name their sun in worldspawn, and none of the game's shaders has a
@@ -18,8 +18,8 @@ from mesh_tag_tests import function
 from rtx_light_entity_tests import between, compile_run_c
 
 ROOT = Path(__file__).resolve().parents[1]
-LIGHTS = ROOT / 'code/rendererrtx/rt/rt_lights.c'
-MATERIAL = ROOT / 'code/rendererrtx/rt/rt_material.c'
+LIGHTS = ROOT / 'code/renderervk/rt/rt_lights.c'
+MATERIAL = ROOT / 'code/renderervk/rt/rt_material.c'
 
 
 def harness():
@@ -240,7 +240,7 @@ class RtxMohaaSunTests(unittest.TestCase):
         self.assertIn('VectorMA( wanted, s_rtLights.scale, s_rtLights.skyDiffuse, wanted );', sky)
         self.assertLess(sky.index('s_rtLights.skyDiffuse'), sky.index('luminance = '))
         # the dome is the one the shader samples
-        glsl = (ROOT / 'code/rendererrtx/shaders/rt_lighting.glsl').read_text(encoding='utf-8')
+        glsl = (ROOT / 'code/renderervk/shaders/rt_lighting.glsl').read_text(encoding='utf-8')
         sample = function(glsl, 'vec3 rt_sample_sky_light(')
         self.assertIn('float elevation = (0.5 * PI / iterations) * (float(row) + 0.5);', sample)
         self.assertIn('uint perRow = rows * 4u;', sample)

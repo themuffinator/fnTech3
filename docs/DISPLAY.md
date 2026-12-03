@@ -2,7 +2,7 @@
 
 This guide covers how fnTech3 draws your game: the window or fullscreen mode,
 sharper edges, brightness, lighting and shadows, water, fog, glow and other
-effects. The same three renderers and the same settings work in every game,
+effects. Both renderers (GLx and Vulkan, including Vulkan's optional path tracer) and the same settings work in every game,
 using each game's own maps, models, lights and fog. Where a game behaves
 differently, this guide says so.
 
@@ -67,7 +67,7 @@ vid_restart
 ```
 
 **Turn on the eye candy:** glow, water reflections, the underwater view and
-shadows from the sun in GLx, Vulkan or RTX's normal drawing mode:
+shadows from the sun in GLx or Vulkan (`r_rt_mode 0`):
 
 ```cfg
 seta r_bloom "1"
@@ -90,11 +90,13 @@ and every game can use any of them. Choose one with `cl_renderer`, then
 - `cl_renderer vk` -- **Vulkan**: a Vulkan renderer with the same core
   features -- HDR, anti-aliasing, render scaling, brightness and glow. Try it
   if GLx has a problem on your graphics card.
-- `cl_renderer rtx` -- **RTX**: Vulkan with path-traced lighting, which lights
-  each map from its own lamps, sky and sun. It falls back to normal drawing
-  where your graphics card cannot trace. See the [RTX guide](RTX.md).
+- `cl_renderer vk` with `r_rt_mode 1` -- **Vulkan ray tracing**: path-traced
+  lighting inside the Vulkan renderer, which lights each map from its own
+  lamps, sky and sun and falls back to normal Vulkan drawing where your
+  graphics card cannot trace. See the [Ray Tracing guide](RAYTRACING.md).
 
-Only `glx`, `vk` and `rtx` are valid names.
+Valid renderer names are `glx` and `vk` (`rtx` is kept as a deprecated alias
+that switches to `vk` with `r_rt_mode 1`).
 
 ## Display Modes And Window Behavior
 
@@ -161,7 +163,7 @@ vid_restart fast
 ```
 
 It is always safe to use: when a change needs a new window -- switching
-between GLx and Vulkan or RTX, a different colour or depth setting, or an HDR
+between GLx and Vulkan, a different colour or depth setting, or an HDR
 request --
 fnTech3 makes a new one by itself. The console prints
 `...reusing existing window` when it kept the old one.
@@ -256,7 +258,7 @@ monitor, a filmic look, or colour grading.
 **HDR rendering** draws the scene with a much wider range of brightness than
 a normal picture can hold, then fits it to your screen. That gives smoother
 gradients and lets very bright highlights glow. `r_hdr` is off by default in
-GLx and on in Vulkan and RTX.
+GLx and on in Vulkan.
 
 - `r_hdr`: Selects the HDR render pipeline.
   - `0`: the normal picture, as the games always drew it.
@@ -375,7 +377,7 @@ game.
   the sun's part of their light: a lamp-lit room under a roof stays as the
   level lit it. Alice, F.A.K.K.2 and Medal of Honor give their sun in the
   level itself rather than its sky, and fnTech3 takes it from there. Off by
-  default. GLx and Vulkan, and RTX when it draws normally (`rtx_rt_mode 0`).
+  default. GLx and Vulkan raster mode (`r_rt_mode 0`).
   Restart.
 - `r_csmResolution`: detail in each sun-shadow cascade, from `128` to `4096`.
   Default `1024`. Higher values use more graphics memory and drawing time;
@@ -421,7 +423,7 @@ off does not restore an earlier value; set `cg_shadows 1` if you want blobs agai
   Lights
   the game insists on still show at `r_dynamiclight 0`. Return to Castle
   Wolfenstein's darkening and flame lights never cast shadows.
-  RTX's normal drawing mode (`rtx_rt_mode 0`) now keeps sun and dynamic-light
+  Vulkan's normal drawing mode (`r_rt_mode 0`) keeps sun and dynamic-light
   shadows on levels with a distant sky view, such as `forest`
   ([details](fntech3/2026-10-22-rtx-portal-sky-shadows.md)).
 - **Quake III Arena:** a map made with the IHV Test's fog uses the original
@@ -608,9 +610,10 @@ but makes the brightest flares spread more naturally.
 
 ## Enhanced Liquids
 
-With [RTX ray tracing](RTX.md#what-you-will-see), liquids use traced
-reflections and refraction automatically. The screen-space effect described
-below applies to normal drawing. RTX shares its wave and ripple controls.
+With [Vulkan ray tracing](RAYTRACING.md#what-you-will-see) (`r_rt_mode 1`),
+liquids use traced reflections and refraction automatically. The screen-space
+effect described below applies to normal drawing, and path tracing shares its
+wave and ripple controls.
 
 fnTech3 can make water look more alive: the world behind it shimmers through
 it, the surface reflects the room at low angles, and players and rockets send
@@ -708,11 +711,10 @@ the picture -- never the map's own fog, what the game can see, or gameplay --
 though thick fog can make distant players harder to spot. It is off by
 default.
 
-- `r_globalFog`: `1` turns it on. It works in GLx and Vulkan, and in RTX with
-  anti-aliasing off. Restart.
+- `r_globalFog`: `1` turns it on. It works in GLx and Vulkan. Restart.
 - `r_globalFogStrength`: how thick it is, from `0` to `1` (the default).
 
-RTX's haze also reaches levels with a distant sky view, including
+Vulkan's haze also reaches levels with a distant sky view, including
 Wolfenstein's `forest`
 ([details](fntech3/2026-10-22-portal-fog-caster-parity.md)).
 
@@ -738,10 +740,10 @@ original settings for changing it:
 
 Bloom makes bright things glow: lights, explosions and shiny surfaces spill a
 soft haze around themselves. It is off by default in GLx, and on by default in
-Vulkan and RTX.
+Vulkan.
 
-- `r_bloom`: `1` turns it on. In GLx, `2` also lets the HUD glow. In Vulkan
-  and RTX, use `0` or `1`, followed by `vid_restart`.
+- `r_bloom`: `1` turns it on. In GLx, `2` also lets the HUD glow. In Vulkan,
+  use `0` or `1`, followed by `vid_restart`.
 - `r_hudExcludePostProcess`: `1` (the default) keeps 3D models drawn in the
   HUD, such as a player's head, from glowing.
 - `r_bloom_threshold`: how bright something must be to glow. Default `0.75`;
@@ -855,7 +857,7 @@ why.
 ## Game-Specific Renderer Settings
 
 Medal of Honor's barrel explosions and other hidden emitters now draw
-their particles and debris in all three renderers, with no extra setting
+their particles and debris in both renderers, with no extra setting
 needed ([effects details](fntech3/2026-10-11-mohaa-effects.md)).
 
 A few settings exist only in the game whose original engine had them, with
@@ -920,7 +922,7 @@ Type `vid_restart` after changing any of these:
 - `r_mapOverBrightBits`, `r_picmip`, `r_picmip2`, `r_picmipFilter`
 - `cl_gameIcon`
 - `r_bloom_passes` and `r_hdrBloomFormat` in GLx
-- `r_bloom` and `r_motionBlur` in Vulkan and RTX
+- `r_bloom` and `r_motionBlur` in Vulkan
 - `r_liquid` or `r_liquidResolution`
 - `r_underwater`
 - `r_globalFog`
@@ -945,6 +947,6 @@ If a change does not seem to work, `vid_restart` is always safe to try.
   and movies.
 - [Player highlights](VISUALS.md) for outlining other players.
 - [Screenshots guide](SCREENSHOTS.md) for saving pictures.
-- [RTX guide](RTX.md) for the path tracer, which lights each map from the same
+- [Ray Tracing guide](RAYTRACING.md) for Vulkan's path tracer, which lights each map from the same
   lamps as the static map lights.
 - [GLx guide](GLX.md) for problems with the default renderer.

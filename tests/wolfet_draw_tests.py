@@ -9,7 +9,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 COMMON = ROOT/'code/renderercommon'
 RECORD = ROOT/'docs/fntech3/2026-09-18-wolfet-drawing.md'
 PROBE = ROOT/'scripts/probe_wolfet_skeletal_draw.py'

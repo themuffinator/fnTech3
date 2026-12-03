@@ -14,7 +14,7 @@ from model_shader_tests import common
 from q3_ihv_fog_tests import records
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 HOST = r'''
 #include <cmath>

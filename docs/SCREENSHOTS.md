@@ -181,8 +181,8 @@ HUD and your weapon are left out too, as `r_levelshotHideHud` and
 `front` picture only. If
 your naming pattern has no `{face}`, the side's name is added for you.
 
-Cube maps work in the GLx and Vulkan renderers. RTX cannot take them yet; it
-says so and saves nothing, though ordinary screenshots and levelshots work.
+Cube maps work in both the GLx and Vulkan renderers (when Vulkan ray tracing
+is active, cube-map faces render cleanly through the raster path).
 
 ## Colour and HDR
 
@@ -190,7 +190,7 @@ Screenshots, levelshots, cube maps, clipboard pictures and video frames are
 always saved as ordinary (SDR) pictures, even when you play with HDR, so they
 look right everywhere and match earlier fnTech3 pictures.
 
-`r_screenshotCaptureMode`, in GLx and RTX, records which kind of picture you
+`r_screenshotCaptureMode`, in GLx and Vulkan, records which kind of picture you
 asked for:
 
 - `0`: an ordinary picture. This is the default.

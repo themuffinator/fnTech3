@@ -57,7 +57,7 @@ class JK2ShaderWaveNamesTests(unittest.TestCase):
         scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=scratch) as directory:
             folder = Path(directory)
-            for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+            for renderer in ('renderer', 'renderervk'):
                 with self.subTest(renderer=renderer):
                     local = (ROOT / 'code' / renderer / 'tr_local.h').read_text()
                     record = re.search(r'typedef enum\s*{\s*GF_NONE,.*?}\s*genFunc_t;', local, re.S).group(0)

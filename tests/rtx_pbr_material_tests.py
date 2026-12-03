@@ -127,8 +127,8 @@ class MaterialWordParseTests(unittest.TestCase):
         self.assertIn('words->normalScale[3] = 0.05f;', init)
         # rend2's gloss from a Phong exponent of 1 to 8192
         self.assertIn('1.0f - logf( value ) / logf( 8192.0f )', words)
-        # all three renderers take them in ParseStage, before refusing a word
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        # both renderers take them in ParseStage, before refusing a word
+        for renderer in ('renderer', 'renderervk'):
             parse = section(read(f'code/{renderer}/tr_shader.c'), 'static qboolean ParseStage(', '\n}\n')
             hook = parse.index('R_MaterialStageWord( token, text, &materialWords, shader.name )')
             self.assertLess(hook, parse.index("WARNING: unknown parameter '%s'"))
@@ -138,16 +138,16 @@ class MaterialWordParseTests(unittest.TestCase):
 class MaterialRecordTests(unittest.TestCase):
     def test_map_types_agree_everywhere(self):
         words = read('code/renderercommon/tr_material_words.h')
-        local = read('code/rendererrtx/tr_local.h')
-        common = read('code/rendererrtx/shaders/rt_common.glsl')
+        local = read('code/renderervk/tr_local.h')
+        common = read('code/renderervk/shaders/rt_common.glsl')
         for name in ('SPECGLOSS', 'RMO', 'ORM', 'RMOS', 'MOXR', 'MOSR', 'ORMS'):
             parser = re.search(rf'#define R_PBR_MAP_{name}\s+(\d+)', words)
             host = re.search(rf'#define RT_MATERIAL_MAP_{name}\s+(\d+)', local)
             glsl = re.search(rf'const uint RT_MATERIAL_MAP_{name} = (\d+)u;', common)
             assert parser and host and glsl, name
             self.assertEqual({parser.group(1), host.group(1), glsl.group(1)}, {host.group(1)}, name)
-        self.assertIn('typedef char rtPbrMapTypesAgree[', read('code/rendererrtx/tr_shader.c'))
-        header = read('code/rendererrtx/rt/rt_gpu.h')
+        self.assertIn('typedef char rtPbrMapTypesAgree[', read('code/renderervk/tr_shader.c'))
+        header = read('code/renderervk/rt/rt_gpu.h')
         for name in ('RT_MAPS_TYPE_MASK', 'RT_MAPS_HEIGHT', 'RT_MAPS_EMISSIVE_SHIFT', 'RT_FRAME_PARALLAX'):
             host = re.search(rf'#define {name}\s+(.+)', header)
             glsl = re.search(rf'const uint {name} = ([^;]+);', common)
@@ -157,7 +157,7 @@ class MaterialRecordTests(unittest.TestCase):
             self.assertEqual(value(host.group(1)), value(glsl.group(1)), name)
 
     def test_finder_order_and_retail_safe_names(self):
-        shader = read('code/rendererrtx/tr_shader.c')
+        shader = read('code/renderervk/tr_shader.c')
         find = section(shader, 'static void R_RtFindMaterialMaps( void )', '\n}\n')
         # a stage's words come first, then the companions in rend2's order,
         # then the names beyond rend2, then the scales alone
@@ -182,28 +182,28 @@ class MaterialRecordTests(unittest.TestCase):
         self.assertIn('!R_RtSnapshotLit()', find)
 
     def test_material_record_carries_the_maps(self):
-        header = read('code/rendererrtx/rt/rt_gpu.h')
+        header = read('code/renderervk/rt/rt_gpu.h')
         self.assertIn('sizeof( rtGpuMaterial_t ) == 128', header)
-        translate = section(read('code/rendererrtx/rt/rt_material.c'),
-                            'static qboolean RT_TranslateMaterial(', '\n}\n')
+        translate = section(read('code/renderervk/rt/rt_material.c'),
+                            'static qboolean RT_TranslateMaterial( const shader_t *shader, rtGpuMaterial_t *out, rtMaterialInfo_t *info )\n{', '\n}\n')
         self.assertIn('out->maps[2] = RT_NO_IMAGE << RT_MAPS_EMISSIVE_SHIFT;', translate)
         self.assertIn('out->maps[2] |= RT_MAPS_HEIGHT;', translate)
         self.assertIn('( (uint32_t)emissiveImage << RT_MAPS_EMISSIVE_SHIFT )', translate)
         self.assertIn('Vector4Copy( shader->rtPbrScale, out->pbrScale );', translate)
         self.assertIn('Vector4Copy( shader->rtNormalScale, out->pbrNormal );', translate)
         # an emissive map makes the material a light the sampler holds
-        material = read('code/rendererrtx/rt/rt_material.c')
+        material = read('code/renderervk/rt/rt_material.c')
         emission = section(material, 'static qboolean RT_ShaderEmission( const shader_t *shader, vec3_t emission )',
                            '\n}\n')
         self.assertIn('RT_ShaderStageEmission( shader, emission )', emission)
         self.assertIn('RT_ImageAverage( shader->rtEmissiveMap, map );', emission)
         self.assertLess(material.index('static qboolean RT_ShaderEmission('),
-                        material.index('static qboolean RT_TranslateMaterial('))
+                        material.index('static qboolean RT_TranslateMaterial( const shader_t *shader, rtGpuMaterial_t *out, rtMaterialInfo_t *info )\n{'))
 
 
 class MaterialShadingTests(unittest.TestCase):
     def setUp(self):
-        self.path = read('code/rendererrtx/shaders/rt_path.glsl')
+        self.path = read('code/renderervk/shaders/rt_path.glsl')
 
     def test_packings_follow_rend2s_swizzles(self):
         orms = section(self.path, 'vec4 rt_material_orms(', '\n}\n')
@@ -226,11 +226,13 @@ class MaterialShadingTests(unittest.TestCase):
                       shading)
         self.assertIn('sh.diffuse = surf.reflectance * (1.0 - metallic);', shading)
         self.assertIn('sh.occlusion = clamp(orms.x, 0.0, 1.0);', shading)
-        self.assertIn('sh.roughness = 1.0 - texel.a * (1.0 - material.pbrScale.w);', shading)
-        self.assertIn('* material.pbrScale.xyz;', shading)
-        # the normal map's scale, and rend2's decoding
-        self.assertIn('vec2 xy = (texels[0].rg * 2.0 - 1.0) * material.pbrNormal.xy;', shading)
-        self.assertIn('float z = sqrt(max(1.0 - dot(xy, xy), 0.0));', shading)
+        self.assertIn('sh.roughness = 1.0 - clamp(texel.a * (1.0 - material.pbrScale.w), 0.0, 1.0);', shading)
+        self.assertIn('sh.diffuse = surf.reflectance * (1.0 - maxF0);', shading)
+        self.assertIn('* material.pbrScale.xyz, vec3(0.0), vec3(1.0));', shading)
+        # the normal map's scale: z reconstructed from rawXY before scaling so normalScale > 1 never collapses z
+        self.assertIn('vec2 rawXY = texels[0].rg * 2.0 - 1.0;', shading)
+        self.assertIn('float z = sqrt(max(1.0 - dot(rawXY, rawXY), 0.0));', shading)
+        self.assertIn('vec2 xy = rawXY * material.pbrNormal.xy;', shading)
         # an emission map adds to what the stages give off
         self.assertIn('surf.emission += linearLight ? rt_linear(glow) : glow;', shading)
         self.assertIn('inout RtSurface surf', shading)
@@ -242,8 +244,8 @@ class MaterialShadingTests(unittest.TestCase):
 
     def test_occlusion_takes_the_light_the_rays_bring_back(self):
         main = section(self.path, 'void rt_path_main(', '\n}\n')
-        self.assertIn('if (lobe == 0u) indirect = radiance * sh.occlusion;', main)
-        self.assertIn('rt_specular_occlusion(NdotV, sh.occlusion, alpha);', main)
+        self.assertIn('if (lobe == 0u) {\n\t\t\tindirect = radiance * sh.occlusion;', main)
+        self.assertIn('rt_specular_occlusion(NdotV, sh.occlusion, alpha)', main)
         bounce = section(self.path, 'vec3 bounce_radiance(', '\n}\n')
         self.assertIn('throughput *= sh.diffuse * sh.occlusion;', bounce)
         direct = section(self.path, 'ShadeResult shade_direct(', '\n}\n')
@@ -270,12 +272,12 @@ class MaterialShadingTests(unittest.TestCase):
         self.assertLess(main.index('rt_parallax(material, tri, h);'),
                         main.index('RtSurface surf = rt_evaluate_material(material, h, bakedLighting, 0.0);'))
         self.assertNotIn('rt_parallax(', section(self.path, 'vec3 bounce_radiance(', '\n}\n'))
-        init = read('code/rendererrtx/tr_init.c')
-        self.assertRegex(init, r'rtx_rt_parallax = ri\.Cvar_Get\( "rtx_rt_parallax", "1", CVAR_ARCHIVE_ND \);')
-        self.assertIn('RT_FRAME_PARALLAX', read('code/rendererrtx/rt/rt_backend.c'))
+        init = read('code/renderervk/tr_init.c')
+        self.assertRegex(init, r'r_rt_parallax = ri\.Cvar_Get\( "r_rt_parallax", "1", CVAR_ARCHIVE_ND \);')
+        self.assertIn('RT_FRAME_PARALLAX', read('code/renderervk/rt/rt_backend.c'))
 
     def test_maps_sample_through_their_stage_without_its_frames(self):
-        material = read('code/rendererrtx/shaders/rt_material.glsl')
+        material = read('code/renderervk/shaders/rt_material.glsl')
         texel = section(material, 'vec4 rt_stage_texel(', '\n}\n')
         self.assertIn('return rt_image_texel(s, image, h, time, lodBias);', texel)
         shading = section(self.path, 'RtShading rt_shading(', '\n}\n')

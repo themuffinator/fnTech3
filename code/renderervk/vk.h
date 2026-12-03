@@ -23,6 +23,10 @@
 
 #define NUM_COMMAND_BUFFERS 2	// number of command buffers / render semaphores / framebuffer sets
 
+#ifdef USE_VULKAN_RT
+void vk_rt_frame_event( refFrameEvent_t event, int64_t microseconds );
+#endif
+
 #define USE_REVERSED_DEPTH
 
 //#define USE_UPLOAD_QUEUE
@@ -199,6 +203,7 @@ typedef struct {
 	int line_width;
 	int fog_stage; // off, fog-in / fog-out
 	int depth_fade;
+	qboolean depth_only; // depth-only pass (CSM casters / primary RT coverage): no colour writes
 	int abs_light;
 	int allow_discard;
 	int acff; // none, rgb, rgba, alpha
@@ -340,6 +345,25 @@ void vk_create_post_process_pipeline( int program_index, uint32_t width, uint32_
 void vk_create_pipelines( void );
 void vk_warm_pipelines( qboolean include_screenmap );
 
+#ifdef USE_VULKAN_RT
+struct shader_s;
+qboolean vk_rt_primary_view_eligible( void );
+qboolean vk_rt_tracing( void );
+qboolean vk_rt_trace_frame( void );
+void vk_rt_lightinfo_f( void );
+void vk_rt_pick_f( void );
+void vk_rt_invalidate( const char *reason );
+void vk_rt_invalidate_shader( const struct shader_s *shader );
+// Which pass draws a surface while the path tracer owns the primary view
+typedef enum {
+	RT_SURFACE_RASTER,		// the overlay pass, after the trace
+	RT_SURFACE_TRACED,		// the base pass for depth; the trace replaces its colour
+	RT_SURFACE_BASE_RASTER,	// the base pass, and the raster colour is kept (sky, portals)
+	RT_SURFACE_TRACED_FOGGED	// traced, and the overlay pass adds its fog pass
+} rtSurfaceOwner_t;
+rtSurfaceOwner_t vk_rt_surface_owner( int entityNum, const struct shader_s *shader, int fogNum, int surfaceType );
+#endif
+
 //
 // Rendering setup.
 //
@@ -394,7 +418,7 @@ void vk_bind_lighting( int stage, int bundle );
 void vk_draw_geometry( Vk_Depth_Range depth_range, qboolean indexed );
 void vk_draw_dot( uint32_t storage_offset );
 
-void vk_read_pixels( byte *buffer, uint32_t x, uint32_t y, uint32_t width, uint32_t height ); // screenshots
+qboolean vk_read_pixels( byte *buffer, uint32_t x, uint32_t y, uint32_t width, uint32_t height ); // screenshots: false when not read
 qboolean vk_capture_cubemap_face( uint32_t faceIndex, uint32_t faceSize );
 qboolean vk_read_cubemap_face( byte *buffer, uint32_t faceIndex, uint32_t faceSize );
 void vk_release_cubemap_capture( void );
@@ -424,6 +448,7 @@ void vk_update_post_process_pipelines( void );
 
 const char *vk_format_string( VkFormat format );
 const char *vk_color_space_string( VkColorSpaceKHR colorSpace );
+qboolean vk_scene_linear_enabled( void );
 
 #ifdef USE_VBO
 typedef struct vbo_record_stats_s {
@@ -466,7 +491,7 @@ typedef struct vk_tess_s {
 
 	VkBuffer vertex_buffer;
 	byte *vertex_buffer_ptr; // pointer to mapped vertex buffer
-	uint32_t vertex_buffer_offset; // VkDeviceSize
+	VkDeviceSize vertex_buffer_offset;
 
 	VkDescriptorSet uniform_descriptor;
 	uint32_t		uniform_read_offset;
@@ -497,6 +522,45 @@ typedef struct vk_upload_context_s {
 	qboolean submitted;
 } vk_upload_context_t;
 
+typedef struct {
+	qboolean swapchain;
+	qboolean memoryRequirements2;
+	qboolean dedicatedAllocation;
+	qboolean debugMarkers;
+	qboolean descriptorIndexing;
+	qboolean bufferDeviceAddress;
+	qboolean timelineSemaphore;
+	qboolean vulkanMemoryModel;
+	qboolean deferredHostOperations;
+	qboolean accelerationStructure;
+	qboolean rayQuery;
+	qboolean rayTracingPipeline;
+	int requestedRtMode;
+	int activeRtMode;
+	int rtBackend;		// how path tracing traces (vkRtBackend_t in vk.c)
+} vkCapabilityTable_t;
+
+#ifdef USE_VULKAN_RT
+typedef struct {
+	VkBuffer buffer;
+	VkDeviceMemory memory;
+	/* Vulkan may round the allocation up for alignment. That padding is not
+	 * part of the logical buffer range and must never be used as capacity. */
+	VkDeviceSize capacity;
+	VkDeviceSize allocationSize;
+	VkDeviceAddress address;
+} vkRtBuffer_t;
+
+typedef struct {
+	VkAccelerationStructureKHR handle;
+	vkRtBuffer_t storage;
+	VkDeviceAddress deviceAddress;
+	VkDeviceSize size;
+	qboolean valid;
+	qboolean compacted;
+} vkRtAccelerationStructure_t;
+#endif
+
 
 // Vk_Instance contains engine-specific vulkan resources that persist entire renderer lifetime.
 // This structure is initialized/deinitialized by vk_initialize/vk_shutdown functions correspondingly.
@@ -506,8 +570,11 @@ typedef struct {
 	VkSurfaceFormatKHR present_format;
 
 	uint32_t queue_family_index;
+	uint32_t queue_family_queue_count;
 	VkDevice device;
 	VkQueue queue;
+	VkQueue async_queue;
+	qboolean async_queue_available;
 
 	VkSwapchainKHR swapchain;
 	uint32_t swapchain_image_count;
@@ -777,6 +844,22 @@ typedef struct {
 		VkShaderModule liquid_fs;
 		VkShaderModule liquid_vs;
 		VkShaderModule liquid_copy_fs;
+
+#ifdef USE_VULKAN_RT
+		VkShaderModule rt_rgen;
+		VkShaderModule rt_rmiss;
+		VkShaderModule rt_rmiss_shadow;
+		VkShaderModule rt_rchit;
+		VkShaderModule rt_rahit;
+		VkShaderModule rt_trace;	// the compute backend's trace
+		VkShaderModule rt_rmiss_filter;	// filter rays (alphashadow, lightfilter)
+		VkShaderModule rt_rahit_filter;
+		VkShaderModule rt_rahit_shadow;
+		VkShaderModule rt_composite;
+		VkShaderModule rt_tonemap;		// the traced view's tone mapper, before the composite
+		VkShaderModule rt_denoise_temporal;
+		VkShaderModule rt_denoise_atrous;
+#endif
 	} modules;
 
 	VkPipelineCache pipelineCache;
@@ -860,6 +943,28 @@ typedef struct {
 	VkPipeline world_outline_pipeline;
 	VkPipeline global_fog_pipeline;
 
+#ifdef USE_VULKAN_RT
+	// the path tracer's device state; its scene, pipelines and images are
+	// rt/rt_backend.c's
+	struct {
+		qboolean initialized;
+		qboolean dispatchValid;		// this frame's primary view was traced
+		uint32_t lastFrameBuilt;
+		float gpu_timestamp_period_ns;
+
+		VkPhysicalDeviceRayTracingPipelinePropertiesKHR rt_pipeline_props;
+		VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props;
+
+		struct {
+			uint64_t dispatch_count;
+			uint64_t skipped_dispatches;
+			uint64_t async_overlap_submits;
+			uint64_t texture_stream_flushes;
+			uint64_t texture_stream_bytes;
+		} stats;
+	} rt;
+#endif
+
 	uint32_t frame_count;
 	qboolean active;
 	qboolean wideLines;
@@ -879,6 +984,7 @@ typedef struct {
 	rendererDisplayOutput_t displayOutput;
 	rendererOutputRequest_t outputRequest;
 	rendererOutputBackend_t outputBackend;
+	vkCapabilityTable_t caps;
 	qboolean synchronization2;
 	qboolean dynamicRendering;
 	qboolean depthStencilResolve;

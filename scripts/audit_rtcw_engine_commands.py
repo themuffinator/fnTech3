@@ -15,7 +15,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ROOT / 'docs/fntech3/rtcw-engine-commands.json'
 SCOPES = ('client', 'server', 'qcommon', 'renderer', 'rendererglx',
-          'renderervk', 'rendererrtx', 'win32', 'unix', 'sdl', 'macosx')
+          'renderervk', 'win32', 'unix', 'sdl', 'macosx')
 TOKENS = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*.*?\*/|//[^\n]*', re.S)
 DIRECT = re.compile(r'\bCmd_AddCommand\s*\(\s*"([^"\n]+)"\s*,\s*([A-Za-z_]\w*)')
 TABLE = re.compile(r'\{\s*"([^"\n]+)"\s*,\s*([A-Za-z_]\w*)')

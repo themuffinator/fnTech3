@@ -1,4 +1,4 @@
-"""Execute the path tracer's choice of a map's sun (code/rendererrtx/rt).
+"""Execute the path tracer's choice of a map's sun (code/renderervk/rt).
 
 id's q3map lights a map with the q3map_sun of the first draw surface whose
 shader is sky, its colour scaled to unit length; q3map2 with the first shader
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def harness():
-    lights = (ROOT / "code/rendererrtx/rt/rt_lights.c").read_text(encoding="utf-8")
-    material = (ROOT / "code/rendererrtx/rt/rt_material.c").read_text(encoding="utf-8")
+    lights = (ROOT / "code/renderervk/rt/rt_lights.c").read_text(encoding="utf-8")
+    material = (ROOT / "code/renderervk/rt/rt_material.c").read_text(encoding="utf-8")
     math = (ROOT / "code/qcommon/q_math.c").read_text(encoding="utf-8")
     shared = (ROOT / "code/qcommon/q_shared.c").read_text(encoding="utf-8")
     source = r'''
@@ -58,6 +58,7 @@ static struct {
     vec3_t skyLight;
     int skyLightIterations;
 } s_rtLights;
+static const shader_t *RT_ResolveShader( const shader_t *shader ) { return shader; }
 '''
     source += function(math, "vec_t VectorNormalize2( const vec3_t v, vec3_t out)")
     source += function(shared, "int Q_stricmpn( const char *s1, const char *s2, int n ) {")

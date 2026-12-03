@@ -225,7 +225,7 @@ class PublicationTests(unittest.TestCase):
 class ShippedLightTests(unittest.TestCase):
     """The shipped files, against their record and what every renderer's parser accepts."""
 
-    # rendererrtx/tr_bsp.c STATIC_MAP_LIGHTS_SIDECAR_MAX_BYTES and _MAX_TOKENS
+    # renderervk/tr_bsp.c STATIC_MAP_LIGHTS_SIDECAR_MAX_BYTES and _MAX_TOKENS
     MAX_BYTES = 256 * 1024
     MAX_TOKENS = 65536
 

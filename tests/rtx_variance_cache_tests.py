@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class RtxVarianceCacheTests(unittest.TestCase):
     def test_halo_partial_groups_and_both_ping_pong_images(self):
-        shader = (ROOT / 'code/rendererrtx/shaders/rt_denoise_atrous.comp').read_text()
+        shader = (ROOT / 'code/renderervk/shaders/rt_denoise_atrous.comp').read_text()
         cache = function(shader, 'void cache_variance(')
         blur = function(shader, 'vec3 blurred_variance(')
         declarations = shader[shader.index('const int RT_VARIANCE_TILE'):shader.index('void cache_variance(')]
@@ -34,13 +34,20 @@ struct ivec2 {
 ivec2 operator+(ivec2 a,ivec2 b) {return {a.x+b.x,a.y+b.y};}
 ivec2 operator-(ivec2 a,ivec2 b) {return {a.x-b.x,a.y-b.y};}
 ivec2 operator*(ivec2 a,int b) {return {a.x*b,a.y*b};}
+struct bvec3 { bool x,y,z; };
 struct vec3 {
     float x,y,z;
     explicit vec3(float v=0):x(v),y(v),z(v){}
     vec3(float a,float b,float c):x(a),y(b),z(c){}
+    explicit vec3(bvec3 b):x(b.x?1.0f:0.0f),y(b.y?1.0f:0.0f),z(b.z?1.0f:0.0f){}
     vec3 &operator+=(vec3 b) {x+=b.x;y+=b.y;z+=b.z;return *this;}
 };
+bvec3 greaterThanEqual(vec3 a,vec3 b) {return {a.x>=b.x,a.y>=b.y,a.z>=b.z};}
+vec3 max(vec3 a,vec3 b) {return {max(a.x,b.x),max(a.y,b.y),max(a.z,b.z)};}
 vec3 operator*(vec3 a,float b) {return {a.x*b,a.y*b,a.z*b};}
+vec3 operator*(float a,vec3 b) {return {a*b.x,a*b.y,a*b.z};}
+vec3 operator*(vec3 a,vec3 b) {return {a.x*b.x,a.y*b.y,a.z*b.z};}
+vec3 operator/(vec3 a,vec3 b) {return {a.x/b.x,a.y/b.y,a.z/b.z};}
 vec3 operator/(vec3 a,double b) {return {float(a.x/b),float(a.y/b),float(a.z/b)};}
 struct Pixel {float a;};
 ivec2 size,gl_WorkGroupID,gl_LocalInvocationID;
@@ -97,7 +104,7 @@ int main() {
         compile_run(self, source)
 
     def test_every_invocation_reaches_the_shared_memory_barrier(self):
-        shader = (ROOT / 'code/rendererrtx/shaders/rt_denoise_atrous.comp').read_text()
+        shader = (ROOT / 'code/renderervk/shaders/rt_denoise_atrous.comp').read_text()
         main = function(shader, 'void main(')
         prefix = main[:main.index('cache_variance(src);')]
         self.assertNotIn('return', prefix)

@@ -110,7 +110,7 @@ jobs:
             -Dcurl-dlopen=false \
             -Dsdl=disabled \
             -Drenderer-dlopen=true \
-            -Drenderers=glx,vk,rtx \
+            -Drenderers=glx,vk \
             -Drenderer-default=glx \
             -Daudio-tests=true \
             -Dglx-tests=true \
@@ -160,7 +160,7 @@ jobs:
 
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSINSTALL=%%i
           call "%VSINSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x86 -host_arch=x64 || exit /b
-          meson setup meson\build-x86 --buildtype=release --wrap-mode=forcefallback --prefix "%CD%\bin" -Db_vscrt=static_from_buildtype -Dzlib:default_library=static -Dcurl=enabled -Dcurl-dlopen=false -Dsdl=disabled -Drenderer-dlopen=true -Drenderers=glx,vk,rtx -Drenderer-default=glx -Daudio-tests=true -Dglx-tests=true -Dlibjpeg-turbo:simd=disabled || exit /b
+          meson setup meson\build-x86 --buildtype=release --wrap-mode=forcefallback --prefix "%CD%\bin" -Db_vscrt=static_from_buildtype -Dzlib:default_library=static -Dcurl=enabled -Dcurl-dlopen=false -Dsdl=disabled -Drenderer-dlopen=true -Drenderers=glx,vk -Drenderer-default=glx -Daudio-tests=true -Dglx-tests=true -Dlibjpeg-turbo:simd=disabled || exit /b
           meson compile -C meson\build-x86 || exit /b
           meson install -C meson\build-x86 --no-rebuild --skip-subprojects || exit /b
 
@@ -260,7 +260,7 @@ jobs:
             -Dogg-vorbis=false \
             -Drenderer-dlopen=true \
             -Drenderer-default=glx \
-            -Drenderers=glx,vk,rtx \
+            -Drenderers=glx,vk \
             -Dsdl=disabled
           meson compile -C .tmp/meson-linux-release-tests
 
@@ -295,7 +295,7 @@ jobs:
 
       - name: Build
         run: |
-          make install -j$(nproc) ARCH=x86 COMPILE_ARCH=x86 CC=gcc DESTDIR=bin USE_SDL=0 USE_RENDERER_DLOPEN=1 USE_GLX=1 USE_VK=1 USE_RTX=1
+          make install -j$(nproc) ARCH=x86 COMPILE_ARCH=x86 CC=gcc DESTDIR=bin USE_SDL=0 USE_RENDERER_DLOPEN=1 USE_GLX=1 USE_VK=1 USE_VULKAN_RT=1
 
       - name: Check glibc baseline
         run: python3 scripts/check_elf_glibc.py --max-glibc "$FNQL_LINUX_GLIBC_MAX" --require-elf bin

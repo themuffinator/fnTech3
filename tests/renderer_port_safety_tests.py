@@ -50,7 +50,7 @@ class RendererPortSafetyTests(unittest.TestCase):
         self.assertIn("strtod", helper)
         self.assertIn("R_LevelshotFloatIsFinite", helper)
 
-        for renderer in ("renderer", "renderervk", "rendererrtx"):
+        for renderer in ("renderer", "renderervk"):
             source = read(f"code/{renderer}/tr_init.c")
             levelshot = source[source.index("void RB_TakeLevelShot") : source.index("static void R_ScheduleLevelShot")]
             self.assertIn('renderercommon/tr_levelshot.h"', source)

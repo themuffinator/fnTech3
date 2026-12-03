@@ -7,7 +7,7 @@ import rtcw_light_tests as lights
 import rtcw_player_interaction_tests as compile_tests
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 NUMERIC = r'''
 #include "tests/q3_ihv_model_light_cases.hpp"

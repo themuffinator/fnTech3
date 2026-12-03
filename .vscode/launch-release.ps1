@@ -3,7 +3,7 @@ param(
 	[ValidateSet('Win32')]
 	[string]$Platform = 'Win32',
 
-	[ValidateSet('glx', 'vk', 'rtx')]
+	[ValidateSet('glx', 'vk')]
 	[string]$Renderer = 'glx',
 
 	[ValidateSet('client', 'dedicated')]

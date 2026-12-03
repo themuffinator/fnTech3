@@ -169,7 +169,7 @@ int main() {
     def test_sprite_geometry_preserves_scale_and_motion(self):
         sprite = function((ROOT / 'code/renderer/tr_alice.c').read_text(),
                           'void RB_SurfaceAliceSprite(')
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             self.assertEqual(sprite, function((ROOT / 'code' / renderer / 'tr_alice.c').read_text(),
                                              'void RB_SurfaceAliceSprite('))
         self.run_fixture(r'''
@@ -221,7 +221,7 @@ int main() {
 ''')
 
     def test_all_renderers_share_sprite_sort_and_preserve_zero_scale(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             main = (ROOT / 'code' / renderer / 'tr_main.c').read_text()
             self.assertIn('#include "../renderercommon/tr_alice_sprite_sort.h"', main)
             self.assertIn('R_RadixSort( drawSurfs, numDrawSurfs );\n'

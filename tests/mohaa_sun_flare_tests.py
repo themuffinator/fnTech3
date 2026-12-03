@@ -13,7 +13,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('code/renderer/tr_alice.c', 'code/renderervk/tr_alice.c', 'code/rendererrtx/tr_alice.c')
+RENDERERS = ('code/renderer/tr_alice.c', 'code/renderervk/tr_alice.c')
 
 
 def function(source, signature):
@@ -163,14 +163,14 @@ int main() {
             self.assertIn('trace.surfaceFlags & SURF_SKY', draw)
             self.assertIn('return ri.gameId == COM_GAME_MOHAA ? "global/lensflaredefs.txt" : "scripts/lensflare2.txt";',
                           text)
-        for path in ('code/renderer/tr_bsp.c', 'code/renderervk/tr_bsp.c', 'code/rendererrtx/tr_bsp.c'):
+        for path in ('code/renderer/tr_bsp.c', 'code/renderervk/tr_bsp.c'):
             bsp = (ROOT / path).read_text()
             self.assertIn('if ( ri.gameId == COM_GAME_MOHAA && R_MOHAASunKey( keyname, value ) ) {', bsp)
             self.assertIn('R_MOHAABeginSunKeys();', bsp)
             self.assertIn('R_MOHAAEndSunKeys();', bsp)
 
     def test_a_light_flares_for_its_lens_flare_or_additive_type(self):
-        for path in ('code/renderer/tr_scene.c', 'code/renderervk/tr_scene.c', 'code/rendererrtx/tr_scene.c'):
+        for path in ('code/renderer/tr_scene.c', 'code/renderervk/tr_scene.c'):
             scene = (ROOT / path).read_text()
             self.assertIn('dl->aliceFlare = ri.gameId == COM_GAME_MOHAA ? ( ( type & 5 ) ? 1 : 0 ) : type & 3;', scene)
         cgame = (ROOT / 'code/client/cl_mohaa_cgame.cpp').read_text()

@@ -245,7 +245,7 @@ class Q3FovProfileTests(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_all_renderers_apply_the_same_policy_and_q3_ui_opts_out(self) -> None:
-        for backend in ("renderer", "renderervk", "rendererrtx"):
+        for backend in ("renderer", "renderervk"):
             source = (ROOT / "code" / backend / "tr_scene.c").read_text(encoding="utf-8")
             self.assertIn('#include "../renderercommon/tr_q3_fov.h"', source)
             self.assertIn("R_ApplyProfileFovCorrection( fd, &tr.refdef.fov_x, &tr.refdef.fov_y );", source)

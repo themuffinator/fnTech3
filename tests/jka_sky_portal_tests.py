@@ -25,7 +25,7 @@ from compiler_support import compiler_target_args
 from rtcw_server_world_tests import function
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 HOOK = "\t// Jedi Academy's sky portal: once its scene has been drawn in this"
 MEDIUM = "\t// Jedi Academy's, Enemy Territory's and RTCW's sky portals are part of"
 
@@ -122,7 +122,7 @@ def scene_source(renderer):
     hook = block(scene, HOOK)
     medium = block(scene, MEDIUM)
     portal_scene = ''
-    if renderer == 'rendererrtx':
+    if renderer == 'renderervk':
         expression = re.search(r'tr\.refdef\.skyboxPortalScene = (.*?);\n', scene, re.S)[1]
         portal_scene = 'tr.refdef.skyboxPortalScene = ' + expression + ';'
     return r'''
@@ -241,7 +241,7 @@ class JKASkyPortalTests(unittest.TestCase):
     def test_each_renderer_leaves_the_sky_to_the_portal(self):
         for renderer in RENDERERS:
             with self.subTest(renderer=renderer):
-                definitions = ('-DRTX_SCENE',) if renderer == 'rendererrtx' else ()
+                definitions = ('-DRTX_SCENE',) if renderer == 'renderervk' else ()
                 self.assertIn('sky portal scene: ok',
                               self.compile_run(scene_source(renderer), f'scene-{renderer}', definitions))
 

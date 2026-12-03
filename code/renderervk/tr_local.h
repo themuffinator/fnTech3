@@ -152,6 +152,8 @@ typedef struct dlight_s {
 	// a radius of 0 for every other light
 	float	ritualRadius;
 	vec3_t	ritualColor;
+	qboolean castsRtShadows;	// RT visibility policy; raster lighting remains unchanged
+	unsigned int sourceFlags;	// DLIGHT_SOURCE_* provenance; sources may participate in multiple paths
 #ifdef USE_PMLIGHT
 	struct litSurf_s	*head;
 	struct litSurf_s	*tail;
@@ -179,6 +181,10 @@ typedef struct {
 	dlight_t cullLight;
 	qboolean overflow;
 } dlightShadowCasterContext_t;
+
+#define DLIGHT_SOURCE_GAME		0x00000001u
+#define DLIGHT_SOURCE_STATIC		0x00000002u
+#define DLIGHT_SOURCE_SURFACE	0x00000004u
 
 #ifdef USE_PMLIGHT
 typedef struct {
@@ -573,6 +579,10 @@ typedef struct {
 	// Raven: the stage's surface-sprite record (tr_jedi_sprite.h)
 	jediSurfaceSprite_t	jediSprite;
 
+	// the material words this stage read (tr_shader.c rtStageWords), its
+	// entry plus one; 0 for none
+	int				rtMaterialWords;
+
 } shaderStage_t;
 
 struct shaderCommands_s;
@@ -609,6 +619,20 @@ typedef struct {
 	q3IHVFogParms_t ihv;
 	int		q3testType;	// Q3Test fogParms' fifth value: the visible face
 } fogParms_t;
+
+#define RT_COMPILED_ALPHASHADOW	1
+#define RT_COMPILED_LIGHTFILTER	2
+
+// a shader's material map, by its channels (the path tracer's
+// RtMaterial.maps.z; renderercommon/tr_material_words.h R_PBR_MAP_*)
+#define RT_MATERIAL_MAP_NONE		0
+#define RT_MATERIAL_MAP_SPECGLOSS	1	// specular colour, gloss in alpha
+#define RT_MATERIAL_MAP_RMO			2	// roughness, metalness, occlusion
+#define RT_MATERIAL_MAP_ORM			3	// occlusion, roughness, metalness
+#define RT_MATERIAL_MAP_RMOS		4	// roughness, metalness, occlusion, specular
+#define RT_MATERIAL_MAP_MOXR		5	// metalness, occlusion, unused, roughness
+#define RT_MATERIAL_MAP_MOSR		6	// metalness, occlusion, specular, roughness
+#define RT_MATERIAL_MAP_ORMS		7	// occlusion, roughness, metalness, specular
 
 typedef struct shader_s {
 	qboolean ihvModelLightmap; // Native model sampling, before stage collapse
@@ -647,6 +671,9 @@ typedef struct shader_s {
 	qboolean	surfaceLightValid;
 	float		surfaceLight;
 	float		surfaceLightSubdivide;
+	qboolean	rtBacksplashValid;		// q3map_backsplash <percent> <distance>
+	float		rtBacksplashFraction;
+	float		rtBacksplashDistance;
 	qboolean	surfaceLightColorValid;
 	vec3_t		surfaceLightColor;
 	qboolean	surfaceLightImageColorValid;
@@ -693,6 +720,50 @@ typedef struct shader_s {
 
 	int			numUnfoggedPasses;
 	shaderStage_t	*stages[MAX_SHADER_STAGES];
+
+	// The active stages before multitexture folding, for the path tracer's
+	// GPU stage programs (rt/rt_stage_source.h)
+	int			rtNumStages;
+	struct rtStageSource_s *rtStages;
+	// q3map's surface-light colour: q3map_lightRGB, else the normalised
+	// average of q3map_lightImage, qer_editorimage or the shader-named image
+	qboolean	rtEmitColorValid;
+	vec3_t		rtEmitColor;
+	// q3map_sun as written, whatever the shader's skyparms: the path tracer
+	// picks the map's sun as its compiler did (rt/rt_lights.c)
+	qboolean	rtSunValid;
+	vec3_t		rtSunColor;				// scaled so its largest component is 1
+	vec3_t		rtSunDirection;			// toward the sun
+	float		rtSunIntensity;
+	float		rtSunDeviance;			// q3map_sunExt: degrees; one sample
+	int			rtSunSamples;			// keeps the sun's direction
+	qboolean	rtSunExtended;			// written as q3map_sunExt, which only q3map2 reads
+	// q3map2's q3map_skyLight: a dome of suns lighting the map where it sees
+	// the sky (rt/rt_lights.c), in the surface-light colour
+	float		rtSkyLightValue;
+	int			rtSkyLightIterations;
+	// the loaded map's BSP marks it sky (surfaceparm sky as its compiler saw
+	// the shader), though a later script may have dropped the parm
+	qboolean	rtCompiledSky;
+	// ... translucent (surfaceparm trans), and alphashadow or lightfilter:
+	// the map compiler's lights passed through it, or through it filtered
+	qboolean	rtCompiledTranslucent;
+	int			rtCompiledFilter;		// RT_COMPILED_ALPHASHADOW | RT_COMPILED_LIGHTFILTER
+	// material maps of the rtStages entry rtMaterialStage, which only the
+	// path tracer samples: its material words' or a texture pack's companion
+	// images (tr_shader.c R_RtFindMaterialMaps)
+	image_t		*rtNormalMap;
+	qboolean	rtNormalHeight;			// the normal map's alpha is its height
+	image_t		*rtMaterialMap;
+	int			rtMaterialMapType;		// RT_MATERIAL_MAP_*
+	image_t		*rtEmissiveMap;			// the light the surface gives off
+	float		rtPbrScale[4];			// the material map's channel scales
+	float		rtNormalScale[4];		// normal x and y, parallax depth and bias
+	int			rtMaterialStage;
+	// the image the map compilers filtered light with at an alphashadow or
+	// lightfilter surface, or none found (tr_shader.c R_RtFindLightImage)
+	image_t		*rtLightImage;
+	qboolean	rtLightImageMissing;
 
 #ifdef USE_PMLIGHT
 	int			lightingStage;
@@ -787,6 +858,10 @@ typedef struct {
 	char		text[MAX_RENDER_STRINGS][MAX_RENDER_STRING_LENGTH];
 	rtcwRenderView_t rtcw;
 	aliceRenderView_t alice;
+	// RTCW's, Enemy Territory's and Jedi Academy's portal sky: a scene
+	// their client games draw before the view it is seen from (their
+	// RDF_SKYBOXPORTAL)
+	qboolean	skyboxPortalScene;
 	fnRTCWFogFrame_t rtcwFog;
 	int numRTCWCoronas;
 	fnRTCWCorona_t rtcwCoronas[FN_RTCW_MAX_CORONAS];
@@ -834,6 +909,7 @@ typedef struct image_s {
 	imageColorSpace_t colorSpace;
 	qboolean	srgbDecode;
 	int			frameUsed;			// for texture usage in frame statistics
+	int			index;				// index into tr.images[] for O(1) RT lookup
 
 #ifdef USE_VULKAN
 	int			internalFormat;
@@ -1142,7 +1218,8 @@ typedef struct {
 
 typedef enum {
 	SURFACE_LIGHT_PROXY_POINT,
-	SURFACE_LIGHT_PROXY_SPOT
+	SURFACE_LIGHT_PROXY_SPOT,
+	SURFACE_LIGHT_PROXY_LINEAR
 } surfaceLightProxyProjection_t;
 
 typedef struct {
@@ -1170,6 +1247,7 @@ typedef struct {
 	int			sourceSurfaces;
 	int			pointProjectionCount;
 	int			spotProjectionCount;
+	int			linearProjectionCount;
 	int			subdividedSurfaces;
 	int			subdivisionProxies;
 	int			spatialized;
@@ -1867,6 +1945,8 @@ typedef struct {
 	int			mohaaNumDecals;			// the surfaces by tr_mohaa_world.c
 	int			mohaaFirstTerrain;		// and its terrain, a surface a patch in the
 	int			mohaaNumTerrain;		// map's order
+	int			mohaaFirstBuiltSurface; // appended terrain, static scenery and decals,
+	int			mohaaNumBuiltSurfaces;	// outside model zero's original surface range
 
 	int			numAdvertisements;
 	qlAdvertisement_t	*advertisements;
@@ -2464,6 +2544,7 @@ extern cvar_t	*r_neatsky;				// nomip and nopicmip for skyboxes, cnq3 like look
 extern cvar_t	*r_drawSun;				// controls drawing of sun quad
 extern cvar_t	*r_dynamiclight;		// dynamic lights enabled/disabled
 extern cvar_t	*r_depthFade;			// soft-particle depth fade enabled/disabled
+extern cvar_t	*r_fogMode;				// 0 - legacy lookup, 1 - analytic
 extern cvar_t	*r_globalFog;			// opt-in per-map screen-space global fog
 extern cvar_t	*r_globalFogStrength;	// global fog opacity multiplier
 extern cvar_t	*r_celShading;			// cel shading enabled/disabled on model entities
@@ -2676,6 +2757,58 @@ extern	cvar_t	*r_simpleMipMaps;
 extern	cvar_t	*r_showImages;
 extern	cvar_t	*r_defaultImage;
 extern	cvar_t	*r_debugSort;
+extern	cvar_t	*r_vk_debug_framegraph;
+extern	cvar_t	*r_vk_debug_lifetime;
+extern	cvar_t	*r_vk_debug_markers;
+extern	cvar_t	*r_vk_debug_validation;
+#ifdef USE_VULKAN_RT
+extern	cvar_t	*r_rt_caps_report;
+extern	cvar_t	*r_rt_mode;
+extern	cvar_t	*r_rt_require;
+extern	cvar_t	*r_rt_backend;
+extern	cvar_t	*r_rt_debug_visualizer;
+extern	cvar_t	*r_rt_debug_light;
+extern	cvar_t	*r_rt_debug_light_mode;
+extern	cvar_t	*r_rt_debug_as_stats;
+extern	cvar_t	*r_rt_perf_timing;
+extern	cvar_t	*r_rt_perf_interval;
+extern	cvar_t	*r_rt_async_overlap;
+extern	cvar_t	*r_rt_texture_stream_budget_mb;
+extern	cvar_t	*r_rt_ui_passthrough;
+extern	cvar_t	*r_rt_iqm_skinning;
+extern	cvar_t	*r_rt_emissive_scale;
+extern	cvar_t	*r_rt_emissive_light;
+extern	cvar_t	*r_rt_animated_lights;
+extern	cvar_t	*r_rt_camera;
+extern	cvar_t	*r_rt_exposure;
+extern	cvar_t	*r_rt_exposure_bias;
+extern	cvar_t	*r_rt_exposure_speed;
+extern	cvar_t	*r_rt_tonemap_range;
+extern	cvar_t	*r_rt_tonemap_curve;
+extern	cvar_t	*r_rt_checkerboard;
+extern	cvar_t	*r_rt_indirect_divisor;
+extern	cvar_t	*r_rt_frame_budget_ms;
+extern	cvar_t	*r_rt_low_latency;
+extern	cvar_t	*r_rt_device_local;
+extern	cvar_t	*r_rt_light_reuse;
+extern	cvar_t	*r_rt_test_caster;
+extern	cvar_t	*r_rt_test_fail_trace;
+extern	cvar_t	*r_rt_lighting;
+extern	cvar_t	*r_rt_bounces;
+extern	cvar_t	*r_rt_patch_shadows;
+extern	cvar_t	*r_rt_material_maps;
+extern	cvar_t	*r_rt_liquids;
+extern	cvar_t	*r_rt_accumulate;
+extern	cvar_t	*r_rt_specular;
+extern	cvar_t	*r_rt_mis;
+extern	cvar_t	*r_rt_parallax;
+extern	cvar_t	*r_rt_dlight_scale;
+extern	cvar_t	*r_rt_denoise;
+extern	cvar_t	*r_rt_denoise_iterations;
+extern	cvar_t	*r_rt_indirect_strength;
+extern	cvar_t	*r_rt_sky_intensity;
+extern	cvar_t	*r_rt_sun_intensity;
+#endif
 
 extern	cvar_t	*r_printShaders;
 
@@ -2694,11 +2827,25 @@ qboolean R_LoadAliceSprite( model_t *mod, const char *name );
 void R_AliceModelBounds( const model_t *mod, vec3_t mins, vec3_t maxs );
 void R_AddAliceTikiSurfaces( trRefEntity_t *ent, dlightShadowCasterContext_t *casterContext );
 void RB_SurfaceAliceTiki( void *data );
+#ifdef USE_VULKAN_RT
+const shader_t *R_AliceSurfaceShader( const trRefEntity_t *ent, const aliceSurface_t *surface, int surfaceIndex );
+qboolean R_AliceTikiTessellateTraceSurface( const trRefEntity_t *ent, const aliceSurface_t *surface,
+	vec4_t *xyz, vec4_t *normal, vec2_t *st, glIndex_t *indexes, int maxVerts, int maxIndexes,
+	int *outVerts, int *outIndexes );
+#endif
 // Medal of Honor's TIKI models (tr_mohaa.c).
 qhandle_t RE_RegisterMOHAATiki( const char *name, const void *tiki );
 void R_MOHAAModelBounds( const model_t *mod, vec3_t mins, vec3_t maxs );
 void R_AddMOHAATikiSurfaces( trRefEntity_t *ent, dlightShadowCasterContext_t *casterContext );
 void RB_SurfaceMOHAATiki( void *data );
+// ... and as the path tracer carries them (renderercommon/tr_mohaa_ray_geometry.h)
+shader_t *R_MOHAASurfaceShader( const trRefEntity_t *ent, const mohaaSurface_t *surface, shader_t **second,
+	shader_t **pass );
+qboolean R_MOHAATraceable( const trRefEntity_t *ent, const model_t *mod );
+qboolean R_MOHAAViewInside( const trRefEntity_t *ent, const model_t *mod, const vec3_t point );
+const float *R_MOHAATracePose( const trRefEntity_t *ent, const model_t *mod );
+int R_MOHAASkinTraceSurface( const trRefEntity_t *ent, const float *bones, const mohaaSurface_t *surface,
+	vec4_t *xyz, vec4_t *normal, vec2_t *st, unsigned int *indexes, int maxVerts, int maxIndexes, int *numIndexes );
 void RB_SurfaceAliceSprite( void );
 int RE_GetAliceTikiHandle( qhandle_t handle );
 void RE_GetShaderImageSize( qhandle_t handle, int *width, int *height );
@@ -2883,6 +3030,8 @@ const void *RB_TakeVideoFrameCmd( const void *data );
 
 float R_ClampDenorm( float v );
 qboolean R_ImageAverageColor( const char *name, vec3_t color );
+qboolean R_ImageSums( const char *name, const float scale[3], float ( *weight )( float r, float g, float b ),
+	float rgba[4], float weighted[3] );
 byte	*R_LoadImagePixels( const char *name, int *width, int *height );
 
 //
@@ -2971,6 +3120,8 @@ typedef struct shaderCommands_s
 
 #ifdef USE_VULKAN
 	Vk_Depth_Range depthRange;
+	qboolean	rtFogOnly;	// the path tracer drew this batch; draw only its fog
+	qboolean	rtDepthOnly;	// primary RT coverage; retain alpha-tested depth
 #endif
 
 	// info extracted from current shader
@@ -3444,10 +3595,10 @@ extern	backEndData_t	*backEndData;
 extern	qboolean rb_allowScreenshotWatermark;
 
 void RB_ExecuteRenderCommands( const void *data );
-void RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *fileName );
-void RB_TakeScreenshot( int x, int y, int width, int height, const char *fileName );
-void RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char *fileName );
-void RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *fileName, int clipboard );
+qboolean RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *fileName );
+qboolean RB_TakeScreenshot( int x, int y, int width, int height, const char *fileName );
+qboolean RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char *fileName );
+qboolean RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *fileName, int clipboard );
 void RB_TakeLevelShot( void );
 void RB_TakeSTVEFThumbnail( void );
 void RB_SaveCubemapScreenshot( byte *rgb, int width, int height, int format,

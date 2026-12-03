@@ -366,7 +366,7 @@ class ClientEditorWiringTests(unittest.TestCase):
     def test_the_overlay_keeps_to_its_share_of_the_render_command_buffer(self):
         # Every renderer drops a command that no longer fits its buffer, so
         # an overlay that filled it would take the panels and the console.
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             local = read(f'code/{renderer}/tr_local.h')
             self.assertRegex(local, r'#define\s+MAX_RENDER_COMMANDS\s+0x80000', renderer)
             self.assertRegex(local, r'typedef struct \{\s*int\s+commandId;\s*shader_t\s+\*shader;\s*float\s+x, y;\s*'

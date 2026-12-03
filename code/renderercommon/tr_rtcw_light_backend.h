@@ -23,11 +23,6 @@ static void RB_RTCWLightPass( const shaderStage_t *stage, int count, const glInd
 	vk_get_pipeline_def( vk.dlight_pipelines[0][tess.shader->cullType][tess.shader->polygonOffset], &definition );
 	definition.state_bits = state;
 	pipeline = vk_find_pipeline_ext( 0, &definition, qfalse );
-#ifdef FNTECH3_RTCW_LIGHT_RTX
-	GL_SelectTexture( 0 );
-	if ( stage ) R_BindAnimatedImage( &stage->bundle[0] );
-	else GL_Bind( tr.dlightImage );
-#else
 	{
 		vk_material_t material;
 		vk_material_init( &material );
@@ -35,7 +30,6 @@ static void RB_RTCWLightPass( const shaderStage_t *stage, int count, const glInd
 			stage ? R_AnimatedImageDescriptor( &stage->bundle[0] ) : R_ImageDescriptor( tr.dlightImage ) );
 		vk_bind_material( &material );
 	}
-#endif
 	vk_bind_pipeline( pipeline );
 	vk_bind_index_ext( count, indexes );
 	vk_bind_geometry( TESS_RGBA0 | TESS_ST0 );

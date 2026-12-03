@@ -41,7 +41,6 @@ CVAR_SOURCE_DIRECTORIES = (
     "code/renderer",
     "code/renderercommon",
     "code/renderervk",
-    "code/rendererrtx",
     "code/sdl",
     "code/win32",
     "code/unix",

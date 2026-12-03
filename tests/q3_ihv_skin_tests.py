@@ -64,15 +64,15 @@ int main() {
 
 class Q3IHVSkinTests(unittest.TestCase):
     def test_all_renderers_select_skin_by_surface_ordinal(self):
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer):
                 interaction.RTCWPlayerInteractionTests.compile_and_run(self, fixture(renderer) + CHECKS)
 
     def test_rtx_ray_material_matches_raster_surface_selection(self):
-        source = fixture('rendererrtx')
+        source = fixture('renderervk')
         source = source.replace('model_t *currentModel; } tr{2, shaderTable, &testModel};',
                                 'model_t *currentModel; int numShaders=12; shader_t *shaders[12]{}; } tr{2, shaderTable, &testModel};')
-        vk = (ROOT / 'code/rendererrtx/vk.c').read_text()
+        vk = (ROOT / 'code/renderervk/rt/rt_vulkan.c').read_text()
         signature = 'static const shader_t *vk_rt_resolve_md3_shader('
         source += function(vk[vk.rindex(signature):], signature)
         interaction.RTCWPlayerInteractionTests.compile_and_run(self, source + RAY_CHECKS)

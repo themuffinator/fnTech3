@@ -21,7 +21,7 @@ class RtxDenoiseGeometryTests(unittest.TestCase):
 #include <cmath>
 #include <initializer_list>
 using std::abs;
-''' + (ROOT / 'code/rendererrtx/shaders/rt_denoise_geometry.glsl').read_text() + r'''
+''' + (ROOT / 'code/renderervk/shaders/rt_denoise_geometry.glsl').read_text() + r'''
 int main() {
     // Perspective depth varies sharply across a flat grazing surface.
     // Every tap on that plane must remain eligible at every filter scale.

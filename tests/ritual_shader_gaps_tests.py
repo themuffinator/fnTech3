@@ -18,7 +18,7 @@ import zipfile
 import model_shader_tests
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 ALICE_ROOT = pathlib.Path(os.environ.get('FNTECH3_ALICE_ROOT', r'E:\Games\Alice'))
 FAKK2_ROOT = pathlib.Path(os.environ.get('FNTECH3_FAKK2_ROOT', str(ROOT / '.tmp' / 'fakk2-install' / 'game')))
 

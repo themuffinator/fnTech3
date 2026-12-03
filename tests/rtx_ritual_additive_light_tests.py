@@ -108,8 +108,8 @@ int main() {
 
 class RtxRitualAdditiveLightTests(unittest.TestCase):
     def test_constants_agree_and_stay_below_the_required_bits(self):
-        common = read("code/rendererrtx/shaders/rt_common.glsl")
-        gpu = read("code/rendererrtx/rt/rt_gpu.h")
+        common = read("code/renderervk/shaders/rt_common.glsl")
+        gpu = read("code/renderervk/rt/rt_gpu.h")
         shift = glsl_constant(common, "RT_LIGHT_REQUIRE_SHIFT")
         self.assertEqual(shift, 16)
         type_mask = int(re.search(r"const uint RT_LIGHT_TYPE_MASK = (0x[0-9A-Fa-f]+)u;", common).group(1), 16)
@@ -124,24 +124,25 @@ class RtxRitualAdditiveLightTests(unittest.TestCase):
         self.assertEqual(len(frame_bits), len(set(frame_bits)), "frame flags overlap")
 
     def test_the_receiver_masks_run_as_the_shader_writes_them(self):
-        common = read("code/rendererrtx/shaders/rt_common.glsl")
+        common = read("code/renderervk/shaders/rt_common.glsl")
         source = ""
         for name in ("RT_LIGHT_POINT", "RT_LIGHT_SPOT", "RT_LIGHT_TRIANGLE", "RT_LIGHT_DLIGHT", "RT_LIGHT_REQUIRE_SHIFT") \
                 + LIGHT_BITS:
             source += f"static const uint32_t {name} = {glsl_constant(common, name)}u;\n"
         rtx_surface_owner_tests.compile_run(self, "#include <stdint.h>\n" + source + CHECKS)
-        lighting = read("code/rendererrtx/shaders/rt_lighting.glsl")
+        lighting = read("code/renderervk/shaders/rt_lighting.glsl")
         evaluate = section(lighting, "bool rt_light_eval(")
         self.assertIn("if (((word & exclude) | (~word & (exclude >> RT_LIGHT_REQUIRE_SHIFT))) != 0u) {\n"
                       "\t\treturn false;", evaluate)
-        direct = section(read("code/rendererrtx/shaders/rt_path.glsl"), "ShadeResult shade_direct(")
+        direct = section(read("code/renderervk/shaders/rt_path.glsl"), "ShadeResult shade_direct(")
         self.assertIn("uint passExclude = !split ? exclude :\n"
                       "\t\t\t(pass == 0u ? exclude | RT_LIGHT_ADDITIVE : exclude | (RT_LIGHT_ADDITIVE << RT_LIGHT_REQUIRE_SHIFT));",
                       direct)
-        self.assertIn("rt_sample_lights(P, N, Ng, candidates, passExclude, baked || pass == 1u, seed, L,", direct)
+        self.assertIn("rt_sample_lights(P, N, Ng, shadowOffset, candidates, passExclude,\n"
+                      "\t\t\tbaked || pass == 1u, seed, L,", direct)
 
     def test_only_an_additive_ritual_light_is_marked(self):
-        backend = read("code/rendererrtx/rt/rt_backend.c")
+        backend = read("code/renderervk/rt/rt_backend.c")
         upload = section(backend, "static qboolean RT_UploadLights( rtFrame_t *frame )")
         # the light side of the raster passes' predicate (RB_RitualAdditiveWorldLight)
         self.assertIn("const qboolean additiveLight = ( dl->additive && dl->ritualRadius > 0.0f ) ? qtrue : qfalse;",
@@ -153,22 +154,22 @@ class RtxRitualAdditiveLightTests(unittest.TestCase):
         self.assertIn("s_rt.numAdditiveLights = additive;", upload)
         # the static lights and RTCW's light materials carry no such bit
         self.assertEqual(upload.count("RT_LIGHT_ADDITIVE"), 1)
-        self.assertNotIn("RT_LIGHT_ADDITIVE", read("code/rendererrtx/rt/rt_lights.c"))
+        self.assertNotIn("RT_LIGHT_ADDITIVE", read("code/renderervk/rt/rt_lights.c"))
         uniforms = section(backend, "static void RT_WriteFrameUniforms(")
         self.assertIn("( s_rt.numAdditiveLights ? RT_FRAME_ADDITIVE_LIGHTS : 0u );", uniforms)
         # only a Ritual client game's light has a Ritual radius
-        scene = read("code/rendererrtx/tr_scene.c")
+        scene = read("code/renderervk/tr_scene.c")
         self.assertIn("dl->ritualRadius = COM_GAME_ID_IS_RITUAL( ri.gameId ) ? intensity : 0.0f;", scene)
         self.assertGreaterEqual(scene.count("dl->ritualRadius = 0.0f;"), 2)
 
     def test_world_and_brush_surfaces_take_it_without_their_reflectance(self):
-        geometry = read("code/rendererrtx/shaders/rt_geometry.glsl")
+        geometry = read("code/renderervk/shaders/rt_geometry.glsl")
         self.assertIn("return !tri.dynamic || tri.v0.lightmapData.w > 0.5;", section(geometry, "bool rt_world_or_brush("))
         # a brush model's vertices carry that marker, a model's do not
-        stamp = section(read("code/rendererrtx/rt/rt_backend.c"), "static void RT_StampEntityVertices(")
+        stamp = section(read("code/renderervk/rt/rt_backend.c"), "static void RT_StampEntityVertices(")
         self.assertIn("v->lightmapData[3] = 1.0f;", stamp)
         self.assertIn("v->lightmapData[3] = 0.0f;", stamp)
-        path = read("code/rendererrtx/shaders/rt_path.glsl")
+        path = read("code/renderervk/shaders/rt_path.glsl")
         direct = section(path, "ShadeResult shade_direct(")
         self.assertIn("bool split = worldOrBrush && !oneSample && (pick & 1u) != 0u && (exclude & RT_LIGHT_DYNAMIC) == 0u &&\n"
                       "\t\t(u_frame.flags.x & RT_FRAME_ADDITIVE_LIGHTS) != 0u && u_frame.materialLights.z == 0u;", direct)
@@ -182,10 +183,11 @@ class RtxRitualAdditiveLightTests(unittest.TestCase):
         self.assertIn("if (pass == 0u) {\n\t\t\tchoice = passChoice;", direct)
         # both hits say what they are; the primary's joins the specular
         # signal, a bounce's the radiance, neither scaled by the reflectance
-        self.assertEqual(path.count("rt_world_or_brush(tri), seed);"), 2)
+        self.assertEqual(path.count("rt_world_or_brush(tri), true, seed);") +
+                         path.count("rt_world_or_brush(tri), false, seed);"), 2)
         self.assertIn("vec3 specular = (liquid ? vec3(0.0) : direct.specular) + direct.additive * (1.0 - liquidF);", path)
-        self.assertIn("radiance += throughput * (sh.diffuse * irradiance + direct.additive + emission * u_frame.params0.y "
-                      "+ lightSeen);", path)
+        self.assertIn("vec3 hitRad = sh.diffuse * irradiance + (seen ? direct.specular : vec3(0.0)) +\n"
+                      "\t\t\tdirect.additive + emission * u_frame.params0.y + lightSeen;", path)
         self.assertNotIn("sh.diffuse * direct.additive", path)
         self.assertNotIn("reflectance * direct.additive", path)
         # the receivers RTCW's light materials reach (the same predicate)
@@ -195,14 +197,14 @@ class RtxRitualAdditiveLightTests(unittest.TestCase):
     def test_the_sampler_keeps_one_call_site(self):
         # Inlined twice, the sampler or its shadow traversal made the compute
         # trace too large for the 32-bit driver to compile (rt_path.glsl)
-        path = read("code/rendererrtx/shaders/rt_path.glsl")
-        lighting = read("code/rendererrtx/shaders/rt_lighting.glsl")
+        path = read("code/renderervk/shaders/rt_path.glsl")
+        lighting = read("code/renderervk/shaders/rt_lighting.glsl")
         self.assertEqual(len(re.findall(r"\brt_sample_lights\(", path)), 1)
         self.assertEqual(len(re.findall(r"\brt_trace_shadow_mask\(", lighting)), 1)
         self.assertNotIn("rt_trace_shadow_mask(", path)
 
     def test_the_embedded_spirv_was_regenerated(self):
-        data = read("code/rendererrtx/shaders/spirv/shader_data.c")
+        data = read("code/renderervk/shaders/spirv/shader_data.c")
         for symbol in ("rt_trace_comp_spv", "rt_main_rgen_spv"):
             match = re.search(rf"const unsigned char {symbol}\[(\d+)\] = \{{(.*?)\}};", data, re.S)
             self.assertIsNotNone(match, symbol)

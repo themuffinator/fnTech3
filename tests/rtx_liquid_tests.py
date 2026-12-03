@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class RtxLiquidTests(unittest.TestCase):
     def test_executed_optics(self):
-        liquid = (ROOT / 'code/rendererrtx/shaders/rt_liquid.glsl').read_text()
+        liquid = (ROOT / 'code/renderervk/shaders/rt_liquid.glsl').read_text()
         source = r'''
 #include <cmath>
 #include <cassert>
@@ -62,7 +62,7 @@ int main() {
         compile_run(self, source)
 
     def test_interfaces_share_backends_and_do_not_spend_diffuse_depth(self):
-        path = (ROOT / 'code/rendererrtx/shaders/rt_path.glsl').read_text()
+        path = (ROOT / 'code/renderervk/shaders/rt_path.glsl').read_text()
         self.assertEqual(path.count(' * bounce_radiance('), 1)
         self.assertIn('step < depth + 8u && d < depth', path)
         self.assertIn('depth = bounces + 1u;', path)
@@ -70,8 +70,8 @@ int main() {
         self.assertIn('if (transmitting && !liq.entering)', path)
         self.assertIn('rt_liquid_transmittance(extinction, hit.hitT)', path)
         for name in ('rt_main.rgen', 'rt_trace.comp'):
-            self.assertIn('#include "rt_path.glsl"', (ROOT / 'code/rendererrtx/shaders' / name).read_text())
-        liquid = (ROOT / 'code/rendererrtx/shaders/rt_liquid.glsl').read_text()
+            self.assertIn('#include "rt_path.glsl"', (ROOT / 'code/renderervk/shaders' / name).read_text())
+        liquid = (ROOT / 'code/renderervk/shaders/rt_liquid.glsl').read_text()
         self.assertIn('refract(dir, liq.normal, eta)', liquid)
         self.assertNotIn('scene_color', liquid)
         self.assertNotIn('reflected_uv', liquid)

@@ -52,7 +52,6 @@ jobs:
             USE_OGG_VORBIS=0 \
             USE_OPENGL_API=0 \
             USE_RENDERER_DLOPEN=0 \
-            USE_RTX=0 \
             USE_SDL=0 \
             USE_VK=0 \
             USE_VULKAN_API=0
@@ -136,9 +135,9 @@ jobs:
             -Dogg-vorbis=false \
             -Drenderer-dlopen=true \
             -Drenderer-default=glx \
-            -Drenderers=glx,vk,rtx \
+            -Drenderers=glx,vk \
             -Dsdl=disabled
-          for renderer in glx vk rtx; do
+          for renderer in glx vk; do
             artifact=".tmp/meson-linux-renderers/fnql_${renderer}_x86.so"
             meson compile -C .tmp/meson-linux-renderers "fnql_${renderer}_x86"
             file "$artifact" | grep -F 'ELF 32-bit LSB'
@@ -167,7 +166,7 @@ jobs:
           file .tmp/meson-linux-sdl/fntech3 | grep -F 'ELF 32-bit LSB'
           file .tmp/meson-linux-sdl/fntech3 | grep -F 'Intel 80386'
 
-      # Every target, not the dedicated server alone: the client, the three
+      # Every target, not the dedicated server alone: the client, the two
       # renderer modules and the tests. CMakeLists.txt compiles the wrap
       # checkouts the Meson client steps above downloaded into subprojects/.
       - name: Build every CMake i686 target
@@ -185,7 +184,7 @@ jobs:
             -DUSE_SDL=OFF \
             -DUSE_SYSTEM_JPEG=OFF
           cmake --build .tmp/cmake-linux-server --parallel 2
-          for artifact in fntech3 fntech3.ded fnql_glx_x86.so fnql_vk_x86.so fnql_rtx_x86.so; do
+          for artifact in fntech3 fntech3.ded fnql_glx_x86.so fnql_vk_x86.so; do
             test -f ".tmp/cmake-linux-server/${artifact}"
             file ".tmp/cmake-linux-server/${artifact}" | grep -F 'ELF 32-bit LSB'
             file ".tmp/cmake-linux-server/${artifact}" | grep -F 'Intel 80386'

@@ -26,7 +26,7 @@ from model_shader_tests import common
 from rtcw_shader_text_tests import tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 HOST = r'''
 #include <cmath>
@@ -252,7 +252,7 @@ class RavenSunKeywordTests(unittest.TestCase):
                     branches = parser[start:end].replace('else if', 'if', 1)
                     checks = CHECKS.replace('RTX_EXTENDED_CHECK', (
                         'assert(parsed.deviance==0.0f&&parsed.samples==1&&!parsed.extended);'
-                        if renderer == 'rendererrtx' else ''))
+                        if renderer == 'renderervk' else ''))
                     cpp = folder / f'{renderer}.cpp'
                     exe = folder / f'{renderer}.exe'
                     cpp.write_text(

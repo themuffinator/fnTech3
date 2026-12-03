@@ -5,8 +5,8 @@ ParseStage, ParseDeform, ParseTexMod, FinishShader and the Alice dialect in
 code/renderercommon/tr_alice_shader.h -- into a small host that stubs image
 loading (every image name resolves) and every other renderer service. Symbols
 the parser never reaches stay unresolved and are linked as null. The GL
-parser (code/renderer) is the reference; the Vulkan and RTX parsers
-(code/renderervk, code/rendererrtx), which keep a stage's colour sources on
+parser (code/renderer) is the reference; the Vulkan parser
+(code/renderervk), which keeps a stage's colour sources on
 its texture bundles, run the same checks and must store the same fields.
 
 Two things run through it:
@@ -579,8 +579,7 @@ static int HostChecks( void ) {
 # Each renderer's parser, with the defines its build compiles it with.
 RENDERERS = {
     'renderer': ['-DRENDERER_CLASSIC', '-DRENDERER_GLX'],
-    'renderervk': ['-DRENDERER_VULKAN'],
-    'rendererrtx': ['-DRENDERER_RTX'],
+    'renderervk': ['-DRENDERER_VULKAN', '-DUSE_VULKAN_RT'],
 }
 
 
@@ -840,7 +839,7 @@ class AliceShaderParseTests(unittest.TestCase):
             self.assertEqual(failed, 23, '\n'.join(fails))
 
     def test_dialect_through_the_vulkan_parsers(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer), work_folder(f'alice-shader-checks-{renderer}-') as temp:
                 exe = build_host(Path(temp), 'checks', CHECKS, renderer=renderer)
                 options = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
@@ -865,7 +864,7 @@ class AliceShaderParseTests(unittest.TestCase):
                 digests[renderer] = run_corpus(exe, text, 13, digest=True)
         # every parsed field the digest covers, definition by definition
         self.assertEqual(len(digests['renderer']), 2162)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             differ = [(gl, vk) for gl, vk in zip(digests['renderer'], digests[renderer]) if gl != vk]
             self.assertEqual(len(digests[renderer]), 2162, renderer)
             self.assertFalse(differ, renderer + ': ' + repr(differ[:3]))
@@ -895,7 +894,7 @@ class AliceShaderParseTests(unittest.TestCase):
         # every `nextBundle` stage is a GL_MODULATE pair, alike in every parser:
         # 59 in the text, one inside textures/phook/volumetric_fade's `if 0`
         self.assertEqual(sum(line.count(' mtmodulate ') for line in digests['renderer']), 58)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             differ = [(gl, vk) for gl, vk in zip(digests['renderer'], digests[renderer]) if gl != vk]
             self.assertFalse(differ, renderer + ': ' + repr(differ[:3]))
 
@@ -931,7 +930,7 @@ class AliceShaderParseTests(unittest.TestCase):
                     reports[renderer] = lines
                 if alice is not None:
                     self.assertEqual(run_fold(exe, alice, 13), [])
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             if renderer in reports:
                 self.assertEqual(reports[renderer], reports['renderer'])
 
@@ -950,7 +949,7 @@ class AliceShaderParseTests(unittest.TestCase):
                           'void RB_AliceCalcTexMod(')
         main_functions = ('static int R_AliceFarPlaneIndex(', 'static void R_AliceSetupFarPlane(',
                           'qboolean R_AliceCollectSkyPortalSurface(', 'static void R_AliceRenderSkyPortal(')
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             calc = (ROOT / 'code' / renderer / 'tr_shade_calc.c').read_text()
             main = (ROOT / 'code' / renderer / 'tr_main.c').read_text()
             for signature in calc_functions:
@@ -967,7 +966,7 @@ class AliceShaderParseTests(unittest.TestCase):
             self.assertIn(table, calc)
 
     def test_vulkan_sources_route_alice_through_the_dialect(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 code = ROOT / 'code' / renderer
                 shader = (code / 'tr_shader.c').read_text()
@@ -1006,7 +1005,7 @@ class AliceShaderParseTests(unittest.TestCase):
         # the Ritual profiles' view, and Medal of Honor's, which inherits it
         self.assertIn('#define R_GAME_HAS_RITUAL_VIEW( id ) ( COM_GAME_ID_IS_RITUAL( id ) || ( id ) == COM_GAME_MOHAA )',
                       (ROOT / 'code/renderercommon/tr_types.h').read_text())
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             self.assertIn('#define FN_RTCW_FOG_VK_ALICE\n#include "../renderercommon/tr_rtcw_fog_vk.h"',
                           (ROOT / 'code' / renderer / 'tr_shade.c').read_text())
 

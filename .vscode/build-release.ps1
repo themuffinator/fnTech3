@@ -9,11 +9,11 @@ param(
 	[ValidateSet('client', 'dedicated', 'both')]
 	[string]$Target = 'both',
 
-	[ValidateSet('all', 'glx', 'vk', 'rtx')]
+	[ValidateSet('all', 'glx', 'vk')]
 	[string]$Renderer = 'all',
 
-	[string]$Renderers = $(if ($env:FNQL_MESON_RENDERERS) { $env:FNQL_MESON_RENDERERS } elseif ($env:FNQ3_MESON_RENDERERS) { $env:FNQ3_MESON_RENDERERS } else { 'glx,vk,rtx' }),
-	[ValidateSet('glx', 'vk', 'rtx')]
+	[string]$Renderers = $(if ($env:FNQL_MESON_RENDERERS) { $env:FNQL_MESON_RENDERERS } elseif ($env:FNQ3_MESON_RENDERERS) { $env:FNQ3_MESON_RENDERERS } else { 'glx,vk' }),
+	[ValidateSet('glx', 'vk')]
 	[string]$RendererDefault = $(if ($env:FNQL_MESON_RENDERER_DEFAULT) { $env:FNQL_MESON_RENDERER_DEFAULT } elseif ($env:FNQ3_MESON_RENDERER_DEFAULT) { $env:FNQ3_MESON_RENDERER_DEFAULT } else { 'glx' }),
 	[string]$BuildDir = $(if ($env:FNQL_MESON_BUILD_DIR) { $env:FNQL_MESON_BUILD_DIR } elseif ($env:FNQ3_MESON_BUILD_DIR) { $env:FNQ3_MESON_BUILD_DIR } else { 'meson\build\win32' }),
 	[switch]$SetupOnly,
@@ -129,7 +129,7 @@ function Resolve-RendererList {
 		if (-not $rendererName) {
 			continue
 		}
-		if ($rendererName -notin @('glx', 'vk', 'rtx')) {
+		if ($rendererName -notin @('glx', 'vk')) {
 			throw "Unsupported renderer module: $rendererName"
 		}
 		if (-not $result.Contains($rendererName)) {

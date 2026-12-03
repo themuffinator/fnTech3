@@ -1,7 +1,7 @@
 /* Synthetic, redistributable MDR fixtures for the RT geometry boundary. */
 #include "../code/qcommon/q_shared.h"
 #include "../code/qcommon/qfiles.h"
-#include "../code/rendererrtx/rtx_mdr_geometry.h"
+#include "../code/renderervk/tr_mdr_ray_geometry.h"
 #include <assert.h>
 #include <limits.h>
 #include <math.h>
@@ -93,28 +93,28 @@ static void test_weighted_pose_and_frame_selection( void )
 	mdrBone_t bones[MDR_MAX_BONES];
 	vec3_t position, normal;
 	reset_fixture();
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, 0.5f, bones ) );
-	assert( RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
-	assert( RTX_MDRSkinVertex( vertex, bones, position, normal ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, 0.5f, bones ) );
+	assert( RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( RT_MDRSkinVertex( vertex, bones, position, normal ) );
 	close_to( position[0], 11.5f );
 	close_to( position[1], 2.0f );
 	close_to( position[2], 3.0f );
 	close_to( normal[2], 1.0f );
 	/* With no blend, the unused old pose must not contaminate the result. */
 	frames[0]->bones[0].matrix[0][0] = NAN;
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, 0.0f, bones ) );
-	assert( RTX_MDRSkinVertex( vertex, bones, position, normal ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, 0.0f, bones ) );
+	assert( RT_MDRSkinVertex( vertex, bones, position, normal ) );
 	close_to( position[0], 18.5f );
 	reset_fixture();
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), 3, 2, qtrue, 0.5f, bones ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), 3, 2, qtrue, 0.5f, bones ) );
 	close_to( bones[0].matrix[0][3], 6.0f );
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), 3, 1, qfalse, 0.5f, bones ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), 3, 1, qfalse, 0.5f, bones ) );
 	close_to( bones[0].matrix[0][3], 2.0f );
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), -1, 1, qtrue, 0.5f, bones ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), -1, 1, qtrue, 0.5f, bones ) );
 	close_to( bones[0].matrix[0][3], 2.0f );
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, NAN, bones ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, NAN, bones ) );
 	close_to( bones[0].matrix[0][3], 10.0f );
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, 2.0f, bones ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), 1, 0, qfalse, 2.0f, bones ) );
 	close_to( bones[0].matrix[0][3], 2.0f );
 }
 
@@ -125,36 +125,36 @@ static void test_model_bounds_and_lod( void )
 	const mdrLOD_t *first, *last;
 	reset_fixture();
 	for ( bytes = 0; bytes < (size_t)header->ofsEnd; bytes++ ) {
-		assert( !RTX_MDRPreparePose( header, bytes, 0, 0, qfalse, 0.0f, bones ) );
+		assert( !RT_MDRPreparePose( header, bytes, 0, 0, qfalse, 0.0f, bones ) );
 	}
-	assert( RTX_MDRPreparePose( header, header->ofsEnd, 0, 0, qfalse, 0.0f, bones ) );
-	first = RTX_MDRGetLOD( header, 0 );
-	last = RTX_MDRGetLOD( header, 1 );
+	assert( RT_MDRPreparePose( header, header->ofsEnd, 0, 0, qfalse, 0.0f, bones ) );
+	first = RT_MDRGetLOD( header, 0 );
+	last = RT_MDRGetLOD( header, 1 );
 	assert( first && last && first != last );
-	assert( RTX_MDRGetLOD( header, -20 ) == first );
-	assert( RTX_MDRGetLOD( header, INT_MAX ) == last );
+	assert( RT_MDRGetLOD( header, -20 ) == first );
+	assert( RT_MDRGetLOD( header, INT_MAX ) == last );
 	header->numBones = MDR_MAX_BONES + 1;
-	assert( !RTX_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
+	assert( !RT_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
 	header->numBones = 0;
-	assert( !RTX_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
+	assert( !RT_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
 	reset_fixture();
 	header->numFrames = INT_MAX;
-	assert( !RTX_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
+	assert( !RT_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
 	reset_fixture();
 	header->ofsFrames = INT_MAX;
-	assert( !RTX_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
+	assert( !RT_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
 	reset_fixture();
 	header->ofsFrames++;
-	assert( !RTX_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
+	assert( !RT_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
 	reset_fixture();
 	frames[0]->bones[0].matrix[2][1] = INFINITY;
-	assert( !RTX_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
+	assert( !RT_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
 	reset_fixture();
-	((mdrLOD_t *)RTX_MDRGetLOD( header, 0 ))->ofsEnd = 0;
-	assert( !RTX_MDRGetLOD( header, 0 ) );
+	((mdrLOD_t *)RT_MDRGetLOD( header, 0 ))->ofsEnd = 0;
+	assert( !RT_MDRGetLOD( header, 0 ) );
 	reset_fixture();
 	header->ofsLODs = INT_MAX;
-	assert( !RTX_MDRGetLOD( header, 0 ) );
+	assert( !RT_MDRGetLOD( header, 0 ) );
 }
 
 static void test_surface_bounds_and_weights( void )
@@ -164,39 +164,39 @@ static void test_surface_bounds_and_weights( void )
 	size_t bytes;
 	reset_fixture();
 	for ( bytes = 0; bytes < (size_t)surface->ofsEnd; bytes++ ) {
-		assert( !RTX_MDRValidateSurface( surface, bytes, 2 ) );
+		assert( !RT_MDRValidateSurface( surface, bytes, 2 ) );
 	}
 	vertex->weights[1].boneIndex = 2;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	vertex->weights[1].boneIndex = -1;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
 	vertex->numWeights = INT_MAX;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	vertex->numWeights = 0;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
 	vertex->weights[0].boneWeight = NAN;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
 	vertex->weights[0].offset[1] = INFINITY;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
 	surface->numVerts = INT_MAX;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
 	surface->ofsTriangles = surface->ofsVerts + 1;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
 	surface->numTriangles = INT_MAX;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
 	surface->ofsVerts++;
-	assert( !RTX_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
+	assert( !RT_MDRValidateSurface( surface, surface->ofsEnd, 2 ) );
 	reset_fixture();
-	assert( RTX_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
+	assert( RT_MDRPreparePose( header, sizeof( fixture ), 0, 0, qfalse, 0.0f, bones ) );
 	vertex->weights[0].boneWeight = FLT_MAX;
-	assert( !RTX_MDRSkinVertex( vertex, bones, position, normal ) );
+	assert( !RT_MDRSkinVertex( vertex, bones, position, normal ) );
 }
 
 int main( void )

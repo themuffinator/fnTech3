@@ -113,7 +113,7 @@ def run(folder, engine, level, view, layout, runtime, renderer, extra=None):
         settings = dict(com_gameProfile='stvef-sp', fs_basepath=str(STOCK), fs_homepath=str(home),
                         com_steamIntegration='0', cl_renderer=renderer, in_nograb='1', **settings)
         if renderer == 'rtx':
-            settings.update(rtx_rt_mode='0', r_hdr='0')
+            settings.update(r_rt_mode='0', r_hdr='0')
         lines = script(level, view, 1)
     cfg.write_text('\n'.join(lines) + '\n', encoding='latin1')
     command = [str(exe)]

@@ -13,7 +13,7 @@ from model_shader_tests import PRELUDE
 import rtx_surface_owner_tests
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 GEOMETRY = r'''
 #include "code/renderercommon/tr_q3_ihv_particles.h"

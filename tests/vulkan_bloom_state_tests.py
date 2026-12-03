@@ -152,7 +152,7 @@ def fixture(renderer, source=None):
 
 class VulkanBloomStateTests(unittest.TestCase):
     def test_head_eyelids_and_fallbacks_survive_bloom(self):
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 interaction.RTCWPlayerInteractionTests.compile_and_run(self, fixture(renderer))
 

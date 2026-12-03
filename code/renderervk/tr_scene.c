@@ -559,6 +559,8 @@ static void RE_AddDynamicLightToSceneWithShadowEligibility( const vec3_t org,
 	dl->linear = qfalse;
 	dl->aliceFlare = 0;
 	dl->ritualRadius = 0.0f;
+	dl->castsRtShadows = shadowEligible;
+	dl->sourceFlags = DLIGHT_SOURCE_GAME;
 #ifdef USE_PMLIGHT
 	dl->shadowEligible = shadowEligible;
 	dl->shadowPlanned = qfalse;
@@ -631,6 +633,8 @@ void RE_AddLinearLightToScene( const vec3_t start, const vec3_t end, float inten
 	dl->linear = qtrue;
 	dl->aliceFlare = 0;
 	dl->ritualRadius = 0.0f;
+	dl->castsRtShadows = qtrue;
+	dl->sourceFlags = DLIGHT_SOURCE_GAME;
 #ifdef USE_PMLIGHT
 	dl->shadowEligible = qtrue;
 	dl->shadowPlanned = qfalse;
@@ -937,6 +941,8 @@ static void R_AddStaticMapLightsToScene( const refdef_t *fd, int lightEnd )
 			R_SpotConeCosines( light->innerAngle, light->outerAngle,
 				&dl->spotCosInner, &dl->spotCosOuter );
 		}
+		dl->castsRtShadows = light->castsShadows;
+		dl->sourceFlags = DLIGHT_SOURCE_STATIC;
 		dl->shadowEligible = ( light->type == MAP_LIGHT_POINT &&
 			r_staticLightShadows && r_staticLightShadows->integer &&
 			light->castsShadows && shadowPromoted < shadowBudget ) ? qtrue : qfalse;
@@ -1099,7 +1105,7 @@ static void R_AddSurfaceLightProxiesToScene( const refdef_t *fd, int lightEnd )
 		selected[bestIndex] = qtrue;
 		proxy = &tr.surfaceLightProxies.proxies[bestIndex];
 		before = r_numdlights;
-		if ( proxy->projection == SURFACE_LIGHT_PROXY_SPOT ) {
+		if ( proxy->projection == SURFACE_LIGHT_PROXY_SPOT || proxy->projection == SURFACE_LIGHT_PROXY_LINEAR ) {
 			vec3_t end;
 
 			R_SurfaceLightProxySpotEnd( proxy, end );
@@ -1118,7 +1124,9 @@ static void R_AddSurfaceLightProxiesToScene( const refdef_t *fd, int lightEnd )
 			dl->shadowProjectionFar =
 				R_DlightShadowExactProjectionFarForRadius( dl->radius );
 		}
-		if ( proxy->projection == SURFACE_LIGHT_PROXY_SPOT ) {
+		dl->castsRtShadows = proxy->castsShadows;
+		dl->sourceFlags = DLIGHT_SOURCE_SURFACE;
+		if ( proxy->projection == SURFACE_LIGHT_PROXY_SPOT || proxy->projection == SURFACE_LIGHT_PROXY_LINEAR ) {
 			dl->shadowSpotSource = SHADOW_SPOT_SOURCE_SURFACELIGHT_PROXY;
 			dl->shadowSpotSourceIndex = bestIndex;
 		}
@@ -1550,6 +1558,9 @@ void RE_RenderScene( const refdef_t *fd ) {
 	tr.refdef.time = fd->time;
 	tr.refdef.rdflags = fd->rdflags;
 	tr.refdef.rtcw = fd->rtcw;
+	tr.refdef.skyboxPortalScene = ri.gameId == COM_GAME_WOLFET ? fd->wolfet.skyboxPortal :
+		ri.gameId == COM_GAME_JKA_MP ? fd->jka.skyboxPortal :
+		R_UsesRTCWLighting() ? fd->rtcw.skyboxPortal : qfalse;
 	// American McGee's Alice: far plane, sky portal and keepDepth, as its
 	// RE_RenderScene copies them (alice.exe 0x00491870); one sky portal a scene
 	if ( R_GAME_HAS_RITUAL_VIEW( ri.gameId ) ) {

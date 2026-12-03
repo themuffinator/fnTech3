@@ -187,7 +187,7 @@ class ImageMipmapTests(unittest.TestCase):
         compiler = shutil.which('clang') or shutil.which('gcc')
         if not compiler:
             self.skipTest('C compiler unavailable')
-        for renderer in ('renderervk', 'rendererrtx', 'renderer'):
+        for renderer in ('renderervk', 'renderer'):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(prefix='image-mips-') as folder:
                 production = (ROOT / f'code/{renderer}/tr_image.c').read_text()
                 functions = '\n'.join(function(production, signature) for signature in (

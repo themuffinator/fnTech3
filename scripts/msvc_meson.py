@@ -17,7 +17,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 PLATFORM_CPU_FAMILIES = {
     "Win32": "x86",
 }
-DEFAULT_RENDERERS = ("glx", "vk", "rtx")
+DEFAULT_RENDERERS = ("glx", "vk")
 SUPPORTED_RENDERERS = DEFAULT_RENDERERS
 
 
@@ -136,7 +136,7 @@ def parse_args() -> argparse.Namespace:
         type=parse_renderers,
         default=os.environ.get("FNQL_MESON_RENDERERS", ",".join(DEFAULT_RENDERERS)),
         help=(
-            "comma-separated renderer modules; defaults to the supported three-module "
+            "comma-separated renderer modules; defaults to the supported two-module "
             "set, or FNQL_MESON_RENDERERS when set"
         ),
     )

@@ -17,7 +17,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 PROBE = r'''
 #include <assert.h>
@@ -125,7 +125,7 @@ class STVEFEnvironmentMapTests(unittest.TestCase):
         vbo = read('code/renderer/tr_vbo.c')
         self.assertIn('ri.gameId != COM_GAME_STVEF_SP && ri.gameId != COM_GAME_STVEF_MP ) {',
                       body(vbo, 'static qboolean isStaticTCgen('))
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             shader = read(f'code/{renderer}/tr_shader.c')
             self.assertIn('''			if ( env_mask == 1 && !pStage->depthFragment &&
 				ri.gameId != COM_GAME_STVEF_SP && ri.gameId != COM_GAME_STVEF_MP ) {''', shader)

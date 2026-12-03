@@ -374,7 +374,7 @@ class AlicePatchCollisionTests(unittest.TestCase):
         # the collision loader asks for them too, under either Ritual profile
         self.assertIn('FAKK_TRANSLATE_SHADER_SUBDIVISIONS', loader)
         # the renderers ask for the light grid alone
-        for renderer in ('renderer', 'renderervk', 'rendererrtx'):
+        for renderer in ('renderer', 'renderervk'):
             bsp = (ROOT / 'code' / renderer / 'tr_bsp.c').read_text(encoding='latin-1')
             self.assertNotIn('FAKK_TRANSLATE_SHADER_SUBDIVISIONS', bsp)
 

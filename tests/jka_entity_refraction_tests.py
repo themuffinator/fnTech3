@@ -26,7 +26,7 @@ import unittest
 from jka_entity_override_tests import compile_run, function, read, records
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 
 ADAPTER = r'''
@@ -186,7 +186,7 @@ class JKAEntityRefractionTests(unittest.TestCase):
     def test_the_snapshot_is_allocated_for_the_pass(self):
         arb = read('code/renderer/tr_arb.c')
         self.assertIn('( ( r_liquid && r_liquid->integer > 0 ) || R_EntityRefractionAllocates() ) &&', arb)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 vk = read(f'code/{renderer}/vk.c')
                 body = function(vk, 'static qboolean vk_liquid_requested( void )')
@@ -222,7 +222,7 @@ class JKAEntityRefractionTests(unittest.TestCase):
                     self.assertIn('if ( R_EntityRefracts( backEnd.currentEntity ) ) {\n\t\t\ttess.needsNormal = qtrue;', body)
                 else:
                     self.assertIn('vk_capture_refraction_scene()', block)
-                if renderer == 'rendererrtx':
+                if renderer == 'renderervk':
                     active = function(backend, 'static qboolean RB_EntityRefractionViewActive( rbDrawSurfsMode_t mode )')
                     self.assertIn('mode != RB_DRAWSURFS_RT_BASE', active)
                     self.assertIn('RB_IsPrimaryFullView()', active)
@@ -257,7 +257,7 @@ class JKAEntityRefractionTests(unittest.TestCase):
                 else:
                     body = function(shade, f'static void {pass_name}(')
                     self.assertIn('vk.liquid_pipelines[refractor ? CT_TWO_SIDED : input->shader->cullType]', body)
-                if renderer == 'rendererrtx':
+                if renderer == 'renderervk':
                     self.assertIn('tess.rtDepthOnly || tess.rtFogOnly', entity)
                 body = function(shade, f'static void {pass_name}(')
                 self.assertIn('R_EntityRefractionWarpPixels( refractor,', body)
@@ -284,7 +284,7 @@ class JKAEntityRefractionTests(unittest.TestCase):
         self.assertIn('lp->refractionTint[0], lp->refractionTint[1], lp->refractionTint[2], 1.0f );', enable)
         glx = read('code/rendererglx/glx_material.cpp')
         self.assertIn('"        gl_FragColor = vec4(sceneColor * u_Reflect.rgb, alpha);\\n"', glx)
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 frag = read(f'code/{renderer}/shaders/liquid.frag')
                 self.assertIn('out_color = vec4(scene * liquid_reflect.rgb, alpha);', frag)
@@ -311,7 +311,7 @@ class JKAEntityRefractionTests(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             return out.read_bytes()
 
-        for renderer in ('renderervk', 'rendererrtx'):
+        for renderer in ('renderervk',):
             with self.subTest(renderer=renderer):
                 data = read(f'code/{renderer}/shaders/spirv/shader_data.c')
                 with tempfile.TemporaryDirectory(prefix='jka-refraction-spv-', dir=ROOT / '.tmp') as temp:
@@ -325,7 +325,7 @@ class JKAEntityRefractionTests(unittest.TestCase):
                                      stored(data, 'liquid_frag_spv'))
 
     def test_path_tracer_leaves_the_copy_to_raster(self):
-        tracer = read('code/rendererrtx/rt/rt_backend.c')
+        tracer = read('code/renderervk/rt/rt_backend.c')
         self.assertIn('if ( ent->e.jka.rgbTint || ent->e.jka.forceAlpha || ent->e.jka.distortion ) {',
                       function(tracer, 'static int RT_EntityClass( const trRefEntity_t *ent )'))
 

@@ -18,7 +18,7 @@ build on.
   other games are still experimental; the [Games guide](GAMES.md) explains
   what that means.
 - **Up-to-date graphics drivers** with OpenGL or Vulkan. Ray tracing needs a
-  little more; see the [RTX guide](RTX.md).
+  little more; see the [Ray Tracing guide](RAYTRACING.md).
 
 > [!NOTE]
 > Quake Live's own menus and client game code only exist for Windows, so its
@@ -34,8 +34,8 @@ build on.
    `fntech3-<version>-linux-x86.tar.gz`.
 2. Unpack it into a folder of its own, such as `C:\Games\fnTech3`.
 3. Keep every file together. `fntech3.exe` looks beside itself for
-   `fntech3-pkg.fnz`, `fnql-web.pak`, the `fnql_glx`, `fnql_vk` and
-   `fnql_rtx` renderer files and the libraries that came in the zip.
+   `fntech3-pkg.fnz`, `fnql-web.pak`, the `fnql_glx` and `fnql_vk` renderer
+   files and the libraries that came in the zip.
 
 Nothing is installed into Windows, and fnTech3 never changes the game's data
 files; it does save your settings in the game's folder by default, as the
@@ -190,7 +190,7 @@ avoids that.
 
 - The [Sound guide](AUDIO.md#troubleshooting),
   [GLx guide](GLX.md#troubleshooting) and
-  [RTX guide](RTX.md#troubleshooting) each have a troubleshooting section.
+  [Ray Tracing guide](RAYTRACING.md#troubleshooting) each have a troubleshooting section.
 - To report a problem, open an issue on
   [GitHub](https://github.com/themuffinator/fnTech3/issues). Say which game
   you played, what you did and what happened. Type `condump report.txt` in the

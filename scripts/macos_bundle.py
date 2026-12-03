@@ -45,7 +45,7 @@ ARCH_FILE_SUFFIXES = {
     "arm64": ("aarch64", "arm64"),
 }
 RENDERER_RE = re.compile(
-    r"^fnql_(?P<renderer>glx|vk|rtx)_(?P<arch>x86_64|aarch64|arm64)\.dylib$"
+    r"^fnql_(?P<renderer>glx|vk)_(?P<arch>x86_64|aarch64|arm64)\.dylib$"
 )
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,2}$")
 DEFAULT_SOURCE_DATE_EPOCH = 946684800  # 2000-01-01T00:00:00Z

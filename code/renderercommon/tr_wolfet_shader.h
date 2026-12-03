@@ -55,7 +55,7 @@ static void R_WolfETFixShaderName( char *name ) {
 
 /* The Vulkan renderers keep colour generation with each texture bundle, the
  * GL one with the stage. */
-#if defined( RENDERER_VULKAN ) || defined( RENDERER_RTX )
+#if defined( RENDERER_VULKAN )
 #define R_WOLFET_RGBGEN( stage ) ( stage ).bundle[0].rgbGen
 #define R_WOLFET_ALPHAGEN( stage ) ( stage ).bundle[0].alphaGen
 #else

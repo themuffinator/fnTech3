@@ -103,28 +103,28 @@ class RitualFogVolumeTests(unittest.TestCase):
                                places=6)
 
     def test_renderers_take_the_ritual_image_under_ritual_profiles_alone(self):
-        for renderer in ('renderer', 'renderervk'):
-            with self.subTest(renderer=renderer):
-                text = (ROOT / 'code' / renderer / 'tr_image.c').read_text(encoding='utf-8')
-                self.assertIn('#include "../renderercommon/tr_fog_math.h"', text)
-                body = text[text.index('float R_FogFactor( float s, float t ) {'):]
-                body = body[:body.index('\n}\n')]
-                self.assertIn('if ( COM_GAME_ID_IS_RITUAL( ri.gameId ) ) {\n'
-                              '\t\treturn R_RitualFogFactor( s, t, tr.fogTable, FOG_TABLE_SIZE );', body)
-                # Quake III's rule is kept for every other profile.
-                self.assertIn('s *= (t - 1.0f/32.0f) / (30.0f/32.0f);', body)
-                image = text[text.index('static void R_CreateFogImage( void ) {'):]
-                self.assertIn('d = R_FogFactor( ( x + 0.5f ) / FOG_S, ( y + 0.5f ) / FOG_T );', image)
-        text = (ROOT / 'code/rendererrtx/tr_image.c').read_text(encoding='utf-8')
-        helper = text[text.index('static float R_CompatibilityFogFactor( float s, float t ) {'):]
+        glx_text = (ROOT / 'code' / 'renderer' / 'tr_image.c').read_text(encoding='utf-8')
+        self.assertIn('#include "../renderercommon/tr_fog_math.h"', glx_text)
+        body = glx_text[glx_text.index('float R_FogFactor( float s, float t ) {'):]
+        body = body[:body.index('\n}\n')]
+        self.assertIn('if ( COM_GAME_ID_IS_RITUAL( ri.gameId ) ) {\n'
+                      '\t\treturn R_RitualFogFactor( s, t, tr.fogTable, FOG_TABLE_SIZE );', body)
+        # Quake III's rule is kept for every other profile.
+        self.assertIn('s *= (t - 1.0f/32.0f) / (30.0f/32.0f);', body)
+        image = glx_text[glx_text.index('static void R_CreateFogImage( void ) {'):]
+        self.assertIn('d = R_FogFactor( ( x + 0.5f ) / FOG_S, ( y + 0.5f ) / FOG_T );', image)
+
+        vk_text = (ROOT / 'code' / 'renderervk' / 'tr_image.c').read_text(encoding='utf-8')
+        self.assertIn('#include "../renderercommon/tr_fog_math.h"', vk_text)
+        helper = vk_text[vk_text.index('static float R_CompatibilityFogFactor( float s, float t ) {'):]
         helper = helper[:helper.index('\n}\n')]
         self.assertIn('COM_GAME_ID_IS_RITUAL( ri.gameId )', helper)
         self.assertIn('R_RitualFogFactor( s, t, tr.fogTable, FOG_TABLE_SIZE )', helper)
         self.assertIn('R_LegacyFogFactor( s, t, tr.fogTable, FOG_TABLE_SIZE )', helper)
-        image = text[text.index('static void R_CreateFogImage( void ) {'):]
+        image = vk_text[vk_text.index('static void R_CreateFogImage( void ) {'):]
         self.assertIn('d = R_CompatibilityFogFactor( ( x + 0.5f ) / FOG_S, ( y + 0.5f ) / FOG_T );', image)
-        self.assertRegex(text, re.compile(r'return R_AnalyticFogFactor\( s, t \);\n\t\}\n\treturn '
-                                          r'R_CompatibilityFogFactor\( s, t \);'))
+        self.assertRegex(vk_text, re.compile(r'return R_AnalyticFogFactor\( s, t \);\n\t\}\n\treturn '
+                                             r'R_CompatibilityFogFactor\( s, t \);'))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,37 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+
+// Path tracer ray generation: the per-pixel work of rt_path.glsl, tracing
+// through the hardware ray-tracing pipeline with inline ray queries for
+// shadows and light filters.
+
+#include "rt_common.glsl"
+#include "rt_bindings.glsl"
+#include "rt_material.glsl"
+#include "rt_geometry.glsl"
+#include "rt_filter.glsl"
+#include "rt_trace_hw.glsl"
+#include "rt_path.glsl"
+
+void main()
+{
+	ivec2 size = imageSize(u_outColor);
+	uint divisor = clamp(u_frame.swInfo.y, 1u, 4u);
+	ivec2 pixel;
+	if (divisor > 1u) {
+		uvec2 id = gl_LaunchIDEXT.xy;
+		uvec2 group = id >> 3u;
+		uvec2 local = id & 7u;
+		pixel = ivec2((group / divisor) * (8u * divisor) + local * divisor + group % divisor);
+	} else {
+		pixel = ivec2(gl_LaunchIDEXT.xy);
+	}
+	if (pixel.x >= size.x || pixel.y >= size.y) {
+		return;
+	}
+	rt_path_main(pixel, vec2(size));
+}

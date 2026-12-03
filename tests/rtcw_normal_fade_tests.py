@@ -13,7 +13,7 @@ from rtcw_shader_text_tests import tokenizer
 from mesh_tag_tests import function
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 HOST = r'''
 #include <cmath>
 #include <limits>

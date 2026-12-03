@@ -1592,7 +1592,7 @@ class VkRendererSourceTests(unittest.TestCase):
     def test_vulkan_world_cel_outline_uses_opaque_cutoff(self) -> None:
         backend = (ROOT / "code" / "renderervk" / "tr_backend.c").read_text(encoding="utf-8")
 
-        self.assertIn("if ( shader->sort > SS_OPAQUE ) {", backend)
+        self.assertIn("if ( mode != RB_DRAWSURFS_RT_BASE && shader->sort > SS_OPAQUE ) {", backend)
         self.assertNotIn("if ( shader->sort >= SS_BLEND0 ) {", backend)
 
     def test_vulkan_post_gamma_contract_covers_modern_sdr_path(self) -> None:
@@ -1609,7 +1609,7 @@ class VkRendererSourceTests(unittest.TestCase):
         self.assertIn("color = pow(max(base, vec3(0.0)), vec3(gamma)) * obScale;", gamma_frag)
         self.assertIn("frag_spec_data.gamma = 1.0 / (r_gamma->value);", vk_backend)
         self.assertIn("frag_spec_data.overbright = (float)(1 << tr.overbrightBits);", vk_backend)
-        self.assertIn("frag_spec_data.scene_linear_mode = ( r_hdr && r_hdr->integer > 0 ) ? 1 : 0;", vk_backend)
+        self.assertIn("frag_spec_data.scene_linear_mode = vk_scene_linear_enabled() ? 1 : 0;", vk_backend)
         self.assertIn("frag_spec_data.output_color_space = ( program_index == 0 && vk.hdrDisplayActive )", vk_backend)
         self.assertIn("if ( r_gamma->modified )", tr_cmds)
         self.assertIn("vk_update_post_process_pipelines();", tr_cmds)

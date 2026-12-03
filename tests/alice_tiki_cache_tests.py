@@ -22,7 +22,7 @@ import unittest
 from compiler_support import compiler_target_args
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 KEY_FIELDS = ('anim', 'oldanim', 'frame', 'oldframe', 'backlerp', 'scale')
 
 HOST = r'''

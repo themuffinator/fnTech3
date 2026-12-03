@@ -16,7 +16,7 @@ from compiler_support import compiler_target_args
 from model_shader_tests import common
 
 ROOT = Path(__file__).resolve().parents[1]
-RENDERERS = ('renderer', 'renderervk', 'rendererrtx')
+RENDERERS = ('renderer', 'renderervk')
 
 CHECKS = r'''
 #ifndef MAX_SHADER_STAGES
