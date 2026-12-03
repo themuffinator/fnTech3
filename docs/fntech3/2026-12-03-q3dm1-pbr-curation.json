@@ -1,0 +1,94 @@
+{
+ "schemaVersion": 1,
+ "date": "2026-12-03",
+ "scope": "Curated 4x neural-upscaled PBR material pack for retail q3dm1 (untracked local asset under .tmp/q3dm1-pbr/); replaces scrapped .tmp/rtx-pbr-q3dm1; no engine code or compatibility gate changes",
+ "baseCommit": "7429bff8bab3f42dfafd742a56a34fb60ea64f52",
+ "platform": "Windows-10-10.0.26200-SP0",
+ "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU (0x28a0)",
+ "runtimes": {
+  "x64HardwareRt": {
+   "client": ".tmp/meson-q3-rtx-x64/fntech3-q3.exe",
+   "clientSha256": "2af8d7a0eee4d3a81186d9c77eacb444292f1ab686394a8f19d2bef9568ca14d",
+   "renderer": "fnql_vk_x86_64.dll",
+   "rendererSha256": "25c0f9d85f6bd8cc1998f8c715fb07fa45b3cde7831bb2b8eba4f767984e61a9",
+   "backend": "ray_tracing_pipeline"
+  },
+  "x86ComputeRtAndRaster": {
+   "client": "meson/build/win32-dev/fntech3.exe",
+   "clientSha256": "c7e2a07ae31685d05a84ca0e93c84382265f1035847441a339355f02cc466eb8",
+   "renderer": "fnql_vk_x86.dll",
+   "rendererSha256": "3923a9a6a965b2838d124cc2b9def155daf8d6b0b869182d475b4b7a2c756298",
+   "backends": [
+    "compute",
+    "raster"
+   ]
+  }
+ },
+ "pack": {
+  "localUntrackedPath": ".tmp/q3dm1-pbr/zz-q3dm1-pbr.pk3",
+  "sha256": "81f81cf972dcde963ae65f68b36934a1c2799cc0bf9403a36cd15095a4bf8420",
+  "bytes": 432664077,
+  "packedFiles": 280,
+  "curatedTextures": 96,
+  "worldAndMapobjectTextures": 81,
+  "pickupAndWeaponTextures": 15,
+  "pbrMaterialsLoadedInEngine": 91,
+  "parallaxHeightMaterials": 23,
+  "emissiveMapMaterials": 1,
+  "rawGlowOrAlbedoOnly": 5,
+  "scrappedPreviousPack": ".tmp/rtx-pbr-q3dm1"
+ },
+ "rustAuditSample": {
+  "textures/gothic_trim/pitted_rust": {"mode": "iron_heavy", "rustPct": 96.2, "roughMean": 0.91, "metalMean": 0.01},
+  "textures/gothic_trim/pitted_rust2": {"mode": "iron_heavy", "rustPct": 99.7, "roughMean": 0.92, "metalMean": 0.00},
+  "textures/gothic_trim/pitted_rust3": {"mode": "iron_heavy", "rustPct": 87.6, "roughMean": 0.88, "metalMean": 0.02},
+  "textures/gothic_trim/metalsupsolid": {"mode": "iron", "rustPct": 51.9, "roughMean": 0.76, "metalMean": 0.13},
+  "textures/gothic_trim/metalsupport4b": {"mode": "iron", "rustPct": 40.9, "roughMean": 0.70, "metalMean": 0.15},
+  "textures/gothic_trim/km_arena1tower4": {"mode": "iron", "rustPct": 55.1, "roughMean": 0.74, "metalMean": 0.12},
+  "textures/gothic_wall/iron01_e": {"mode": "iron_heavy", "rustPct": 97.6, "roughMean": 0.91, "metalMean": 0.00},
+  "textures/gothic_wall/supportborder_blue_b": {"mode": "iron", "rustPct": 26.0, "roughMean": 0.61, "metalMean": 0.23},
+  "textures/gothic_floor/metalbridge06": {"mode": "iron", "rustPct": 18.4, "roughMean": 0.78, "metalMean": 0.07},
+  "textures/gothic_trim/baseboard09_e": {"mode": "iron", "rustPct": 73.4, "roughMean": 0.86, "metalMean": 0.03},
+  "models/mapobjects/storch/storch_tall": {"mode": "bronze", "rustPct": 64.0, "roughMean": 0.81, "metalMean": 0.06},
+  "models/weapons2/shotgun/shotgun": {"mode": "weapon", "rustPct": 10.2, "roughMean": 0.55, "metalMean": 0.12}
+ },
+ "probes": {
+  "x64HardwareRtV4": {
+   "resolution": "1280x720",
+   "validationLayer": "VK_LAYER_KHRONOS_validation",
+   "exitCode": 0,
+   "validationMessages": 0,
+   "vuids": [],
+   "fatal": [],
+   "elapsedSeconds": 24.5,
+   "views": {
+    "v1_courtyard": {"stockMean": 64.32, "pbrMean": 61.12, "meanAbsDiff": 8.60},
+    "v2_center_arena": {"stockMean": 38.07, "pbrMean": 36.81, "meanAbsDiff": 4.90},
+    "v3_arch_statue": {"stockMean": 45.17, "pbrMean": 45.01, "meanAbsDiff": 10.64},
+    "v4_corridor_skulls": {"stockMean": 36.71, "pbrMean": 35.88, "meanAbsDiff": 8.74},
+    "v5_hellmouth": {"stockMean": 49.38, "pbrMean": 50.47, "meanAbsDiff": 11.19},
+    "v6_medallion_close": {"stockMean": 41.44, "pbrMean": 40.10, "meanAbsDiff": 9.45}
+   }
+  },
+  "x86ComputeRt": {
+   "resolution": "960x540",
+   "exitCode": 0,
+   "validationMessages": 0,
+   "fatal": [],
+   "worldBvhBuildMs": 19.4,
+   "elapsedSeconds": 18.25,
+   "viewsCaptured": ["v1_courtyard", "v4_corridor_skulls"]
+  },
+  "x86VulkanRaster": {
+   "resolution": "960x540",
+   "exitCode": 0,
+   "validationMessages": 0,
+   "fatal": [],
+   "elapsedSeconds": 6.08,
+   "viewsCaptured": ["v1_courtyard", "v4_corridor_skulls"]
+  }
+ },
+ "unrelatedPreexistingIssues": [
+  "Under r_vk_debug_validation=1 on Win64 HW RT, qconsole.log emits a non-fatal startup debug-utils error: vkSetDebugUtilsObjectNameEXT(): pNameInfo->objectHandle Invalid VkImageView Object 0x920000000092."
+ ]
+}
