@@ -31,7 +31,8 @@ class LaunchAndTransitionSourceTests(unittest.TestCase):
     def test_vscode_launches_keep_profile_services_and_target_matching_binary(self) -> None:
         launch = json.loads(read_source(".vscode/launch.json"))
         inputs = {entry["id"]: entry for entry in launch["inputs"]}
-        renderers = ("glx", "vk", "rtx")
+        renderers = ("glx", "vk")
+        launch_modes = ("glx", "vk", "vk (RT)")
         titles = {
             "q3": "Q3", "ql": "QL", "rtcw-sp": "RTCW SP", "rtcw-mp": "RTCW MP", "wolfet": "ET",
             "stvef-sp": "EF SP", "stvef-mp": "EF MP", "q3-ihv": "Q3 IHV", "jka-sp": "JKA SP",
@@ -141,21 +142,34 @@ class LaunchAndTransitionSourceTests(unittest.TestCase):
             renderer = args[args.index("cl_renderer") + 1]
             if picker:
                 self.assertEqual(input_values(renderer), list(renderers), name)
+                self.assertEqual(args[args.index("r_rt_mode") + 1], "${input:rtMode}", name)
+                self.assertEqual(input_values("${input:rtMode}"), ["0", "1"], name)
+                self.assertEqual(inputs["rtMode"]["default"], "0", name)
                 self.assertTrue(home.endswith(("/" + renderer, "/" + map_name)), name)
             else:
-                combinations.add((profile, renderer, bool(map_name)))
-                if map_name:
-                    self.assertRegex(name, rf"^{mode} {re.escape(map_name)} .+ {renderer}$")
+                self.assertIn(renderer, renderers, name)
+                if renderer == "vk":
+                    rt_mode = args[args.index("r_rt_mode") + 1]
+                    self.assertIn(rt_mode, ("0", "1"), name)
+                    mode_label = "vk (RT)" if rt_mode == "1" else "vk"
+                    if rt_mode == "1":
+                        self.assertTrue(home.endswith(("/vk-rt", "/ui-vk-rt")), name)
                 else:
-                    self.assertEqual(name, f"{titles[profile]} {renderer}")
+                    self.assertNotIn("r_rt_mode", args, name)
+                    mode_label = renderer
+                combinations.add((profile, mode_label, bool(map_name)))
+                if map_name:
+                    self.assertRegex(name, rf"^{mode} {re.escape(map_name)} .+ {re.escape(mode_label)}$")
+                else:
+                    self.assertEqual(name, f"{titles[profile]} {mode_label}")
                     self.assertFalse(any(arg in args for arg in ("+map", "+spmap", "+devmap", "+spdevmap")))
                     self.assertNotIn("com_introplayed", args)
             self.assertEqual(args[args.index("r_fullscreen") + 1], "0")
             self.assertEqual(args[args.index("cl_webuiEnable") + 1], "1" if profile == "ql" else "0", name)
         self.assertEqual(combinations, {
-            (profile, renderer, map_launch)
+            (profile, mode_label, map_launch)
             for profile in client_profiles
-            for renderer in renderers
+            for mode_label in launch_modes
             for map_launch in (False, True)
         })
         self.assertEqual(pickers, {(profile, True) for profile in client_profiles}
@@ -198,9 +212,9 @@ class LaunchAndTransitionSourceTests(unittest.TestCase):
         self.assertIn("dm/mohdm1", multiplayer)
         self.assertTrue(all(name.startswith(("dm/", "obj/")) for name in multiplayer))
         self.assertEqual({item["value"] for item in inputs["mohaaMpGameType"]["options"]}, {"1", "2", "3", "4"})
-        for renderer in ("glx", "vk", "rtx"):
-            sp = configs[f"SP m1l1 Rangers Lead the Way {renderer}"]["args"]
-            mp = configs[f"MP dm/mohdm1 South France {renderer}"]["args"]
+        for mode_label in ("glx", "vk", "vk (RT)"):
+            sp = configs[f"SP m1l1 Rangers Lead the Way {mode_label}"]["args"]
+            mp = configs[f"MP dm/mohdm1 South France {mode_label}"]["args"]
             self.assertEqual(sp[sp.index("g_gametype")+1], "0")
             self.assertEqual(mp[mp.index("g_gametype")+1], "1")
             self.assertEqual(sp[sp.index("sv_maxclients")+1], "1")
