@@ -1,0 +1,124 @@
+{
+  "record": "2026-12-10-compat-gaps-and-rt-cpu-opt",
+  "date": "2026-12-10",
+  "baselineCommitAtStart": "94ec8326b987c0f91c6bafb3b8a1b1f099714e32",
+  "parentCommit": "e44388f05305c5a8c6eab02e8a7ae3407e172e32",
+  "platform": "windows-x86-host-x64",
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "compiler": "MSVC 19.44 (/W4 /WX, strict-warnings=true)",
+  "gateClosure": false,
+  "binaries": {
+    "fntech3.exe": {
+      "path": "meson/build/win32-dev/fntech3.exe",
+      "bytes": 15702016,
+      "sha256": "c49f31bee0c0e39ed8bd281c421fa4d3f53e3e1f7bbfa309818d081aa653b6ef"
+    },
+    "fnql_glx_x86.dll": {
+      "path": "meson/build/win32-dev/fnql_glx_x86.dll",
+      "bytes": 2766336,
+      "sha256": "f5a92815a9d2406b39b3c7a019be58039265e8214fd3c7cd9dc6e451d2f06efa"
+    },
+    "fnql_vk_x86.dll": {
+      "path": "meson/build/win32-dev/fnql_vk_x86.dll",
+      "bytes": 4196352,
+      "sha256": "040c1ca3fc196c06c613693123adb0fa83c2a622a25c7313b9ccc11abe0813fc"
+    }
+  },
+  "compatibilitySlices": {
+    "portalSkyPostProcessGuards": {
+      "profiles": ["rtcw-sp", "rtcw-mp", "jka-mp", "q3", "ql", "wolfet", "stvef-sp", "stvef-mp"],
+      "renderers": ["glx", "vk"],
+      "guardedPasses": ["globalFog", "worldCelOutline", "underwater", "motionBlur", "depthFadeSnapshot", "liquidSnapshot", "entityRefraction"],
+      "liveEvidence": {
+        "rtcwSpForestCelGlxSha256": "deafbd9987ef71589f89b12a5ea20613f449d5c7242f10671223844cd4bcd8a1",
+        "rtcwSpForestCelVkSha256": "bfb214756c3bf9b41211b233a1ba6b964cf070fd4c3f59d1dcc135bcaed04e3d",
+        "rtcwSpForestFogVkMsaa0Sha256": "bd63c54121bc5bedc677a025669449724eda1206387cbb04f1e752566ef8c920",
+        "rtcwSpForestFogVkRtSha256": "f33a155459fca43b51a8964fc0338fc0ced601962002b48f5fd12c9ce82017c9"
+      }
+    },
+    "jkaMpDisintegrationAndG2SurfaceStatus": {
+      "profile": "jka-mp",
+      "retailEvidence": {
+        "binary": "jamp.exe 1.01",
+        "rfDisintegrate1": "0x10000",
+        "rfDisintegrate2": "0x20000",
+        "rdfNofog": "0x40",
+        "endTimeOffsetBytes": 176,
+        "cgameImportServed": 324,
+        "cgameImportName": "CG_G2_GETSURFACERENDERSTATUS",
+        "clientSurfaceOffTrim": true
+      },
+      "rtFallback": "raster_overlay",
+      "liveEvidence": {
+        "mpFfa1GlxExit": 0,
+        "mpFfa1GlxSha256": "1e5c5fe3b4c657e12adfa7126185cceaa098cb5d8908d85e3b59df3afc6913c3",
+        "mpFfa1VkExit": 0,
+        "mpFfa1VkSha256": "94170ddef6637a7f9616ffe79c4a4d2542c42c771a17959632adc4db5e5def3e",
+        "mpDuel6PortalVkExit": 0,
+        "mpDuel6PortalVkSha256": "81beb260af49279aa1497d2fa195ee7b059992137a5b18e38b369a7558ca495c"
+      }
+    },
+    "qlFontStashTempHunkLifetime": {
+      "profile": "ql",
+      "liveScene": "campgrounds ca",
+      "hunkFreeTempMemoryWarningsBefore": 6,
+      "hunkFreeTempMemoryWarningsAfter": 0,
+      "screenshotSha256": "e85869a9f798536ae63c404d3282ae786d43821ba64e808f22b4f5bc0eaf7136"
+    },
+    "rtcwTopDownTgaParity": {
+      "profiles": ["rtcw-sp", "rtcw-mp"],
+      "retailEvidence": {
+        "wolfSpAddress": "0x456c0e",
+        "wolfMpAddress": "0x46a55e"
+      },
+      "liveScene": "rtcw-mp mp_village",
+      "topDownTgaWarningsBefore": 6,
+      "topDownTgaWarningsAfter": 0
+    }
+  },
+  "vulkanRtCpuBenchmarks": {
+    "msvcX86O2Microbenchmark": {
+      "triangles": 45000,
+      "vertices": 60000,
+      "entities": 200,
+      "interleavedRounds": 3,
+      "stagesMs": {
+        "addMs": {"before": 0.622, "after": 0.395, "deltaPct": -36.5},
+        "remapMs": {"before": 0.215, "after": 0.202, "deltaPct": -6.0},
+        "motionRecMs": {"before": 0.708, "after": 0.147, "deltaPct": -79.2},
+        "partMs": {"before": 0.302, "after": 0.325, "deltaPct": 7.4},
+        "prevPosMs": {"before": 0.384, "after": 0.273, "deltaPct": -28.9},
+        "bvhRefitMs": {"before": 1.234, "after": 0.680, "deltaPct": -44.8},
+        "bvhBuildMs": {"before": 15.149, "after": 14.710, "deltaPct": -2.9},
+        "steadyFrameMs": {"before": 3.431, "after": 2.081, "deltaPct": -39.3}
+      }
+    },
+    "liveQ3FourRtCompute": {
+      "profile": "q3",
+      "map": "four",
+      "resolution": [960, 540],
+      "steadyWindows": 4,
+      "gpuTraceMedianMs": {"before": 15.05, "after": 15.07},
+      "gpuTotalMedianMs": {"before": 17.53, "after": 17.55},
+      "cpuSteadyMedianMs": {"before": 1.890, "after": 0.955, "deltaPct": -49.5},
+      "cpuSteadyMeanMs": {"before": 1.843, "after": 1.048, "deltaPct": -43.1},
+      "cpuSteadyMinMs": {"before": 1.350, "after": 0.700, "deltaPct": -48.1},
+      "screenshotBeforeSha256": "1e3f5a1a6b5b412adaae5f4c60babd42684647b313ddd25d006b2db67587ae15",
+      "screenshotAfterSha256": "3d223bcfc3cecae0a72285ae60bd739e134443de498ecd39715372739220a612"
+    },
+    "liveMohaaM1l1RtCompute": {
+      "profile": "mohaa",
+      "map": "m1l1",
+      "resolution": [1280, 720],
+      "dynamicTrianglesApprox": 44000,
+      "steadyWindows": 23,
+      "cpuSteadyMedianMs": {"before": 6.890, "after": 5.270, "deltaPct": -23.5},
+      "cpuSteadyMeanMs": {"before": 7.560, "after": 5.122, "deltaPct": -32.2},
+      "cpuSteadyMinMs": {"before": 6.010, "after": 4.250, "deltaPct": -29.3},
+      "extractSteadyMedianMs": {"before": 4.180, "after": 3.000, "deltaPct": -28.2},
+      "extractSteadyMeanMs": {"before": 4.657, "after": 2.990, "deltaPct": -35.8},
+      "sceneSteadyMedianMs": {"before": 2.700, "after": 2.030, "deltaPct": -24.8},
+      "sceneSteadyMeanMs": {"before": 2.820, "after": 2.047, "deltaPct": -27.4}
+    }
+  }
+}

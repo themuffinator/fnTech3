@@ -1569,6 +1569,10 @@ void RE_RenderScene( const refdef_t *fd ) {
 	tr.refdef.time = fd->time;
 	tr.refdef.rdflags = fd->rdflags;
 	tr.refdef.rtcw = fd->rtcw;
+	tr.refdef.skyboxPortalScene = ri.gameId == COM_GAME_WOLFET ? fd->wolfet.skyboxPortal :
+		ri.gameId == COM_GAME_JKA_MP ? fd->jka.skyboxPortal :
+		R_UsesRTCWLighting() ? fd->rtcw.skyboxPortal : qfalse;
+	tr.refdef.jkaNoFog = ( ri.gameId == COM_GAME_JKA_MP && fd->jka.noFog ) ? qtrue : qfalse;
 	// American McGee's Alice: far plane, sky portal and keepDepth, as its
 	// RE_RenderScene copies them (alice.exe 0x00491870); one sky portal a scene
 	if ( R_GAME_HAS_RITUAL_VIEW( ri.gameId ) ) {

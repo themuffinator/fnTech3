@@ -134,8 +134,6 @@ void R_LoadTGA ( const char *name, byte **pic, int *width, int *height)
 	}
 
 
-	targa_rgba = (byte *)ri.Malloc (numPixels);
-
 	if (targa_header.id_length != 0)
 	{
 		if (buf_p + targa_header.id_length > end)
@@ -144,12 +142,31 @@ void R_LoadTGA ( const char *name, byte **pic, int *width, int *height)
 		buf_p += targa_header.id_length;  // skip TARGA image comment
 	}
 
-	if ( targa_header.image_type == 2 || targa_header.image_type == 3 )
+	// The pixel data has to be there before the image is allocated: the
+	// header alone can ask for two gigabytes.  The byte count is formed in
+	// 64 bits; in 32 it wraps for a large image and a file holding only a
+	// header passed as complete, after which the copy ran off its end.
 	{
-		if ( buf_p + columns * rows * targa_header.pixel_size / 8 > end )
-		{
+		const uint64_t pixels = (uint64_t)columns * rows;
+		const uint64_t available = (uint64_t)( end - buf_p );
+		uint64_t needed;
+
+		if ( targa_header.image_type == 10 ) {
+			// run-length data: a packet of 1 + pixel bytes yields at most 128 pixels
+			needed = ( ( pixels + 127 ) / 128 ) * ( 1 + targa_header.pixel_size / 8 );
+		} else {
+			needed = pixels * ( targa_header.pixel_size / 8 );
+		}
+		if ( needed > available ) {
+			ri.FS_FreeFile( buffer.v );
 			ri.Error( ERR_DROP, "LoadTGA: file truncated (%s)", name );
 		}
+	}
+
+	targa_rgba = (byte *)ri.Malloc (numPixels);
+
+	if ( targa_header.image_type == 2 || targa_header.image_type == 3 )
+	{
 		// Uncompressed RGB or gray scale image
 		switch ( targa_header.pixel_size ) {
 			case 8:
@@ -311,7 +328,13 @@ void R_LoadTGA ( const char *name, byte **pic, int *width, int *height)
   }
   // instead we just print a warning; Enemy Territory ignores the flag
   // silently, and its own images carry it
-  if ((targa_header.attributes & 0x20) && ri.gameId != COM_GAME_WOLFET && !jediRows) {
+  // RTCW SP/MP (WolfSP.exe 0x456c0e, WolfMP.exe 0x46a55e) and Enemy Territory
+  // ignore bit 0x20 silently.
+  if ((targa_header.attributes & 0x20) &&
+      ri.gameId != COM_GAME_WOLFET &&
+      ri.gameId != COM_GAME_RTCW_SP &&
+      ri.gameId != COM_GAME_RTCW_MP &&
+      !jediRows) {
     ri.Printf( PRINT_WARNING, "WARNING: '%s' TGA file header declares top-down image, ignoring\n", name);
   }
 

@@ -62,10 +62,10 @@ int main() {
 	assert( raven::View( base, plain ) == raven::Status::Ok && !plain.jka.skyboxPortal && !plain.rdflags );
 	// Every combination of Raven's eight named flags: served exactly when it
 	// asks for nothing but no world (0x1), hyperspace (0x4), the sky portal's
-	// scene (0x8) with its world (0x10), and draw-sky (0x10).
+	// scene (0x8) with its world (0x10), draw-sky (0x10), and RDF_NOFOG (0x40).
 	for ( uint32_t flags = 0; flags < 0x100; ++flags ) {
 		auto view = base; view.rdflags = int32_t( flags );
-		const bool served = !( flags & ~0x1du ) && !( ( flags & 0x8u ) && !( flags & 0x10u ) );
+		const bool served = !( flags & ~0x5du ) && !( ( flags & 0x8u ) && !( flags & 0x10u ) );
 		refdef_t out{}; std::memset( &out, 0x5a, sizeof( out ) );
 		const auto before = out;
 		const auto status = raven::View( view, out );
@@ -75,17 +75,17 @@ int main() {
 			assert( status == raven::Status::ViewFlags && !std::memcmp( &out, &before, sizeof( out ) ) );
 			assert( name != "served" );
 			if ( flags & 0x20u ) assert( name == "the automap (0x20)" );
-			else if ( flags & 0x40u ) assert( name == "no global fog in this view (0x40)" );
 			else if ( flags & 0x80u ) assert( name == "force sight (0x80)" );
 			else if ( flags & 0x2u ) assert( name == "a bit Raven never named" );
 			else assert( name == "a sky portal's scene without its world (0x8 without 0x10)" );
 			continue;
 		}
 		assert( name == "served" );
-		// The portal crosses as its own engine field and nothing else moves:
-		// no Quake III flag stands for it, and the record is otherwise the
-		// same conversion as a plain view's.
+		// The portal and RDF_NOFOG cross as their own engine fields and nothing
+		// else moves: no Quake III flag stands for them, and the record is
+		// otherwise the same conversion as a plain view's.
 		assert( out.jka.skyboxPortal == ( ( flags & 0x8u ) ? qtrue : qfalse ) );
+		assert( out.jka.noFog == ( ( flags & 0x40u ) ? qtrue : qfalse ) );
 		assert( out.rdflags == int( ( flags & 1u ? RDF_NOWORLDMODEL : 0 ) | ( flags & 4u ? RDF_HYPERSPACE : 0 ) ) );
 		auto expected = plain; expected.rdflags = out.rdflags; expected.jka = out.jka;
 		assert( !std::memcmp( &out, &expected, sizeof( out ) ) );
@@ -97,11 +97,11 @@ int main() {
 		assert( std::string( raven::ViewFlagsName( view.rdflags ) ) != "served" );
 	}
 	// The exact words the retail client game submits.
-	for ( int32_t flags : { 0x10, 0x18, 0x1, 0x5 } ) {
+	for ( int32_t flags : { 0x10, 0x18, 0x1, 0x5, 0x50 } ) {
 		auto view = base; view.rdflags = flags; refdef_t out{};
 		assert( raven::View( view, out ) == raven::Status::Ok );
 	}
-	for ( int32_t flags : { 0x21, 0x50 } ) {
+	for ( int32_t flags : { 0x21 } ) {
 		auto view = base; view.rdflags = flags; refdef_t out{};
 		assert( raven::View( view, out ) == raven::Status::ViewFlags );
 	}

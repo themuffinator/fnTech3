@@ -40,6 +40,7 @@ typedef struct {
 	const shader_t	*shader;
 	rtOwner_t		owner;
 	qboolean		masked;
+	uint32_t		flags;
 } rtMaterialInfo_t;
 
 typedef struct {
@@ -179,6 +180,7 @@ static qboolean RT_MaterialsBegin( void )
 			s_rtMaterials.shaderMaterial[ tr.defaultShader->index ] = 1;
 		}
 	}
+	info.flags = fallback.flags;
 	s_rtMaterials.materials[0] = fallback;
 	s_rtMaterials.info[0] = info;
 	s_rtMaterials.numMaterials = 1;
@@ -1336,6 +1338,7 @@ static uint32_t RT_MaterialIndexForShader( const shader_t *shader )
 	if ( !RT_TranslateMaterial( shader, &material, &info ) ) {
 		return 0;
 	}
+	info.flags = material.flags;
 	s_rtMaterials.materials[ s_rtMaterials.numMaterials ] = material;
 	s_rtMaterials.info[ s_rtMaterials.numMaterials ] = info;
 	*slot = (int32_t)s_rtMaterials.numMaterials + 1;
@@ -1343,7 +1346,7 @@ static uint32_t RT_MaterialIndexForShader( const shader_t *shader )
 	return s_rtMaterials.numMaterials++;
 }
 
-static rtOwner_t RT_MaterialOwner( uint32_t materialIndex )
+static ID_INLINE rtOwner_t RT_MaterialOwner( uint32_t materialIndex )
 {
 	if ( materialIndex >= s_rtMaterials.numMaterials ) {
 		return RT_OWNER_RASTER;
@@ -1351,15 +1354,15 @@ static rtOwner_t RT_MaterialOwner( uint32_t materialIndex )
 	return s_rtMaterials.info[ materialIndex ].owner;
 }
 
-static qboolean RT_MaterialMasked( uint32_t materialIndex )
+static ID_INLINE qboolean RT_MaterialMasked( uint32_t materialIndex )
 {
 	return ( materialIndex < s_rtMaterials.numMaterials &&
 		s_rtMaterials.info[ materialIndex ].masked ) ? qtrue : qfalse;
 }
 
-static uint32_t RT_MaterialFlags( uint32_t materialIndex )
+static ID_INLINE uint32_t RT_MaterialFlags( uint32_t materialIndex )
 {
-	return ( materialIndex < s_rtMaterials.numMaterials ) ? s_rtMaterials.materials[ materialIndex ].flags : 0u;
+	return ( materialIndex < s_rtMaterials.numMaterials ) ? s_rtMaterials.info[ materialIndex ].flags : 0u;
 }
 
 static qboolean RT_MaterialReferencesShader( const shader_t *shader )

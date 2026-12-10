@@ -712,13 +712,36 @@ static void RT_ResetCpuGeometry( vkRtCpuGeometry_t *geometry )
 // Per-geometry material slots to global materials, from firstVertex on.
 static void RT_RemapMaterials( vkRtCpuGeometry_t *geometry, uint32_t firstVertex )
 {
+	uint32_t localMap[256];
+	uint32_t defaultMaterial = 0u;
+	qboolean hasDefault = qfalse;
+	const uint32_t numMaterials = geometry->numMaterials;
 	uint32_t i;
 
-	for ( i = firstVertex; i < geometry->numVertices; i++ ) {
-		vkRtPackedVertex_t *v = &geometry->vertices[i];
-		const shader_t *shader = ( v->materialIndex < geometry->numMaterials ) ?
-			geometry->materialShaders[ v->materialIndex ] : tr.defaultShader;
-		v->materialIndex = RT_MaterialIndexForShader( shader );
+	if ( numMaterials <= ARRAY_LEN( localMap ) ) {
+		for ( i = 0; i < numMaterials; i++ ) {
+			localMap[i] = RT_MaterialIndexForShader( geometry->materialShaders[i] );
+		}
+		for ( i = firstVertex; i < geometry->numVertices; i++ ) {
+			vkRtPackedVertex_t *v = &geometry->vertices[i];
+			const uint32_t slot = v->materialIndex;
+			if ( slot < numMaterials ) {
+				v->materialIndex = localMap[slot];
+			} else {
+				if ( !hasDefault ) {
+					defaultMaterial = RT_MaterialIndexForShader( tr.defaultShader );
+					hasDefault = qtrue;
+				}
+				v->materialIndex = defaultMaterial;
+			}
+		}
+	} else {
+		for ( i = firstVertex; i < geometry->numVertices; i++ ) {
+			vkRtPackedVertex_t *v = &geometry->vertices[i];
+			const shader_t *shader = ( v->materialIndex < numMaterials ) ?
+				geometry->materialShaders[ v->materialIndex ] : tr.defaultShader;
+			v->materialIndex = RT_MaterialIndexForShader( shader );
+		}
 	}
 	geometry->numMaterials = 0;
 }
@@ -821,12 +844,21 @@ static qboolean RT_PartitionTriangles( vkRtCpuGeometry_t *geometry, qboolean wor
 	for ( i = 0, t = 0; i + 2 < geometry->numIndices; i += 3, t++ ) {
 		const uint32_t code = s_rt.partitionCodes[t];
 		const uint32_t bucket = code & ~RT_PART_CODE_FILTER;
+		const uint32_t i0 = geometry->indices[i + 0];
+		const uint32_t i1 = geometry->indices[i + 1];
+		const uint32_t i2 = geometry->indices[i + 2];
 		if ( bucket < RT_WORLD_PARTS ) {
-			Com_Memcpy( s_rt.partition + start[bucket], geometry->indices + i, 3 * sizeof( uint32_t ) );
+			uint32_t *dst = s_rt.partition + start[bucket];
+			dst[0] = i0;
+			dst[1] = i1;
+			dst[2] = i2;
 			start[bucket] += 3;
 		}
 		if ( code & RT_PART_CODE_FILTER ) {
-			Com_Memcpy( s_rt.partition + start[RT_PART_FILTER], geometry->indices + i, 3 * sizeof( uint32_t ) );
+			uint32_t *dst = s_rt.partition + start[RT_PART_FILTER];
+			dst[0] = i0;
+			dst[1] = i1;
+			dst[2] = i2;
 			start[RT_PART_FILTER] += 3;
 		}
 	}
@@ -985,11 +1017,14 @@ static int RT_EntityClass( const trRefEntity_t *ent )
 	if ( ent->e.reType != RT_MODEL || ent->e.hModel <= 0 ) {
 		return -1;
 	}
-	// a Jedi Academy entity's own colour or alpha replaces its stages'
-	// (tr_jka_entity.h), which the trace's per-shader materials cannot carry,
-	// and a distortion copy only refracts what is behind it
-	// (tr_entity_refraction.h): raster draws both
+	// a Jedi Academy entity's own colour, alpha or disintegration replaces its
+	// stages' (tr_jka_entity.h), which the trace's per-shader materials cannot
+	// carry, and a distortion copy only refracts what is behind it
+	// (tr_entity_refraction.h): raster draws them
 	if ( ent->e.jka.rgbTint || ent->e.jka.forceAlpha || ent->e.jka.distortion ) {
+		return -1;
+	}
+	if ( ent->e.jka.disintegrate1 || ent->e.jka.disintegrate2 ) {
 		return -1;
 	}
 	// nor can they carry Elite Force's forced alpha, which blends an entity's
@@ -1156,8 +1191,8 @@ static void RT_MotionRecord( const trRefEntity_t *ent, int cls, uint32_t first, 
 	const vkRtCpuGeometry_t *geometry = &s_rt.dynamic[cls];
 	const uint32_t count = geometry->numVertices - first;
 	rtMotionEntity_t *record;
-	uint64_t topology = 14695981039346656037ull;
-	uint32_t v, k;
+	uint64_t topology;
+	uint32_t v;
 	int identity = -1;
 
 	if ( count == 0 || !RT_Vec3Valid( ent->e.origin, RT_LIGHT_MAX_COORD ) ||
@@ -1177,21 +1212,48 @@ static void RT_MotionRecord( const trRefEntity_t *ent, int cls, uint32_t first, 
 	else if ( ri.gameId == COM_GAME_MOHAA ) identity = ent->e.mohaa.pose.entityNumber;
 	record->identity = identity >= 0 && identity < 1022 ? identity : -1;
 	// the topology below holds the global material indices, which keep their
-	// meaning while the table only grows; a new table renumbers them
+	// meaning while the table only grows; a new table renumbers them.
+	// Four independent 32-bit FNV-1a lanes avoid serial 64-bit multiplies
+	// (__allmul on x86) while staying sensitive to every index, material and UV.
 	record->materialGeneration = s_rtMaterialTables;
-	for ( v = firstIndex; v < geometry->numIndices; v++ ) {
-		topology = ( topology ^ ( geometry->indices[v] - first ) ) * 1099511628211ull;
-	}
-	for ( v = first; v < geometry->numVertices; v++ ) {
-		const vkRtPackedVertex_t *vertex = &geometry->vertices[v];
-		topology = ( topology ^ vertex->materialIndex ) * 1099511628211ull;
-		// UV and material order identify parts even when connectivity and
-		// vertex counts alone coincide. Position/normal vary with the pose.
-		for ( k = 0; k < 2; k++ ) {
-			uint32_t word;
-			Com_Memcpy( &word, &vertex->texCoord[k], sizeof( word ) );
-			topology = ( topology ^ word ) * 1099511628211ull;
+	{
+		uint32_t h0 = 2166136261u;
+		uint32_t h1 = 2166136261u ^ 0x9e3779b9u;
+		uint32_t h2 = 2166136261u ^ 0x7f4a7c15u;
+		uint32_t h3 = 2166136261u ^ 0x85ebca6bu;
+		const uint32_t numIndices = geometry->numIndices;
+		const uint32_t *indices = geometry->indices;
+		const vkRtPackedVertex_t *vertices = geometry->vertices;
+		uint32_t lo, hi;
+
+		for ( v = firstIndex; v + 3u < numIndices; v += 4u ) {
+			h0 = ( h0 ^ ( indices[v + 0u] - first ) ) * 16777619u;
+			h1 = ( h1 ^ ( indices[v + 1u] - first ) ) * 16777619u;
+			h2 = ( h2 ^ ( indices[v + 2u] - first ) ) * 16777619u;
+			h3 = ( h3 ^ ( indices[v + 3u] - first ) ) * 16777619u;
 		}
+		for ( ; v < numIndices; v++ ) {
+			h0 = ( h0 ^ ( indices[v] - first ) ) * 16777619u;
+		}
+		// Mix index count so a shift between index and vertex boundaries never collides.
+		h3 = ( h3 ^ ( numIndices - firstIndex ) ) * 16777619u;
+		for ( v = first; v < geometry->numVertices; v++ ) {
+			const vkRtPackedVertex_t *vertex = &vertices[v];
+			uint32_t uv0, uv1;
+			// UV and material order identify parts even when connectivity and
+			// vertex counts alone coincide. Position/normal vary with the pose.
+			Com_Memcpy( &uv0, &vertex->texCoord[0], sizeof( uv0 ) );
+			Com_Memcpy( &uv1, &vertex->texCoord[1], sizeof( uv1 ) );
+			h0 = ( h0 ^ vertex->materialIndex ) * 16777619u;
+			h1 = ( h1 ^ uv0 ) * 16777619u;
+			h2 = ( h2 ^ uv1 ) * 16777619u;
+			h3 = ( h3 ^ ( vertex->materialIndex ^ uv0 ^ uv1 ) ) * 16777619u;
+		}
+		lo = ( h0 ^ ( ( h1 >> 13 ) | ( h1 << 19 ) ) ^ ( h2 * 2246822519u ) ) * 16777619u;
+		hi = ( h2 ^ ( ( h3 >> 17 ) | ( h3 << 15 ) ) ^ ( h0 * 3266489917u ) ) * 16777619u;
+		lo ^= lo >> 16;
+		hi ^= hi >> 16;
+		topology = ( (uint64_t)hi << 32 ) | (uint64_t)lo;
 	}
 	record->topology = topology;
 	VectorCopy( ent->e.origin, record->origin );
@@ -2060,6 +2122,7 @@ static qboolean RT_WritePreviousPositions( rtFrame_t *frame, const uint32_t vert
 {
 	rtMotionFrame_t *current = &s_rt.motion[0];
 	rtMotionFrame_t *last = &s_rt.motion[1];
+	uint32_t cursor[RT_DYNAMIC_CLASSES];
 	float *dst;
 	uint32_t e, v, total = 0;
 	int c;
@@ -2070,14 +2133,7 @@ static qboolean RT_WritePreviousPositions( rtFrame_t *frame, const uint32_t vert
 	}
 	dst = (float *)frame->previous.mapped;
 	for ( c = 0; c < RT_DYNAMIC_CLASSES; c++ ) {
-		const vkRtCpuGeometry_t *g = &s_rt.dynamic[c];
-		for ( v = 0; v < g->numVertices; v++ ) {
-			float *p = dst + ( vertexBase[c] + v ) * 4u;
-			p[0] = g->vertices[v].xyz[0];
-			p[1] = g->vertices[v].xyz[1];
-			p[2] = g->vertices[v].xyz[2];
-			p[3] = 0.0f;
-		}
+		cursor[c] = 0;
 	}
 	if ( !s_rt.hasPrevCamera ) {
 		last->numEntities = 0;
@@ -2087,27 +2143,74 @@ static qboolean RT_WritePreviousPositions( rtFrame_t *frame, const uint32_t vert
 		const float elapsed = s_rt.temporalTimeUs > 0 ? Com_Clamp( 0.0005f, 0.05f,
 			(float)( (double)( nowUs - s_rt.temporalTimeUs ) * 1e-6 ) ) : 1.0f / 60.0f;
 		const float matchDist = 8.0f + 2000.0f * elapsed;
+
+		// Single streaming write to write-combined mapped GPU memory per vertex,
+		// without interleaving write-back RAM writes that would flush WC buffers.
 		for ( e = 0; e < current->numEntities; e++ ) {
 			const rtMotionEntity_t *now = &current->entities[e];
+			const vkRtCpuGeometry_t *g = &s_rt.dynamic[now->cls];
 			const int matched = RT_MotionMatch( current->entities, current->numEntities, e,
 				last->entities, last->numEntities, matchDist );
 			rtMotionEntity_t *best = matched >= 0 ? &last->entities[matched] : NULL;
+			const uint32_t first = now->first;
+			const uint32_t count = now->count;
+			const uint32_t base = vertexBase[now->cls];
+
+			// Fill any unrecorded gap before this entity (e.g. skipped origin) once with w = 0.
+			if ( first > cursor[now->cls] ) {
+				float *p = dst + ( base + cursor[now->cls] ) * 4u;
+				for ( v = cursor[now->cls]; v < first; v++, p += 4 ) {
+					const float *xyz = g->vertices[v].xyz;
+					p[0] = xyz[0];
+					p[1] = xyz[1];
+					p[2] = xyz[2];
+					p[3] = 0.0f;
+				}
+			}
+
 			if ( best && best->first + best->count <= last->numPositions ) {
+				const float *old = last->positions + best->first * 3u;
+				float *p = dst + ( base + first ) * 4u;
 				best->taken = qtrue;
-				for ( v = 0; v < now->count; v++ ) {
-					float *p = dst + ( vertexBase[now->cls] + now->first + v ) * 4u;
-					const float *old = last->positions + ( best->first + v ) * 3u;
+				for ( v = 0; v < count; v++, p += 4, old += 3 ) {
 					p[0] = old[0];
 					p[1] = old[1];
 					p[2] = old[2];
 					p[3] = 1.0f;
 				}
+			} else {
+				float *p = dst + ( base + first ) * 4u;
+				for ( v = 0; v < count; v++, p += 4 ) {
+					const float *xyz = g->vertices[first + v].xyz;
+					p[0] = xyz[0];
+					p[1] = xyz[1];
+					p[2] = xyz[2];
+					p[3] = 0.0f;
+				}
 			}
-			total += now->count;
+			if ( first + count > cursor[now->cls] ) {
+				cursor[now->cls] = first + count;
+			}
+			total += count;
 		}
 	}
 
-	// this frame's positions, for the next
+	// Fill any trailing vertices not covered by a motion record (e.g. test caster).
+	for ( c = 0; c < RT_DYNAMIC_CLASSES; c++ ) {
+		const vkRtCpuGeometry_t *g = &s_rt.dynamic[c];
+		if ( cursor[c] < g->numVertices ) {
+			float *p = dst + ( vertexBase[c] + cursor[c] ) * 4u;
+			for ( v = cursor[c]; v < g->numVertices; v++, p += 4 ) {
+				const float *xyz = g->vertices[v].xyz;
+				p[0] = xyz[0];
+				p[1] = xyz[1];
+				p[2] = xyz[2];
+				p[3] = 0.0f;
+			}
+		}
+	}
+
+	// Save this frame's positions in write-back RAM for the next frame.
 	if ( !RT_BvhGrow( (void **)&current->positions, &current->positionCapacity, 0, total * 3u, sizeof( float ) ) ) {
 		current->numEntities = 0;
 		current->numPositions = 0;
@@ -2116,12 +2219,18 @@ static qboolean RT_WritePreviousPositions( rtFrame_t *frame, const uint32_t vert
 		for ( e = 0; e < current->numEntities; e++ ) {
 			rtMotionEntity_t *now = &current->entities[e];
 			const vkRtCpuGeometry_t *g = &s_rt.dynamic[now->cls];
-			for ( v = 0; v < now->count; v++ ) {
-				VectorCopy( g->vertices[ now->first + v ].xyz, current->positions + ( offset + v ) * 3u );
+			float *save = current->positions + offset * 3u;
+			const uint32_t first = now->first;
+			const uint32_t count = now->count;
+			for ( v = 0; v < count; v++, save += 3 ) {
+				const float *xyz = g->vertices[first + v].xyz;
+				save[0] = xyz[0];
+				save[1] = xyz[1];
+				save[2] = xyz[2];
 			}
 			now->first = offset;
 			now->taken = qfalse;
-			offset += now->count;
+			offset += count;
 		}
 		current->numPositions = offset;
 	}
@@ -2198,8 +2307,16 @@ static qboolean RT_RecordSceneBuild( rtFrame_t *frame, VkCommandBuffer cmd, uint
 			if ( g->numVertices ) {
 				Com_Memcpy( dstVertices + vertexBase[c], g->vertices, (size_t)g->numVertices * sizeof( vkRtPackedVertex_t ) );
 			}
-			for ( i = 0; i < g->numIndices; i++ ) {
-				dstIndices[ primBase[c] * 3u + i ] = g->indices[i] + vertexBase[c];
+			if ( g->numIndices ) {
+				uint32_t *dst = dstIndices + primBase[c] * 3u;
+				if ( vertexBase[c] == 0 ) {
+					Com_Memcpy( dst, g->indices, (size_t)g->numIndices * sizeof( uint32_t ) );
+				} else {
+					const uint32_t base = vertexBase[c];
+					for ( i = 0; i < g->numIndices; i++ ) {
+						dst[i] = g->indices[i] + base;
+					}
+				}
 			}
 		}
 	}

@@ -153,9 +153,27 @@ int main() {
         assert(out.jka.setAnimIndex&&out.skinNum==-5&&out.jka.distortion==((flags&0x2000u)?qtrue:qfalse));
         rejectedEntity(4,flags|0x1000u,raven::Status::EntityFlags);
     }
-    // Its single-player value is not a multiplayer flag.
-    rejectedEntity(4,0x20000u,raven::Status::EntityFlags);
-    entity=original;assert(raven::ReadEntity(entity.data()+3,out)==raven::Status::Ok&&!out.jka.distortion&&!out.jka.setAnimIndex);
+    // RF_DISINTEGRATE1 (0x20000) and RF_DISINTEGRATE2 (0x40000) cross as their
+    // own engine fields with a validated finite endTime (jamp.exe 0x4ae2a5,
+    // 0x4aef72, 0x4b1ba0, 0x4b1d60).
+    constexpr std::size_t endTimeOffset = offsetof(fntech3_jka_mp_refEntity_t, endTime);
+    static_assert(endTimeOffset == 176);
+    for(uint32_t flags : {0x20000u,0x40000u,0x60000u,0x40800u}) {
+        entity=original;write(entity,4,flags|0x3cfu);write(entity,endTimeOffset,1234.5f);
+        assert(raven::ReadEntity(entity.data()+3,out)==raven::Status::Ok&&out.renderfx==0x3cf);
+        assert(out.jka.disintegrate1==((flags&0x20000u)?qtrue:qfalse));
+        assert(out.jka.disintegrate2==((flags&0x40000u)?qtrue:qfalse));
+        assert(out.jka.rgbTint==((flags&0x800u)?qtrue:qfalse));
+        assert(out.jka.endTime==1234.5f);
+        rejectedEntity(4,flags|0x1000u,raven::Status::EntityFlags);
+        // Non-finite endTime is rejected when disintegrating.
+        for(uint32_t bits : {0x7fc01234u,0x7f800000u,0xff800000u}) {
+            entity=original;write(entity,4,flags);write(entity,endTimeOffset,bits);
+            auto saved=out;assert(raven::ReadEntity(entity.data()+3,out)==raven::Status::InvalidRecord&&same(saved,out));
+        }
+    }
+    entity=original;write(entity,endTimeOffset,uint32_t(0x7fc01234u));
+    assert(raven::ReadEntity(entity.data()+3,out)==raven::Status::Ok&&!out.jka.disintegrate1&&!out.jka.disintegrate2&&!out.jka.distortion&&!out.jka.setAnimIndex);
     rejectedEntity(48,2,raven::Status::InvalidRecord);
     for(std::size_t offset : {12u,52u,64u,84u,92u,96u,100u,108u,120u,128u})
         for(uint32_t bits : {0x7fc01234u,0x7f800000u,0xff800000u}) rejectedEntity(offset,bits,raven::Status::InvalidRecord);
@@ -199,17 +217,20 @@ int main() {
         view=sourceView;write(view,offset,bad);auto saved=fd;
         assert(raven::ReadView(view.data()+3,fd)==status&&same(saved,fd));
     };
-    // A sky portal's scene (0x8) is served as the retail client game sends it,
-    // with its world (0x10), and crosses as its own engine field; without
-    // 0x10, and the automap, no-fog and force-sight flags, stay refused.
-    for(uint32_t flags:{24u,25u,28u,29u}) {
+    // A sky portal's scene (0x8) is served with its world (0x10), and
+    // RDF_NOFOG (0x40) crosses as its own engine field (jamp.exe 0x4a62a0);
+    // 0x8 without 0x10, automap (0x20), and force sight (0x80) stay refused.
+    for(uint32_t flags:{24u,25u,28u,29u,64u,80u,88u}) {
         view=sourceView;write(view,92,flags);const auto guarded=view;
         assert(raven::ReadView(view.data()+3,fd)==raven::Status::Ok&&view==guarded);
         refdef_t expected{};assert(raven::ReadView(sourceView.data()+3,expected)==raven::Status::Ok);
-        expected.rdflags=int(flags&5u);expected.jka.skyboxPortal=qtrue;assert(same(fd,expected));
+        expected.rdflags=int(flags&5u);
+        expected.jka.skyboxPortal=(flags&8u)?qtrue:qfalse;
+        expected.jka.noFog=(flags&0x40u)?qtrue:qfalse;
+        assert(same(fd,expected));
     }
-    assert(raven::ReadView(sourceView.data()+3,fd)==raven::Status::Ok&&!fd.jka.skyboxPortal);
-    for(uint32_t flags : {2u,8u,9u,12u,13u,32u,56u,64u,88u,128u,152u,0x100u,0xffffffffu}) rejectedView(92,flags,raven::Status::ViewFlags);
+    assert(raven::ReadView(sourceView.data()+3,fd)==raven::Status::Ok&&!fd.jka.skyboxPortal&&!fd.jka.noFog);
+    for(uint32_t flags : {2u,8u,9u,12u,13u,32u,56u,72u,128u,152u,0x100u,0xffffffffu}) rejectedView(92,flags,raven::Status::ViewFlags);
     for(std::size_t offset : {16u,20u,24u,48u,80u}) rejectedView(offset,0x7fc01234u,raven::Status::InvalidRecord);
     for(std::size_t offset : {8u,12u}) rejectedView(offset,0,raven::Status::InvalidRecord);
     rejectedView(0,uint32_t(INT_MAX),raven::Status::InvalidRecord);rejectedView(4,0xffffffffu,raven::Status::InvalidRecord);

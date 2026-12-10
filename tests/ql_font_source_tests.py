@@ -167,6 +167,21 @@ class QLFontSourceTests(unittest.TestCase):
         self.assertIn("#if defined( _WIN32 )", source)
         self.assertIn("QL_LoadWindowsFallbackFace", source)
 
+    def test_host_faces_do_not_retain_temp_hunk_file_buffers(self) -> None:
+        source = read("code/renderercommon/tr_font_stash.c")
+        load_start = source.index("static qboolean QL_LoadHostFace(")
+        load_end = source.index("\n}\n", load_start)
+        load_fn = source[load_start:load_end]
+        self.assertIn("ri.Malloc( length )", load_fn)
+        self.assertIn("ri.FS_FreeFile( fileData )", load_fn)
+        self.assertLess(load_fn.index("ri.FS_FreeFile( fileData )"), load_fn.index("QL_AddHostFaceData("))
+
+        done_start = source.index("void R_DoneHostFonts(")
+        done_end = source.index("\n}\n", done_start)
+        done_fn = source[done_start:done_end]
+        self.assertNotIn("FS_FreeFile", done_fn)
+        self.assertIn("ri.Free( qlHostFonts.faceData[i].data )", done_fn)
+
     def test_retail_font_atlas_debug_view_is_cross_backend(self) -> None:
         public = read("code/renderercommon/tr_public.h")
         screen = read("code/client/cl_scrn.cpp")

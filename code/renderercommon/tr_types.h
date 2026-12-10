@@ -136,6 +136,9 @@ typedef struct {
 								// its stages (code/renderercommon/tr_entity_refraction.h)
 	qboolean setAnimIndex;		// retail renderfx 0x80000 (single player's 0x20000): animMap
 								// stages show frame skinNum, not their timed frame
+	qboolean disintegrate1;		// retail renderfx 0x20000: hole-ripping colour/alpha & GE_C0 test
+	qboolean disintegrate2;		// retail renderfx 0x40000: hole-ripping colour/alpha & vertex expand
+	float endTime;				// retail refEntity_t.endTime: disintegration start timestamp (ms)
 	float saberLength;			// RT_JKA_SABER_GLOW: the blade's length along axis[0]
 	float lineWidth;			// RT_JKA_ORIENTEDLINE: its whole width, half either side
 	float lineSTScale;			// RT_JKA_ORIENTEDLINE: the texture's t at oldorigin
@@ -334,11 +337,14 @@ typedef struct {
 
 // Engine-owned Jedi Academy (jka-mp) view state: the scene its client game
 // draws from a level's sky portal (Raven's rdflags 0x8, always with 0x10)
-// before the view it is seen from. Once one has been drawn, the level's other
-// views leave their sky to it, as retail jamp.exe 1.01's renderer does
-// (RE_RenderScene 0x4abe18, RB_EndSurface 0x4af5c9).
+// before the view it is seen from, and RDF_NOFOG (0x40), which suppresses
+// BSP fog indices on surfaces added to that view (jamp.exe 1.01 0x4a62a0,
+// 0x4a8101, 0x4ab032, 0x4c3a24, 0x4c47bd). Once a sky portal has been drawn,
+// the level's other views leave their sky to it, as retail jamp.exe 1.01's
+// renderer does (RE_RenderScene 0x4abe18, RB_EndSurface 0x4af5c9).
 typedef struct {
 	qboolean skyboxPortal;
+	qboolean noFog;
 } jkaRenderView_t;
 
 typedef struct {

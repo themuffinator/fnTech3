@@ -847,6 +847,7 @@ static qboolean RB_ShaderNeedsLiquidSnapshot( const shader_t *shader )
 	}
 	if ( !fboEnabled || !FBO_LiquidScreenTexture() || backEnd.liquidScreenMapDone ||
 		( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ||
+		backEnd.refdef.skyboxPortalScene ||
 		backEnd.screenshotCubeActive || backEnd.screenshotCubeFrontPending ||
 		R_ViewPassIsPortal( &backEnd.viewParms ) || glConfig.stereoEnabled ) {
 		return qfalse;
@@ -872,6 +873,7 @@ static qboolean RB_EntityRefractionViewActive( void )
 			backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
 			backEnd.viewParms.viewportHeight, glConfig.vidWidth, glConfig.vidHeight ) &&
 		!( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) &&
+		!backEnd.refdef.skyboxPortalScene &&
 		!backEnd.screenshotCubeActive && !backEnd.screenshotCubeFrontPending &&
 		!R_ViewPassIsPortal( &backEnd.viewParms ) && !glConfig.stereoEnabled ? qtrue : qfalse;
 }
@@ -937,6 +939,7 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 	// save original time for entity shader offsets
 	originalTime = backEnd.refdef.floatTime;
 	if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) &&
+		!backEnd.refdef.skyboxPortalScene &&
 		!R_ViewPassIsPortal( &backEnd.viewParms ) &&
 		!backEnd.screenshotCubeActive && !backEnd.screenshotCubeFrontPending ) {
 		backEnd.liquidScreenMapDone = qfalse;
@@ -981,7 +984,8 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 
 #ifdef USE_FBO
 		if ( !depthFadeSnapshot && shader && shader->sort > SS_OPAQUE &&
-			( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) == 0 ) {
+			( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) == 0 &&
+			!backEnd.refdef.skyboxPortalScene ) {
 			if ( RB_DrawSurfListNeedsDepthFadeSnapshot( drawSurfs, numDrawSurfs, i ) ) {
 				if ( oldShader != NULL ) {
 					RB_EndSurfaceWithSTVEFAlpha();
@@ -1216,8 +1220,12 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs )
 		}
 #endif
 #ifdef USE_TESS_NEEDS_NORMAL
-		// the refraction pass reads the wave field's surface normals
+		// the refraction pass reads the surface's vertex normals
 		if ( R_EntityRefracts( backEnd.currentEntity ) ) {
+			tess.needsNormal = qtrue;
+		}
+		// and Jedi Academy's RF_DISINTEGRATE2 deform pushes along vertex normals
+		if ( backEnd.currentEntity && backEnd.currentEntity->e.jka.disintegrate2 ) {
 			tess.needsNormal = qtrue;
 		}
 #endif

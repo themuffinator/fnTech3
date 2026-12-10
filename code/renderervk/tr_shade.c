@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../renderercommon/tr_ritual_additive_light.h"
 #include "../renderercommon/tr_rtcw_normal_fade.h"
 #include "../renderercommon/tr_stvef_alpha.h"
+#include "../renderercommon/tr_jka_shader.h"
 #include "../renderercommon/tr_jka_entity.h"
 #include "../renderercommon/tr_entity_refraction.h"
 #include "../renderercommon/tr_jedi_sprite_draw.h"
@@ -415,12 +416,16 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.needsNormal = state->needsNormal || r_shownormals->integer ||
 		liquidNeedsNormal;
 #endif
+	if ( backEnd.currentEntity && backEnd.currentEntity->e.jka.disintegrate2 ) {
+		tess.needsNormal = qtrue;
+	}
 #endif
 
 #ifdef USE_TESS_NEEDS_ST2
 	tess.needsST2 = state->needsST2;
 #endif
 
+	tess.jkaDisintegrateValid = qfalse;
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
 	tess.ihvSkyActive = qfalse;
@@ -895,6 +900,18 @@ void R_ComputeColors( const int b, color4ub_t *dest, const shaderStage_t *pStage
 
 	if ( RB_Q3IHVSkyColors( pStage, dest->rgba ) ) return;
 
+	// Jedi Academy: RF_DISINTEGRATE1 / RF_DISINTEGRATE2 replaces both rgbGen
+	// and alphaGen on the first bundle (jamp.exe 1.01 0x4ae2a5..0x4ae391 ->
+	// 0x4ae930) while still allowing adjustColorsForFog below.
+	if ( b == 0 && RB_JKADisintegrate() ) {
+		if ( tess.jkaDisintegrateValid ) {
+			Com_Memcpy( dest, tess.jkaDisintegrateColors,
+				tess.numVertexes * sizeof( dest[0] ) );
+		} else {
+			RB_JKACalcDisintegrateColors( dest->rgba );
+		}
+	} else {
+
 	//
 	// rgbGen
 	//
@@ -1106,6 +1123,8 @@ void R_ComputeColors( const int b, color4ub_t *dest, const shaderStage_t *pStage
 		}
 		break;
 	}
+
+	} // !( b == 0 && RB_JKADisintegrate() )
 
 	//
 	// fog adjustment for colors to fade out as fog increases
@@ -1473,6 +1492,72 @@ static qboolean VK_JKATintPipeline( uint32_t pipeline, const shaderStage_t *pSta
 	return qtrue;
 }
 
+/* Jedi Academy's disintegration replaces every stage's colour/alpha with
+ * computed vertex colours, and RF_DISINTEGRATE1 replaces the stage state bits
+ * with JKA_DISINTEGRATE1_STATE (SRC_ALPHA | ONE_MINUS_SRC_ALPHA | DEPTHMASK |
+ * ATEST_GE_C0, jamp.exe 1.01 0x4aef72). */
+static qboolean VK_JKADisintegratePipeline( uint32_t pipeline, const shaderStage_t *pStage,
+	qboolean disintegrate1, uint32_t *out )
+{
+	Vk_Pipeline_Def def;
+	qboolean changed = qfalse;
+
+	vk_get_pipeline_def( pipeline, &def );
+	switch ( def.shader_type ) {
+	case TYPE_SIGNLE_TEXTURE_IDENTITY:
+	case TYPE_SIGNLE_TEXTURE_FIXED_COLOR:
+	case TYPE_SIGNLE_TEXTURE_ENT_COLOR:
+	case TYPE_SIGNLE_TEXTURE_DF:
+		def.shader_type = TYPE_SIGNLE_TEXTURE;
+		def.depth_fade = 0;
+		changed = qtrue;
+		break;
+	case TYPE_SIGNLE_TEXTURE_IDENTITY_ENV:
+	case TYPE_SIGNLE_TEXTURE_FIXED_COLOR_ENV:
+	case TYPE_SIGNLE_TEXTURE_ENT_COLOR_ENV:
+		def.shader_type = TYPE_SIGNLE_TEXTURE_ENV;
+		changed = qtrue;
+		break;
+	case TYPE_MULTI_TEXTURE_MUL2_IDENTITY:
+	case TYPE_MULTI_TEXTURE_MUL2_FIXED_COLOR:
+		def.shader_type = TYPE_MULTI_TEXTURE_MUL2;
+		changed = qtrue;
+		break;
+	case TYPE_MULTI_TEXTURE_MUL2_IDENTITY_ENV:
+	case TYPE_MULTI_TEXTURE_MUL2_FIXED_COLOR_ENV:
+		def.shader_type = TYPE_MULTI_TEXTURE_MUL2_ENV;
+		changed = qtrue;
+		break;
+	case TYPE_MULTI_TEXTURE_ADD2_IDENTITY:
+	case TYPE_MULTI_TEXTURE_ADD2_FIXED_COLOR:
+		def.shader_type = pStage->mtEnv == GL_ADD_NONIDENTITY ?
+			TYPE_MULTI_TEXTURE_ADD2 : TYPE_MULTI_TEXTURE_ADD2_1_1;
+		changed = qtrue;
+		break;
+	case TYPE_MULTI_TEXTURE_ADD2_IDENTITY_ENV:
+	case TYPE_MULTI_TEXTURE_ADD2_FIXED_COLOR_ENV:
+		def.shader_type = pStage->mtEnv == GL_ADD_NONIDENTITY ?
+			TYPE_MULTI_TEXTURE_ADD2_ENV : TYPE_MULTI_TEXTURE_ADD2_1_1_ENV;
+		changed = qtrue;
+		break;
+	default:
+		break;
+	}
+	if ( disintegrate1 ) {
+		def.state_bits = JKA_DISINTEGRATE1_STATE;
+		def.depth_fade = 0;
+		def.allow_discard = 1;
+		changed = qtrue;
+	}
+	if ( !changed ) {
+		return qfalse;
+	}
+	def.color.rgb = 0;
+	def.color.alpha = 0;
+	*out = vk_find_pipeline_ext( 0, &def, qfalse );
+	return qtrue;
+}
+
 #ifdef USE_VULKAN_RT
 /* Opaque coverage needs only position. Alpha-tested coverage uses the original
  * stage expression (including animated UVs/entity alpha) with colour masked;
@@ -1582,21 +1667,33 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 			uint32_t forcedPipeline = 0;
 			qboolean forced = forcedAlpha && VK_STVEFForcedAlphaPipeline( stagePipeline, &forcedPipeline );
 			// Jedi Academy: so does the entity's own alpha when it asks, with
-			// the same state, and a tint gives the stage the entity's colour.
+			// the same state; tint gives the stage the entity's colour; and
+			// disintegration overrides vertex colours (and state under RF_DISINTEGRATE1).
+			const qboolean disintegrate = RB_JKADisintegrate();
+			const qboolean disintegrate1 = RB_JKADisintegrate1();
 			const qboolean tint = RB_JKAStageTint();
 			qboolean tinted = qfalse;
+			qboolean disintegrated = qfalse;
 
-			if ( !forced && RB_JKAStageAlpha( pStage, &forcedAlpha ) ) {
-				forced = VK_STVEFForcedAlphaPipeline( stagePipeline, &forcedPipeline );
-			}
-			if ( !forced && tint ) {
-				tinted = VK_JKATintPipeline( stagePipeline, pStage, &forcedPipeline );
+			if ( disintegrate1 ) {
+				forcedAlpha = 0;
+				forced = VK_JKADisintegratePipeline( stagePipeline, pStage, qtrue, &forcedPipeline );
+				disintegrated = forced;
+			} else {
+				if ( !forced && RB_JKAStageAlpha( pStage, &forcedAlpha ) ) {
+					forced = VK_STVEFForcedAlphaPipeline( stagePipeline, &forcedPipeline );
+				}
+				if ( !forced && disintegrate ) {
+					disintegrated = VK_JKADisintegratePipeline( stagePipeline, pStage, qfalse, &forcedPipeline );
+				} else if ( !forced && tint ) {
+					tinted = VK_JKATintPipeline( stagePipeline, pStage, &forcedPipeline );
+				}
 			}
 
 			vk_material_init( &material );
 
 			tess_flags |= pStage->tessFlags;
-			if ( forced || tint ) {
+			if ( forced || tint || disintegrate ) {
 				tess_flags |= TESS_RGBA0;
 			}
 
@@ -1619,7 +1716,7 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 				}
 			}
 
-			if ( forced ) {
+			if ( forced && forcedAlpha ) {
 				RB_STVEFSetVertexAlpha( tess.svars.colors[0], tess.numVertexes, forcedAlpha );
 			}
 
@@ -1657,7 +1754,7 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 			} else {
 				pipeline = pStage->vk_pipeline[fog_stage];
 			}
-			if ( forced || tinted ) {
+			if ( forced || tinted || disintegrated ) {
 				pipeline = forcedPipeline;
 			}
 #ifdef USE_PMLIGHT
@@ -2485,6 +2582,7 @@ void RB_StageIteratorGeneric( void )
 #endif
 	{
 		RB_DeformTessGeometry();
+		RB_JKAPrepareDisintegrate();
 #ifdef USE_PMLIGHT
 		RB_ApplyDlightShadowCasterNormalBias();
 #endif

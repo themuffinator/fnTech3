@@ -138,12 +138,30 @@ static bool CL_JKACgameGhoul2Skinless(const fntech3::ghoul2::Model *model) {
     return true;
 }
 
-/* Retail 321's surface lookup, 0x4ee5b0: the hierarchy records in file order
- * from ofsSurfHierarchy (+0x9c), 0x90 bytes plus four per child, each name
- * (+0) matched with _stricmp (0x539336). The first match answers its index
- * and its default flags (+0x40); none answers -1. Fn's geometry numbers the
- * surfaces in the same file order, so the index keys the override its
- * renderer reads. */
+/* Retail client mesh loader (jamp.exe 1.01 R_LoadMDXM 0x49ae00..0x49ae4b)
+ * lowercases every surface hierarchy name and strips a single trailing "_off"
+ * suffix (literal at 0x558214). The dedicated server loader (0x4a8be0) keeps
+ * raw file names, so the client strips "_off" at lookup time while leaving
+ * ghoul2::Model's server-shared surfaceNames untouched. */
+static void CL_JKACgameGhoul2StripOff(const char *stored, std::array<char, MAX_QPATH> &out) {
+    out.fill(0);
+    std::size_t len = 0;
+    while (len + 1 < out.size() && stored[len]) {
+        out[len] = stored[len];
+        ++len;
+    }
+    if (len >= 4 &&
+        out[len - 4] == '_' &&
+        (out[len - 3] == 'o' || out[len - 3] == 'O') &&
+        (out[len - 2] == 'f' || out[len - 2] == 'F') &&
+        (out[len - 1] == 'f' || out[len - 1] == 'F')) {
+        out[len - 4] = '\0';
+    }
+}
+
+/* Retail 321/324 lookup (0x4ee5b0): ofsSurfHierarchy (+0x9c), 0x90 bytes + 4
+ * per child; client name (+0, "_off"-stripped) matched via _stricmp (0x539336).
+ * First match returns index and default flags (+0x40); none returns -1. */
 static int CL_JKACgameGhoul2SurfaceNamed(const fntech3::ghoul2::Model &model, const char *name,
     std::uint32_t &flags) {
     namespace format = fntech3::jka::model;
@@ -155,13 +173,15 @@ static int CL_JKACgameGhoul2SurfaceNamed(const fntech3::ghoul2::Model &model, co
         || reader.Int(152) != model.mesh.numSurfaces || reader.Int(156) < 0)
         Com_Error(ERR_DROP, "Jedi Academy cgame Ghoul2 surface switch found a changed mesh header in %s", model.name.c_str());
     auto record = static_cast<std::size_t>(reader.Int(156));
+    std::array<char, MAX_QPATH> trimmed{};
     for (int surface = 0; surface < model.mesh.numSurfaces; ++surface) {
         if (!reader.Fits(record, format::SurfHierarchyBytes))
             Com_Error(ERR_DROP, "Jedi Academy cgame Ghoul2 surface switch ran past %s", model.name.c_str());
         const char *stored = reinterpret_cast<const char *>(bytes.data() + record);
         if (!std::memchr(stored, 0, format::NameBytes))
             Com_Error(ERR_DROP, "Jedi Academy cgame Ghoul2 surface switch found an unterminated name in %s", model.name.c_str());
-        if (fntech3::ghoul2::detail::NameEqual(stored, name, fntech3::ghoul2::NameMatch::AsciiFolded)) {
+        CL_JKACgameGhoul2StripOff(stored, trimmed);
+        if (fntech3::ghoul2::detail::NameEqual(trimmed.data(), name, fntech3::ghoul2::NameMatch::AsciiFolded)) {
             flags = reader.Unsigned(record + 64);
             return surface;
         }
@@ -171,6 +191,47 @@ static int CL_JKACgameGhoul2SurfaceNamed(const fntech3::ghoul2::Model &model, co
         record += format::SurfHierarchyBytes + std::size_t(children) * 4;
     }
     return -1;
+}
+
+static std::uint32_t CL_JKACgameGhoul2OverrideFlags(std::uint32_t identity, int modelIndex,
+    int surface, std::uint32_t defaults) {
+    if (jkaCgameSkins) {
+        const auto found = jkaCgameSkins->bindings.find({identity, modelIndex});
+        if (found != jkaCgameSkins->bindings.end()) {
+            const auto listed = found->second.overrides.find(surface);
+            if (listed != found->second.overrides.end()) return listed->second;
+        }
+    }
+    return defaults;
+}
+
+/* Retail 324 -> 0x4dec00 -> G2_IsSurfaceRendered (0x4eee70): -1 when the
+ * surface is not in the model. Otherwise walks ancestors from parentIndex
+ * (+0x88), looking each up by its client-stripped name and checking its
+ * override list: the first ancestor carrying NODESCENDANTS (0x100) returns
+ * (own | OFF). With none, a surface with nonzero file flags returns own
+ * regardless of overrides (0x4eef47); one with zero file flags returns its
+ * effective flags from the override list. */
+static int CL_JKACgameGhoul2SurfaceRenderStatus(std::uint32_t identity, int modelIndex,
+    const fntech3::ghoul2::Model &model, const char *name) {
+    std::uint32_t own = 0;
+    const int surface = CL_JKACgameGhoul2SurfaceNamed(model, name, own);
+    if (surface < 0) return -1;
+    const std::size_t count = std::min(model.surfaceNames.size(), model.surfaceParents.size());
+    if (std::size_t(surface) < count) {
+        int parent = model.surfaceParents[std::size_t(surface)];
+        std::array<char, MAX_QPATH> parentTrimmed{};
+        for (std::size_t steps = 0; parent >= 0 && std::size_t(parent) < count && steps < count; ++steps) {
+            std::uint32_t parentFlags = 0;
+            CL_JKACgameGhoul2StripOff(model.surfaceNames[std::size_t(parent)].c_str(), parentTrimmed);
+            const int named = CL_JKACgameGhoul2SurfaceNamed(model, parentTrimmed.data(), parentFlags);
+            if (named >= 0) parentFlags = CL_JKACgameGhoul2OverrideFlags(identity, modelIndex, named, parentFlags);
+            if (parentFlags & fntech3::ghoul2::SurfaceNoDescendants)
+                return int(own | fntech3::ghoul2::SurfaceOff);
+            parent = model.surfaceParents[std::size_t(parent)];
+        }
+    }
+    return int(own ? own : CL_JKACgameGhoul2OverrideFlags(identity, modelIndex, surface, own));
 }
 
 /* Retail 0x4ee700 keeps one override list per model (+0x4), shared with the
@@ -785,6 +846,36 @@ static bool CL_JKACgameGhoul2Call(intptr_t *args, fntech3::jka::module::Call cal
         if (surface < 0) return true;
         CL_JKACgameGhoul2SurfaceFlags(identity, surface, defaults, static_cast<std::uint32_t>(args[3]));
         result = qtrue;
+        return true;
+    }
+    case Call::CG_G2_GETSURFACERENDERSTATUS: {
+        CL_JKACgameGhoul2Native();
+        // Retail 324:0x413dd2 -> 0x4116e0 reads the instance through the
+        // identity (a null one faults at 0x4116e9) and indexes its 0xc8-byte
+        // model records without a bound; Fn bounds modelIndex to the
+        // instance's places, matching import 312. 0x4dec00 checks model setup
+        // (0x4e0b10) first and returns -1 for an empty place before calling
+        // G2_IsSurfaceRendered (0x4eee70).
+        const auto identity = static_cast<std::uint32_t>(args[1]);
+        if (!identity) Com_Error(ERR_DROP, "Jedi Academy cgame Ghoul2 surface render status requires a model identity");
+        const auto *instance = CL_JKACgameGhoul2Resolve(identity);
+        const int modelIndex = static_cast<int>(args[2]);
+        if (args[2] < 0 || args[2] >= instance->Count())
+            Com_Error(ERR_DROP, "Jedi Academy cgame Ghoul2 surface render status of model %ld is outside the instance's %d places",
+                static_cast<long>(args[2]), instance->Count());
+        result = -1;
+        const auto *model = instance->At(modelIndex);
+        if (!model) return true;
+        if (!args[3]) Com_Error(ERR_DROP, "Jedi Academy cgame Ghoul2 surface render status requires a surface name");
+        std::array<char, MAX_QPATH> name{};
+        for (std::size_t n = 0; n < name.size(); ++n) {
+            if (std::uintptr_t(args[3]) > (std::numeric_limits<std::uintptr_t>::max)() - n)
+                Com_Error(ERR_DROP, "Invalid Jedi Academy cgame Ghoul2 text address");
+            name[n] = *static_cast<const char *>(CL_JKACgameSpan(std::uintptr_t(args[3]) + n, 1));
+            if (!name[n]) break;
+        }
+        if (name.back()) return true;
+        result = CL_JKACgameGhoul2SurfaceRenderStatus(identity, modelIndex, *model, name.data());
         return true;
     }
     default: return false;

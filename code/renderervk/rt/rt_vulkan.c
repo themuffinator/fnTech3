@@ -760,7 +760,7 @@ static qboolean vk_rt_checked_u32_multiply( uint32_t lhs, uint32_t rhs, uint32_t
 	return qtrue;
 }
 
-static qboolean vk_rt_cpu_geometry_reserve( vkRtCpuGeometry_t *geometry,
+static qboolean vk_rt_cpu_geometry_grow( vkRtCpuGeometry_t *geometry,
 	uint32_t additionalVertices, uint32_t additionalIndices )
 {
 	vkRtPackedVertex_t *newVertices = NULL;
@@ -832,6 +832,17 @@ static qboolean vk_rt_cpu_geometry_reserve( vkRtCpuGeometry_t *geometry,
 	}
 
 	return qtrue;
+}
+
+static ID_INLINE qboolean vk_rt_cpu_geometry_reserve( vkRtCpuGeometry_t *geometry,
+	uint32_t additionalVertices, uint32_t additionalIndices )
+{
+	if ( geometry &&
+		additionalVertices <= geometry->vertexCapacity - geometry->numVertices &&
+		additionalIndices <= geometry->indexCapacity - geometry->numIndices ) {
+		return qtrue;
+	}
+	return vk_rt_cpu_geometry_grow( geometry, additionalVertices, additionalIndices );
 }
 
 static qboolean vk_rt_cpu_geometry_reserve_materials( vkRtCpuGeometry_t *geometry, uint32_t additionalMaterials )
@@ -1290,28 +1301,48 @@ static void vk_rt_transform_direction( const trRefEntity_t *ent, const vec3_t lo
 
 static void vk_rt_transform_geometry_range( vkRtCpuGeometry_t *geometry, uint32_t firstVertex, const trRefEntity_t *ent )
 {
+	const vec3_t *axis;
+	const float ox = ent ? ent->e.origin[0] : 0.0f;
+	const float oy = ent ? ent->e.origin[1] : 0.0f;
+	const float oz = ent ? ent->e.origin[2] : 0.0f;
+	qboolean nonNormalized;
 	uint32_t v;
 
 	if ( !geometry || !ent || firstVertex >= geometry->numVertices ) {
 		return;
 	}
 
+	axis = ( ri.gameId == COM_GAME_QUAKE3_IHV && ent->e.q3IHV.active &&
+		( ent->e.q3IHV.flags & Q3IHV_ENTITY_FACE_VIEW ) ) ? backEnd.refdef.viewaxis : ent->e.axis;
+	nonNormalized = ent->e.nonNormalizedAxes ? qtrue : qfalse;
+
 	for ( v = firstVertex; v < geometry->numVertices; v++ ) {
 		vkRtPackedVertex_t *vertex = &geometry->vertices[v];
-		vec3_t localPos = { vertex->xyz[0], vertex->xyz[1], vertex->xyz[2] };
-		vec3_t localNormal = { vertex->normal[0], vertex->normal[1], vertex->normal[2] };
-		vec3_t worldPos;
-		vec3_t worldNormal;
+		const float lx = vertex->xyz[0], ly = vertex->xyz[1], lz = vertex->xyz[2];
+		const float nx = vertex->normal[0], ny = vertex->normal[1], nz = vertex->normal[2];
+		float wx = nx * axis[0][0] + ny * axis[1][0] + nz * axis[2][0];
+		float wy = nx * axis[0][1] + ny * axis[1][1] + nz * axis[2][1];
+		float wz = nx * axis[0][2] + ny * axis[1][2] + nz * axis[2][2];
+		const float lenSq = wx * wx + wy * wy + wz * wz;
 
-		vk_rt_transform_point( ent, localPos, worldPos );
-		vk_rt_transform_direction( ent, localNormal, worldNormal );
-
-		vertex->xyz[0] = worldPos[0];
-		vertex->xyz[1] = worldPos[1];
-		vertex->xyz[2] = worldPos[2];
-		vertex->normal[0] = worldNormal[0];
-		vertex->normal[1] = worldNormal[1];
-		vertex->normal[2] = worldNormal[2];
+		vertex->xyz[0] = ox + lx * axis[0][0] + ly * axis[1][0] + lz * axis[2][0];
+		vertex->xyz[1] = oy + lx * axis[0][1] + ly * axis[1][1] + lz * axis[2][1];
+		vertex->xyz[2] = oz + lx * axis[0][2] + ly * axis[1][2] + lz * axis[2][2];
+		if ( nonNormalized || lenSq < 0.999f || lenSq > 1.001f ) {
+			if ( lenSq > 1e-12f ) {
+				const float invLen = 1.0f / sqrtf( lenSq );
+				wx *= invLen;
+				wy *= invLen;
+				wz *= invLen;
+			} else {
+				wx = 0.0f;
+				wy = 0.0f;
+				wz = 1.0f;
+			}
+		}
+		vertex->normal[0] = wx;
+		vertex->normal[1] = wy;
+		vertex->normal[2] = wz;
 	}
 }
 

@@ -59,6 +59,8 @@ contract; RTCW SP additionally requires campaign, AI, and save/load evidence.
 
 ## Status
 
+As of 2026-12-10, a compatibility-gap and optimization round resolves portal-sky post-process view-guard parity across GLx and Vulkan (global fog, world cel outline, underwater, motion blur, and depth-fade/liquid snapshots), serves Jedi Academy `jka-mp` `RF_DISINTEGRATE1`/`RF_DISINTEGRATE2`, `RDF_NOFOG`, client-game import 324 (`CG_G2_GETSURFACERENDERSTATUS`), and client `"_off"` surface-name trimming across GLx, Vulkan, and Vulkan RT raster fallback, fixes FontStash temp-hunk lifetime warnings on Quake Live shutdown (`6 -> 0` warnings), aligns RTCW SP/MP top-down TGA warning handling with retail `WolfSP.exe`/`WolfMP.exe` (`6 -> 0` warnings on `mp_village`), and optimizes the Vulkan RT dynamic-geometry CPU pipeline (`-39.3%` steady-frame microbenchmark CPU, `-49.5%` steady-median CPU on Q3 `four`, `-23.5%` steady-median / `-32.2%` mean CPU on MOHAA `m1l1`); see the [compatibility gaps and RT CPU optimization record](2026-12-10-compat-gaps-and-rt-cpu-opt.md). No compatibility gate closes from this round.
+
 As of 2026-12-03, the former standalone `rtx` renderer (`code/rendererrtx/`) is merged into the unified Vulkan renderer (`code/renderervk/`) under clean compile-time (`-DUSE_VULKAN_RT` / `-Dvulkan-rt=true`) and runtime (`r_rt_mode 0` zero-overhead default, `r_rt_mode 1` path tracing) gating, with vendor-neutral `r_rt_*` / `r_vk_debug_*` naming and `cl_renderer rtx` kept as a deprecated alias; see the [Vulkan RT merge and overhaul record](2026-12-03-vulkan-rt-merge-and-overhaul.md). No compatibility gate closes from this refactor alone.
 
 The ledger now has a [gate sign-off convention](#gate-status-and-sign-off):
@@ -3376,9 +3378,7 @@ reusing a freed instance's address, which fnTech3's identities never do
 dedicated server and is refused. Live, a siege round with a bot on
 `mp/siege_hoth` and `mp/siege_desert`, which stopped at client-game import
 311 as the players entered, now runs to the probe's end (Live subset).
-Client-game import 324, whether the client
-game's surface names lose `_off` as the client loader's do, `RF_DISINTEGRATE2`,
-ragdoll and IK remain open. No gate closes.
+Client-game import 324 (`CG_G2_GETSURFACERENDERSTATUS`), client `"_off"` surface-name trimming, `RF_DISINTEGRATE1`/`RF_DISINTEGRATE2`, and `RDF_NOFOG` are now served ([2026-12-10 record](2026-12-10-compat-gaps-and-rt-cpu-opt.md)); ragdoll and IK remain open. No gate closes.
 
 Star Wars Jedi Knight: Jedi Academy is the sixth title, with two mode profiles
 over one `base/` installation: `jka-sp` for Raven's single-player campaign and

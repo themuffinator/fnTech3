@@ -70,7 +70,6 @@ extern void vk_upload_image_data( image_t *image, int x, int y, int width,
 typedef struct {
 	void *data;
 	int dataLength;
-	qboolean dataFromFileSystem;
 } qlHostFaceData_t;
 
 typedef struct {
@@ -234,7 +233,7 @@ static void QL_FonsErrorCallback( void *userPtr, int error, int value ) {
 }
 
 static qboolean QL_AddHostFaceData( int index, const char *name, void *data,
-	int length, qboolean fromFileSystem ) {
+	int length ) {
 	int faceId;
 
 	if ( index < 0 || index >= QL_HOST_FACE_COUNT || !data || length <= 0 ||
@@ -245,21 +244,32 @@ static qboolean QL_AddHostFaceData( int index, const char *name, void *data,
 	qlHostFonts.faceIds[index] = faceId;
 	qlHostFonts.faceData[index].data = data;
 	qlHostFonts.faceData[index].dataLength = length;
-	qlHostFonts.faceData[index].dataFromFileSystem = fromFileSystem;
 	return qtrue;
 }
 
 static qboolean QL_LoadHostFace( int index, const char *name, const char *path ) {
-	void *data = NULL;
-	int length = ri.FS_ReadFile( path, &data );
+	void *fileData = NULL;
+	void *ownedData;
+	int length = ri.FS_ReadFile( path, &fileData );
 
-	if ( length <= 0 || !data ) {
+	if ( length <= 0 || !fileData ) {
 		ri.Printf( PRINT_WARNING, "QL fonts: unable to read %s\n", path );
 		return qfalse;
 	}
-	if ( !QL_AddHostFaceData( index, name, data, length, qtrue ) ) {
+	/* FS_ReadFile allocates from the LIFO temp hunk, which Hunk_Clear resets on
+	 * map loads and which warns on non-LIFO frees. Copy the face into heap
+	 * memory owned by the renderer and release the temp-hunk block immediately. */
+	ownedData = ri.Malloc( length );
+	if ( !ownedData ) {
+		ri.FS_FreeFile( fileData );
+		ri.Printf( PRINT_WARNING, "QL fonts: out of memory loading %s\n", path );
+		return qfalse;
+	}
+	Com_Memcpy( ownedData, fileData, (size_t)length );
+	ri.FS_FreeFile( fileData );
+	if ( !QL_AddHostFaceData( index, name, ownedData, length ) ) {
 		ri.Printf( PRINT_WARNING, "QL fonts: invalid face %s\n", path );
-		ri.FS_FreeFile( data );
+		ri.Free( ownedData );
 		return qfalse;
 	}
 	return qtrue;
@@ -286,7 +296,7 @@ static qboolean QL_LoadAbsoluteHostFace( int index, const char *name,
 		return qfalse;
 	}
 	fclose( file );
-	if ( !QL_AddHostFaceData( index, name, data, (int)length, qfalse ) ) {
+	if ( !QL_AddHostFaceData( index, name, data, (int)length ) ) {
 		ri.Free( data );
 		return qfalse;
 	}
@@ -461,7 +471,10 @@ static float QL_FonsTextBounds( float x, float y, const char *text,
 		int colorIndex;
 		const int colorBytes = QL_FontColorEscape( cursor, end, &colorIndex );
 		if ( colorBytes ) {
-			RE_SetColor( g_color_table[colorIndex] );
+			// Measuring only steps over a colour escape.  Setting the colour
+			// here queued a render command per escape for every measurement
+			// and left the last one as the current colour, so text measured
+			// for alignment drew its leading run in its own final colour.
 			cursor += colorBytes;
 			continue;
 		}
@@ -622,11 +635,7 @@ void R_DoneHostFonts( void ) {
 	if ( qlHostFonts.stash ) fonsDeleteInternal( qlHostFonts.stash );
 	for ( i = 0; i < QL_HOST_FACE_COUNT; ++i ) {
 		if ( qlHostFonts.faceData[i].data ) {
-			if ( qlHostFonts.faceData[i].dataFromFileSystem ) {
-				ri.FS_FreeFile( qlHostFonts.faceData[i].data );
-			} else {
-				ri.Free( qlHostFonts.faceData[i].data );
-			}
+			ri.Free( qlHostFonts.faceData[i].data );
 		}
 	}
 	Com_Memset( &qlHostFonts, 0, sizeof( qlHostFonts ) );

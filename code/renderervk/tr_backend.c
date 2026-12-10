@@ -936,6 +936,7 @@ static qboolean RB_DrawSurfIncluded( int entityNum, const shader_t *shader, int 
 static qboolean RB_IsPrimaryFullView( void )
 {
 	return ( ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) == 0 &&
+		!backEnd.refdef.skyboxPortalScene &&
 		!R_ViewPassIsPortal( &backEnd.viewParms ) &&
 		!backEnd.screenshotCubeActive && !backEnd.screenshotCubeFrontPending &&
 		backEnd.viewParms.stereoFrame == STEREO_CENTER &&
@@ -1375,6 +1376,14 @@ static qboolean RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs, 
 		// which the static world buffer's precomputed colours cannot
 		if ( tess.allowVBO && R_JKAEntityOverrides( backEnd.currentEntity ) ) {
 			tess.allowVBO = qfalse;
+		}
+#endif
+#ifdef USE_TESS_NEEDS_NORMAL
+		// the refraction pass and Jedi Academy's RF_DISINTEGRATE2 deform read
+		// the surface's vertex normals
+		if ( R_EntityRefracts( backEnd.currentEntity ) ||
+			( backEnd.currentEntity && backEnd.currentEntity->e.jka.disintegrate2 ) ) {
+			tess.needsNormal = qtrue;
 		}
 #endif
 
@@ -4514,8 +4523,11 @@ static const void *RB_DrawSurfs( const void *data ) {
 	 * motion blur, bloom/gamma, and later HUD/console scenes.  The submerged
 	 * view needs the same copy for its distance absorption, so request it here
 	 * as well rather than leaving that layer silently untinted whenever the
-	 * global-fog sidecar happens to be absent. */
-	if ( !( cmd->refdef.rdflags & RDF_NOWORLDMODEL ) && !vk_depth_fade_ready() &&
+	 * global-fog sidecar happens to be absent.  Only the primary full-screen
+	 * world view takes these full-target overlays; a preceding skybox portal
+	 * scene or recursive portal view must neither copy its depth into the
+	 * frame's depth-fade target nor consume the world view's passes. */
+	if ( RB_IsPrimaryFullView() && !vk_depth_fade_ready() &&
 		( ( r_globalFog && r_globalFog->integer && tr.world &&
 			tr.world->globalFog.loaded ) ||
 		  ( r_underwater && r_underwater->integer &&
