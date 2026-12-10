@@ -64,8 +64,6 @@ void ApplyRetailDefaultHostname()
 fnqlSteamGameServerConfig_t BuildSteamGameServerConfig( const char *mapName )
 {
 	fnqlSteamGameServerConfig_t config{};
-	char version[MAX_CVAR_VALUE_STRING];
-	char password[MAX_CVAR_VALUE_STRING];
 	char account[MAX_CVAR_VALUE_STRING];
 	const int gamePort = Cvar_VariableIntegerValue( "net_port" );
 	const bool secure = Cvar_VariableIntegerValue( "sv_steamSecure" ) != 0
@@ -79,13 +77,19 @@ fnqlSteamGameServerConfig_t BuildSteamGameServerConfig( const char *mapName )
 	config.dedicated = com_dedicated->integer ? 1u : 0u;
 	config.max_players = sv_maxclients ? static_cast<uint32_t>(
 		sv_maxclients->integer ) : 0u;
-	Cvar_VariableStringBuffer( "version", version, sizeof( version ) );
-	Cvar_VariableStringBuffer( "sv_privatePassword", password, sizeof( password ) );
 	Cvar_VariableStringBuffer( "sv_setSteamAccount", account, sizeof( account ) );
-	config.password_protected = password[0] ? 1u : 0u;
-	Q_strncpyz( config.version, version, sizeof( config.version ) );
-	Q_strncpyz( config.product, STEAMPATH_APPID, sizeof( config.product ) );
-	Q_strncpyz( config.game_description, "Quake Live", sizeof( config.game_description ) );
+	// Retail identity; see server_cvar_compat.hpp for the observations.
+	config.password_protected =
+		Cvar_VariableIntegerValue( "g_needpass" ) != 0 ? 1u : 0u;
+	Q_strncpyz( config.version, fnql::server::cvars::kRetailSteamServerVersion,
+		sizeof( config.version ) );
+	Q_strncpyz( config.product, fnql::server::cvars::kRetailSteamServerProduct,
+		sizeof( config.product ) );
+	const std::string_view description =
+		fnql::server::cvars::SteamGameDescription(
+			Cvar_VariableIntegerValue( "g_gametype" ) );
+	Q_strncpyz( config.game_description, std::string( description ).c_str(),
+		sizeof( config.game_description ) );
 	Q_strncpyz( config.mod_directory, BASEGAME, sizeof( config.mod_directory ) );
 	Q_strncpyz( config.server_name, sv_hostname ? sv_hostname->string : "FnQL Server",
 		sizeof( config.server_name ) );
@@ -103,6 +107,9 @@ fnqlSteamGameServerConfig_t BuildSteamGameServerConfig( const char *mapName )
 	tagInputs.quadhog = Cvar_VariableIntegerValue( "g_quadhog" ) != 0;
 	tagInputs.fnqlKeywords = Cvar_VariableString( "sv_keywords" );
 	tagInputs.retailTags = sv_tags ? sv_tags->string : "";
+	char factoryTags[MAX_CVAR_VALUE_STRING];
+	SV_FactoryActiveTags( factoryTags, sizeof( factoryTags ) );
+	tagInputs.factoryTags = factoryTags;
 	const std::string tags = fnql::server::cvars::BuildSteamGameTags(
 		tagInputs, sizeof( config.game_tags ) );
 	Q_strncpyz( config.game_tags, tags.c_str(), sizeof( config.game_tags ) );
@@ -136,7 +143,7 @@ bool SteamGameServerConfigsEqual( const fnqlSteamGameServerConfig_t &left,
 
 int SteamAuthenticatedClient( uint64_t steamId ) {
 	if ( !steamId || !svs.clients || !sv_maxclients ) return -1;
-	for ( int index = 0; index < sv_maxclients->integer; ++index ) {
+	for ( int index = 0; index < sv.maxclients; ++index ) {
 		const client_t &client = svs.clients[index];
 		if ( client.state == CS_ACTIVE && client.platformAuthSession
 			&& client.platformAuthTicketSession
@@ -429,6 +436,18 @@ void SV_SteamGameServerStart( const char *mapName ) {
 	}
 }
 
+/*
+Retail republishes every serverinfo pair as a Steam rule whenever a serverinfo
+cvar changes (SV_Frame, quakelive_steam.exe 0x4e4b32 -> 0x465a60), not only
+when the server starts, so the rules a server browser reads stay current.
+*/
+void SV_SteamPublishServerInfo( void ) {
+	if ( !Com_GameIsQuakeLive() ) {
+		return;
+	}
+	PublishSteamGameServerInfo();
+}
+
 void SV_SteamGameServerStop( void ) {
 	if ( !Com_GameIsQuakeLive() ) {
 		return;
@@ -526,15 +545,24 @@ static void SV_SteamPublishGameServerMetadata( void ) {
 	uint32_t botCount = 0;
 	if ( !FNQL_Steam_Available( FNQL_STEAM_CAP_GAME_SERVER_METADATA )
 		|| !com_sv_running || !com_sv_running->integer || !svs.clients
-		|| !sv_maxclients || svs.time - lastPublished < 1000 ) return;
+		|| !sv_maxclients ) return;
+	// svs.time restarts at zero when the server is shut down and started
+	// again in this process, so a stamp from the previous run lies in the
+	// future.  A negative interval is due, not "wait out the last session".
+	const int sincePublished = svs.time - lastPublished;
+	if ( sincePublished >= 0 && sincePublished < 1000 ) return;
 	lastPublished = svs.time;
 	(void)FNQL_Steam_SetGameServerKeyValue( "g_redScore",
 		Cvar_VariableString( "g_redScore" ) );
 	(void)FNQL_Steam_SetGameServerKeyValue( "g_blueScore",
 		Cvar_VariableString( "g_blueScore" ) );
-	for ( int index = 0; index < sv_maxclients->integer; ++index ) {
+	// Retail SteamServer_Frame (0x466394-0x466440) publishes every occupied
+	// slot with a SteamID: the userinfo name, "(Bot) " before a bot's, and
+	// the score from qagame export 18. fnTech3 skips zombies, whose Steam auth
+	// session has already ended.
+	for ( int index = 0; index < sv.maxclients; ++index ) {
 		client_t &client = svs.clients[index];
-		if ( client.state != CS_ACTIVE ) continue;
+		if ( client.state < CS_CONNECTED ) continue;
 		if ( client.netchan.remoteAddress.type == NA_BOT ) ++botCount;
 		if ( client.netchan.remoteAddress.type == NA_BOT
 			&& !client.platformSteamIdValue ) {
@@ -550,9 +578,14 @@ static void SV_SteamPublishGameServerMetadata( void ) {
 		if ( !client.platformSteamIdValue ) continue;
 		playerState_t playerState;
 		if ( !SV_ReadGameClient( index, &playerState ) ) continue;
+		std::array<char, MAX_STRING_CHARS> playerName{};
+		Com_sprintf( playerName.data(), static_cast<int>( playerName.size() ), "%s%s",
+			client.netchan.remoteAddress.type == NA_BOT ? "(Bot) " : "",
+			Info_ValueForKey( client.userinfo, "name" ) );
+		const int score = SV_GameGetClientScore( index,
+			playerState.persistant[PERS_SCORE] );
 		(void)FNQL_Steam_UpdateGameServerUser( client.platformSteamIdValue,
-			client.name, static_cast<uint32_t>(
-				playerState.persistant[PERS_SCORE] ) );
+			playerName.data(), static_cast<uint32_t>( score ) );
 	}
 	(void)FNQL_Steam_SetGameServerBotCount( botCount );
 }
@@ -570,9 +603,11 @@ void SV_SteamP2PFrame( void ) {
 		|| !com_sv_running || !com_sv_running->integer || !svs.clients
 		|| !sv_maxclients ) return;
 
-	if ( svs.time - lastKeepalive >= QL_STEAM_KEEPALIVE_MSEC ) {
+	// as above: a stamp left by an earlier server run must not stall this one
+	const int sinceKeepalive = svs.time - lastKeepalive;
+	if ( sinceKeepalive < 0 || sinceKeepalive >= QL_STEAM_KEEPALIVE_MSEC ) {
 		lastKeepalive = svs.time;
-		for ( int index = 0; index < sv_maxclients->integer; ++index ) {
+		for ( int index = 0; index < sv.maxclients; ++index ) {
 			const client_t &client = svs.clients[index];
 			if ( client.state != CS_ACTIVE || !client.platformAuthSession
 				|| !client.platformAuthTicketSession
@@ -594,8 +629,10 @@ void SV_SteamP2PFrame( void ) {
 				"Rejected oversized Steam voice packet (%u bytes).\n", packetSize );
 			break;
 		}
-		byte *packet = static_cast<byte *>( Z_Malloc( packetSize + 1u ) );
-		if ( !packet ) break;
+		// One relay buffer for the whole drain: a zone block per packet was
+		// allocated, zero-filled and freed up to 64 times a frame.
+		static std::array<byte, QL_STEAM_MAX_VOICE_PACKET + 1> relayBuffer;
+		byte *const packet = relayBuffer.data();
 		uint32_t bytesRead = 0;
 		uint64_t remoteId = 0;
 		const fnqlSteamResult_t readResult = FNQL_Steam_ReadP2PPacket(
@@ -603,17 +640,15 @@ void SV_SteamP2PFrame( void ) {
 			packetSize, &bytesRead, &remoteId );
 		if ( readResult != FNQL_STEAM_RESULT_OK || bytesRead == 0
 			|| bytesRead > packetSize ) {
-			Z_Free( packet );
 			continue;
 		}
 		const int sender = SteamAuthenticatedClient( remoteId );
 		if ( sender < 0 || sender > 255 ) {
 			SV_SteamP2PCloseClient( remoteId );
-			Z_Free( packet );
 			continue;
 		}
 		packet[0] = static_cast<byte>( sender );
-		for ( int recipient = 0; recipient < sv_maxclients->integer; ++recipient ) {
+		for ( int recipient = 0; recipient < sv.maxclients; ++recipient ) {
 			const client_t &client = svs.clients[recipient];
 			if ( client.state != CS_ACTIVE || !client.platformAuthSession
 				|| !client.platformAuthTicketSession
@@ -623,6 +658,5 @@ void SV_SteamP2PFrame( void ) {
 				client.platformSteamIdValue, packet, bytesRead + 1u, 1u,
 				QL_STEAM_VOICE_CHANNEL );
 		}
-		Z_Free( packet );
 	}
 }

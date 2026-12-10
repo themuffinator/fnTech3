@@ -10,7 +10,24 @@ historical upstream records, not fnTech3 release history. See the
 
 ## [Unreleased]
 
-_None yet._
+- Port upstream FnQL engine hardening, Vulkan robustness, and Quake Live
+  compatibility improvements through `6c6ed7c`, strictly scoped to their
+  applicable profiles ([record](docs/fntech3/2026-12-10-fnql-upstream-sync.md)).
+  In every game, Vulkan descriptor pools, swapchain indices, and fault recovery
+  are hardened, snapshot history handles sequence rollover cleanly, windowless
+  clients (`com_headless 2`) run without stealing focus, X11 extension
+  libraries stay loaded until display shutdown, IQM tag lookups compute only
+  required joints, `s_muteBackground` / `com_allowConsole` / `con_height` /
+  `in_mouseMode` and console helpers (`cvarMult`, `clearcvar`, `listcvars`,
+  `listcmds`) are supported, and bundled zlib is updated to 1.3.2. In Quake
+  Live, protocol 91 uses retail's 32 KiB message limit with improved
+  bidirectional joins and same-endpoint slot reuse after client restarts,
+  point traces apply retail's headshot profile, Steam-less players receive
+  per-connection anonymous game identities, native UI/cgame settings and
+  `com_maxfps` (`250x` and up to `1000`) follow retail validation, incoming
+  OpenAL Steam voice plays at retail loudness, retail profile configs are
+  imported once on first launch, and `arena`, `writeClientConfig`, WebUI lobby
+  events, and retail `status`/`say`/`kick` behavior match retail.
 
 ## [0.2.0] - 2026-11-05
 

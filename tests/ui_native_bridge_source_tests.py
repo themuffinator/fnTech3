@@ -329,6 +329,19 @@ def qagame_legacy_import_dispatch_names(g_public_h: str) -> list[str]:
 
 
 class UiNativeBridgeSourceTests(unittest.TestCase):
+    def test_command_bridge_preserves_single_argument_retail_stack(self) -> None:
+        source = read_repo_file("code/client/cl_ui.cpp")
+        start = source.index("static void QDECL QL_UI_trap_Cmd_ExecuteText_QL(")
+        bridge = source[start:source.index("static int QDECL QL_UI_trap_FS_FOpenFile", start)]
+        # A fixed two-argument adapter can tail-call Cbuf_ExecuteText and
+        # overwrite the retail caller's return address in optimized x86 builds.
+        self.assertIn("intptr_t first, ...", bridge)
+        self.assertIn("va_start( args, first )", bridge)
+        self.assertIn("va_arg( args, const char * )", bridge)
+        self.assertIn("reinterpret_cast<const char *>( first )", bridge)
+        self.assertIn("cbufExec_t when = EXEC_APPEND", bridge)
+        self.assertIn("Cbuf_ExecuteText( when, text )", bridge)
+
     def test_ui_public_exposes_recovered_ql_native_abi(self) -> None:
         ui_public = read_repo_file("code/ui/ui_public.h")
 
@@ -748,7 +761,7 @@ class UiNativeBridgeSourceTests(unittest.TestCase):
         self.assertIn("void SV_RegisterGameCvars( void )", sv_game)
         self.assertIn("cvar_t *Cvar_RegisterBounded", qcommon_h)
         self.assertIn("cvar_t *Cvar_RegisterBounded", cvar_c)
-        self.assertIn("Cvar_CheckRange( cv, minimumValue, maximumValue, CV_FLOAT );", cvar_c)
+        self.assertIn("Cvar_CheckRange( cv, minimumValue, maximumValue, CV_RETAIL_BOUNDED );", cvar_c)
         self.assertIn("return Cvar_Set2( var_name, val, qtrue );", sv_game)
         self.assertIn("return Cvar_RegisterBounded( cvar, var_name, value, minValue, maxValue, flags,", sv_game)
         self.assertIn("QL_BIND( G_QL_IMPORT_SUBMIT_MATCH_REPORT", sv_game)
@@ -817,11 +830,15 @@ class UiNativeBridgeSourceTests(unittest.TestCase):
         self.assertIn("VM_CallGameRegisterCvars( vm )", sv_game)
         self.assertIn("SV_CallGameRegisterCvarsOnce( gvm );", sv_game)
         self.assertGreaterEqual(sv_game.count("SV_ResetGameCvarRegistration();"), 4)
-        self.assertIn("static bool SV_GameForcesSnapshotEntity", sv_snapshot)
-        self.assertIn("GAME_CAN_CLIENT_SEE_CLIENT", sv_snapshot)
-        self.assertIn("GAME_FREEZE_CAN_SEE_THAW_PROGRESS_EVENT", sv_snapshot)
-        self.assertIn("GAME_IS_OBJECTIVE_ENTITY", sv_snapshot)
-        self.assertIn("SV_GameForcesSnapshotEntity( frame->ps.clientNum, es->number )", sv_snapshot)
+        # snapshot visibility goes through the sv_game.cpp query bridge
+        # (tests/qagame_query_export_bridge_tests.py pins its retail order)
+        self.assertIn("static SnapshotGameVisibility SV_GameSnapshotVisibility", sv_snapshot)
+        self.assertIn("SV_GameCanClientSeeClient( viewerClientNum, entityNum )", sv_snapshot)
+        self.assertIn("SV_GameSuppressesThawProgressEvent( viewerClientNum, entityNum )", sv_snapshot)
+        self.assertIn("SV_GameIsObjectiveEntity( entityNum )", sv_snapshot)
+        self.assertIn("VM_Call( gvm, 2, GAME_CAN_CLIENT_SEE_CLIENT", sv_game)
+        self.assertIn("VM_Call( gvm, 2, GAME_FREEZE_CAN_SEE_THAW_PROGRESS_EVENT", sv_game)
+        self.assertIn("VM_Call( gvm, 1, GAME_IS_OBJECTIVE_ENTITY", sv_game)
 
     def test_qagame_rankings_bridge_is_retained_but_disabled(self) -> None:
         server_h = read_repo_file("code/server/server.h")

@@ -2398,13 +2398,21 @@ static void ParseFace( const dsurface_t *ds, const drawVert_t *verts, int lumpVe
 		}
 	}
 
+	// ofsIndexes is kept in a local: the copy must not steer itself through
+	// a field of the block it is filling.  An index is drawn straight out of
+	// cv->points, so one outside a face cut to maxPoints above is pointed at
+	// the first vertex.
 	indexes += LittleLong( ds->firstIndex );
 	for ( i = 0 ; i < numIndexes ; i++ ) {
-		((int *)((byte *)cv + cv->ofsIndices ))[i] = LittleLong( indexes[ i ] );
+		int index = LittleLong( indexes[ i ] );
 		// as a triangle surface's, each names one of the face's vertices
-		if ( !BSP_IndexInside( LittleLong( indexes[ i ] ), LittleLong( ds->numVerts ) ) ) {
+		if ( !BSP_IndexInside( index, LittleLong( ds->numVerts ) ) ) {
 			ri.Error( ERR_DROP, "Bad index in face surface" );
 		}
+		if ( index < 0 || index >= numPoints ) {
+			index = 0;
+		}
+		((int *)((byte *)cv + ofsIndexes ))[i] = index;
 	}
 
 	indexes = (int*)((byte *) cv + cv->ofsIndices);

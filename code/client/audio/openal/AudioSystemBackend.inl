@@ -498,8 +498,7 @@ void AudioSystem::Shutdown() {
 }
 
 qboolean AudioSystem::IsSoftMuted() const {
-	return ( ( !gw_active && !gw_minimized && s_muteWhenUnfocused != nullptr && s_muteWhenUnfocused->integer ) ||
-		( gw_minimized && s_muteWhenMinimized != nullptr && s_muteWhenMinimized->integer ) ) ? qtrue : qfalse;
+	return S_MutedByWindowState();
 }
 
 bool AudioSystem::UpdateDeviceState( int msec ) {
@@ -1186,8 +1185,9 @@ void AudioSystem::Update( int msec ) {
 	// retail hands it to Miles with each sample, and its music and cinematic
 	// track never take it (alice.exe 0x00472580, 0x00472210).
 	// Medal of Honor's `fadesound` scales the listener, so every source fades.
-	device_.SetMasterGain( Com_GameIsRTCWSP() || Com_GameIsRitual() ? 1.0f :
-		( s_volume != nullptr ? s_volume->value : 1.0f ) * S_MOHAAFadeGain() );
+	const float masterGain = Com_GameIsRTCWSP() || Com_GameIsRitual() ? 1.0f :
+		ClampFloat( ( s_volume != nullptr ? s_volume->value : 1.0f ) * S_MOHAAFadeGain(), 0.0f, 2.0f );
+	device_.SetMasterGain( masterGain );
 	device_.ApplyDopplerState();
 	const bool deferredUpdates = device_.BeginDeferredUpdates();
 	world_.Update( softMuted );
@@ -1201,7 +1201,9 @@ void AudioSystem::Update( int msec ) {
 	if ( rawPlayer_.Idle() ) FlushStream( rawPlayer_, true );
 	rawPlayer_.Update( softMuted ? 0.0f : streamGain );
 	const float voiceVolume = ( s_voiceVolume != nullptr ) ? ClampFloat( s_voiceVolume->value, 0.0f, 2.0f ) : 1.0f;
-	voicePlayer_.Update( softMuted ? 0.0f : voiceVolume * streamGain );
+	// Retail mixes remote voice louder than any world sound and ignores
+	// s_volume for it; VoiceSourceGain restores both under the listener gain.
+	voicePlayer_.Update( softMuted ? 0.0f : fnql_audio_voice::VoiceSourceGain( voiceVolume, masterGain ) * streamGain );
 	const float musicVolume = ( s_musicVolume != nullptr ) ? s_musicVolume->value : 1.0f;
 	// Alice's stream arrives at the volumes Miles would have been handed.
 	if ( !Com_GameIsRTCWSP() ) musicPlayer_.Update( softMuted ? 0.0f : ( Com_GameIsRitual() ? 1.0f : musicVolume ) );

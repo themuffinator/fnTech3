@@ -35,6 +35,11 @@ and one exported function: Perform
 */
 
 #include "vm_local.h"
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <unistd.h>
+#endif
 #include "vm_header_bounds.h"
 #include "native_seh.h"
 #include "../compat/rtcw_module_abi.h"
@@ -282,8 +287,14 @@ void VM_Debug( int level ) {
 }
 #endif
 
+/*
+ * VM_Call forwards qboolean arguments as int varargs but reads every slot as
+ * intptr_t. On 64-bit ABIs the upper half of an int vararg slot is not
+ * defined, so only the low 32 bits carry the value; on x86 the cast is an
+ * identity.
+ */
 static qboolean VM_NormalizeQbooleanArg( intptr_t value ) {
-	return value ? qtrue : qfalse;
+	return (int)value ? qtrue : qfalse;
 }
 
 static intptr_t VM_NormalizeQbooleanResult( qboolean value ) {
@@ -2053,6 +2064,53 @@ static unsigned VM_ModuleApiForDllEntryAbi( vmDllEntryAbi_t entryAbi ) {
 	return 0;
 }
 
+/*
+The module copies this process wrote under <home>/.tmp/native/<nonce>/, one
+per VM slot.  The nonce is new for every process, so a copy that is not removed
+when its module is unloaded stays in the profile folder for good; a few
+megabytes were stranded there by every launch.
+*/
+static char vmNativeCacheFiles[VM_COUNT][MAX_OSPATH * 3 + 1];
+
+static void VM_RemoveDirectoryIfEmpty( const char *path ) {
+#ifdef _WIN32
+	(void)_rmdir( path );
+#else
+	(void)rmdir( path );
+#endif
+}
+
+/*
+Best effort throughout: on Windows the file cannot be removed while another
+slot still has the same library mapped, and a directory is only removed once
+it is empty.  Nothing here may fail a load or an unload.
+*/
+static void VM_DiscardNativeCacheFile( const char *cachePath ) {
+	char	directory[MAX_OSPATH * 3 + 1];
+	char	*separator;
+
+	if ( !cachePath || !cachePath[0] ) {
+		return;
+	}
+
+	(void)remove( cachePath );
+
+	Q_strncpyz( directory, cachePath, sizeof( directory ) );
+	separator = strrchr( directory, PATH_SEP );
+	if ( separator && separator != directory ) {
+		*separator = '\0';
+		VM_RemoveDirectoryIfEmpty( directory );
+	}
+}
+
+static void VM_ReleaseNativeCacheFile( vmIndex_t index ) {
+	if ( (int)index < 0 || (int)index >= VM_COUNT || !vmNativeCacheFiles[index][0] ) {
+		return;
+	}
+	VM_DiscardNativeCacheFile( vmNativeCacheFiles[index] );
+	vmNativeCacheFiles[index][0] = '\0';
+}
+
 static void *VM_LoadDllFromPakCache( vmIndex_t index, const char *filename,
 	qboolean installationRoot ) {
 	void	*buffer;
@@ -2081,7 +2139,10 @@ static void *VM_LoadDllFromPakCache( vmIndex_t index, const char *filename,
 	libHandle = Sys_LoadLibrary( cachePath );
 	if ( libHandle ) {
 		VM_PinNativeModule( index, filename, buffer, length );
+		Q_strncpyz( vmNativeCacheFiles[index], cachePath, sizeof( vmNativeCacheFiles[index] ) );
 		Com_Printf( "VM_LoadDll: loaded native module cache '%s'\n", cachePath );
+	} else {
+		VM_DiscardNativeCacheFile( cachePath );
 	}
 	FS_FreeFile( buffer );
 
@@ -2119,7 +2180,10 @@ static void *VM_LoadPinnedDll( vmIndex_t index, const char *filename ) {
 
 	libHandle = Sys_LoadLibrary( cachePath );
 	if ( libHandle ) {
+		Q_strncpyz( vmNativeCacheFiles[index], cachePath, sizeof( vmNativeCacheFiles[index] ) );
 		Com_Printf( "VM_LoadDll: reloaded pinned native module '%s'\n", cachePath );
+	} else {
+		VM_DiscardNativeCacheFile( cachePath );
 	}
 	return libHandle;
 }
@@ -2213,6 +2277,7 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 		 !VM_AssignDllFunction( &dllEntryNative, sizeof( dllEntryNative ), dllEntrySymbol, "dllEntry" ) ||
 		 !VM_AssignDllFunction( &moduleEntryPoint, sizeof( moduleEntryPoint ), vmMainSymbol, "vmMain" ) ) {
 		Sys_UnloadLibrary( libHandle );
+		VM_ReleaseNativeCacheFile( index );
 		return NULL;
 	}
 
@@ -2226,6 +2291,7 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 					? "legacy" : "invalid",
 			Com_GameProfile() ? Com_GameProfile()->displayName : "inactive" );
 		Sys_UnloadLibrary( libHandle );
+		VM_ReleaseNativeCacheFile( index );
 		return NULL;
 	}
 	if ( entryAbi == VM_DLL_ENTRY_STRUCTURED ) {
@@ -2233,6 +2299,7 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 		if ( !moduleExports ) {
 			Com_Printf( "VM_LoadDll(%s) did not publish native exports\n", name );
 			Sys_UnloadLibrary( libHandle );
+			VM_ReleaseNativeCacheFile( index );
 			return NULL;
 		}
 		*dllExports = moduleExports;
@@ -2252,6 +2319,7 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 	}
 
 	Sys_UnloadLibrary( libHandle );
+	VM_ReleaseNativeCacheFile( index );
 	return NULL;
 }
 
@@ -2340,6 +2408,7 @@ vm_t *VM_CreateTable( vmIndex_t index, const char *symbolName, vmMainFunc_t disp
 	if ( !*symbol ) {
 		Com_Printf( "VM_CreateTable: '%s' has no %s\n", filename, symbolName );
 		Sys_UnloadLibrary( libHandle );
+		VM_ReleaseNativeCacheFile( index );
 		return NULL;
 	}
 	Com_Printf( "VM_CreateTable '%s' ok\n", filename );
@@ -2424,6 +2493,7 @@ vm_t *VM_CreateNative( vmIndex_t index, syscall_t systemCalls, dllSyscall_t dllS
 		if ( vm->dllHandle ) {
 			if ( vm->dllExports && !VM_ValidateNativeDllInterface( vm ) ) {
 				Sys_UnloadLibrary( vm->dllHandle );
+				VM_ReleaseNativeCacheFile( vm->index );
 				vm->dllHandle = NULL;
 				vm->dllExports = NULL;
 				vm->entryPoint = NULL;
@@ -2544,6 +2614,7 @@ void VM_Free( vm_t *vm ) {
 		if ( (unsigned)vm->index < VM_COUNT ) {
 			VM_ReleaseLibraryHold( vm->index );
 			vmLibraryHold[ vm->index ] = Sys_UnloadLibraryHeld( vm->dllHandle );
+			VM_ReleaseNativeCacheFile( vm->index );
 		} else {
 			Sys_UnloadLibrary( vm->dllHandle );
 		}

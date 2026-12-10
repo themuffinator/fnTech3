@@ -878,9 +878,19 @@ foreach runtime_file : copy_runtime_files
   )
 endforeach
 
+# A release build of the engine defines NDEBUG, as the Makefile's release
+# builds do.  Without it every shipped Meson binary named itself "-debug" in
+# its version string (PLATFORM_STRING in q_platform.h), kept assert() live and
+# ran the collision trace validator on every trace.  It is given to the engine
+# targets only: the test executables below use assert() as their check and
+# must keep it in a release build tree, which is what CI builds and tests.
+engine_ndebug_args = get_option('buildtype') == 'release' ? ['-DNDEBUG'] : []
+engine_c_args = common_c_args + engine_ndebug_args
+engine_cpp_args = common_cpp_args + engine_ndebug_args
+
 botlib = static_library('botlib', botlib_src,
   include_directories: include_dirs,
-  cpp_args: common_cpp_args + ['-DBOTLIB'],
+  cpp_args: engine_cpp_args + ['-DBOTLIB'],
   install: false,
 )
 botlib_objects = [botlib.extract_all_objects(recursive: false)]
@@ -946,8 +956,8 @@ else
 endif
 mohaa_lib = static_library('mohaa_tiki', mohaa_src,
   include_directories: include_directories('code/mohaa/qcommon', 'code'),
-  c_args: common_c_args + mohaa_c_quiet,
-  cpp_args: common_cpp_args + mohaa_quiet,
+  c_args: engine_c_args + mohaa_c_quiet,
+  cpp_args: engine_cpp_args + mohaa_quiet,
   install: false,
 )
 mohaa_objects = [mohaa_lib.extract_all_objects(recursive: false)]
@@ -957,8 +967,8 @@ renderer_targets = []
 renderer_module_type = darwin ? 'shared_module' : 'shared_library'
 
 if build_client and renderer_dlopen
-  renderer_c_args = common_c_args + ['-DUSE_RENDERER_DLOPEN']
-  renderer_cpp_args = common_cpp_args + ['-DUSE_RENDERER_DLOPEN']
+  renderer_c_args = engine_c_args + ['-DUSE_RENDERER_DLOPEN']
+  renderer_cpp_args = engine_cpp_args + ['-DUSE_RENDERER_DLOPEN']
 
   if 'glx' in enabled_renderers
     renderer_targets += build_target(renderer_prefix + '_glx_' + renderer_arch,
@@ -1001,7 +1011,7 @@ endif
 static_renderer_objects = []
 if build_client and not renderer_dlopen
   if renderer_default == 'glx'
-    renderer_glx_static_c_args = common_c_args + [
+    renderer_glx_static_c_args = engine_c_args + [
       '-DRENDERER_CLASSIC',
       '-DRENDERER_GLX',
       '-DRE_DrawScaledText=R_GLX_DrawScaledText',
@@ -1012,12 +1022,12 @@ if build_client and not renderer_dlopen
       include_directories: include_dirs,
       dependencies: renderer_deps,
       c_args: renderer_glx_static_c_args,
-      cpp_args: common_cpp_args + ['-DRENDERER_GLX'],
+      cpp_args: engine_cpp_args + ['-DRENDERER_GLX'],
       install: false,
     )
     static_renderer_objects = [static_renderer.extract_all_objects(recursive: false)]
   elif renderer_default == 'vk'
-    renderer_vk_static_c_args = common_c_args + [
+    renderer_vk_static_c_args = engine_c_args + [
       '-DRENDERER_VULKAN',
       '-DRE_DrawScaledText=R_VK_DrawScaledText',
       '-DRE_MeasureScaledText=R_VK_MeasureScaledText',
@@ -1030,16 +1040,14 @@ if build_client and not renderer_dlopen
       include_directories: include_dirs,
       dependencies: renderer_deps,
       c_args: renderer_vk_static_c_args,
-      cpp_args: common_cpp_args,
+      cpp_args: engine_cpp_args,
       install: false,
     )
     static_renderer_objects = [static_renderer.extract_all_objects(recursive: false)]
   endif
 endif
 
-engine_cpp_args = common_cpp_args
-
-client_c_args = common_c_args
+client_c_args = engine_c_args
 client_cpp_args = engine_cpp_args
 if imgui_dep.found()
   client_cpp_args += ['-DFNTECH3_ENTITY_EDITOR_UI']
@@ -1103,7 +1111,7 @@ if build_server
     include_directories: include_dirs,
     dependencies: server_deps,
     objects: botlib_objects + mohaa_objects,
-    c_args: common_c_args + ['-DDEDICATED'],
+    c_args: engine_c_args + ['-DDEDICATED'],
     cpp_args: engine_cpp_args + ['-DDEDICATED'],
     link_args: link_args,
     win_subsystem: win32 ? 'windows' : 'console',
@@ -1116,7 +1124,7 @@ endif
 audiozonesc = executable('fnql-audiozonesc',
   'code/tools/audiozones/audiozonesc.cpp',
   include_directories: include_directories('code/client/audio/shared'),
-  cpp_args: common_cpp_args,
+  cpp_args: engine_cpp_args,
   install: true,
   install_dir: '.',
 )
@@ -2133,6 +2141,9 @@ test('fnql_levelshot_validation', levelshot_validation_tests)
 test('fnql_renderer_port_safety_source', python,
   args: files('tests/renderer_port_safety_tests.py'),
 )
+test('fnql_engine_audit_hardening_source', python,
+  args: files('tests/engine_audit_hardening_source_tests.py'),
+)
 test('fnql_untrusted_asset_bounds_source', python,
   args: files('tests/untrusted_asset_bounds_tests.py'),
 )
@@ -2181,6 +2192,20 @@ cvar_integer_tests = executable('fntech3_cvar_integer_tests',
 )
 test('fntech3_cvar_integer', cvar_integer_tests)
 
+cvar_retail_bounds_tests = executable('fnql_cvar_retail_bounds_tests',
+  'tests/cvar_retail_bounds_tests.c',
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args,
+)
+test('fnql_cvar_retail_bounds', cvar_retail_bounds_tests)
+
+cvar_ui_policy_tests = executable('fnql_cvar_ui_policy_tests',
+  'tests/cvar_ui_policy_tests.c',
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args,
+)
+test('fnql_cvar_ui_policy', cvar_ui_policy_tests)
+
 png_loader_tests = executable('fnql_png_loader_tests',
   [
     'tests/png_loader_tests.c',
@@ -2214,6 +2239,16 @@ netchan_safety_tests = executable('fnql_netchan_safety_tests',
 )
 test('fnql_netchan_safety', netchan_safety_tests)
 
+snapshot_history_tests = executable('fnql_snapshot_history_tests',
+  'tests/snapshot_history_tests.cpp',
+  'code/qcommon/msg.cpp',
+  'code/qcommon/huffman_static.c',
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args + ['-DDEDICATED'],
+  cpp_args: common_cpp_args + ['-DDEDICATED'],
+)
+test('fnql_snapshot_history', snapshot_history_tests)
+
 input_compat_tests = executable('fnql_input_compat_tests',
   'tests/input_compat_tests.cpp',
   cpp_args: common_cpp_args,
@@ -2236,6 +2271,16 @@ server_cvar_compat_tests = executable('fnql_server_cvar_compat_tests',
 test('fnql_server_cvar_compat', server_cvar_compat_tests)
 test('fnql_server_cvar_compat_source', python,
   args: files('tests/server_cvar_compat_source_tests.py'),
+)
+
+arena_script_tests = executable('fnql_arena_script_tests',
+  'tests/arena_script_tests.cpp',
+  cpp_args: common_cpp_args,
+)
+test('fnql_arena_script', arena_script_tests)
+
+test('fnql_retail_parity_gap_source', python,
+  args: files('tests/retail_parity_gap_source_tests.py'),
 )
 
 if imgui_dep.found()
@@ -2312,6 +2357,13 @@ retail_auth_challenge_tests = executable('fnql_retail_auth_challenge_tests',
   cpp_args: common_cpp_args,
 )
 test('fnql_retail_auth_challenge', retail_auth_challenge_tests)
+
+game_identity_tests = executable('fnql_game_identity_tests',
+  'tests/game_identity_tests.cpp',
+  include_directories: include_directories('code/server'),
+  cpp_args: common_cpp_args,
+)
+test('fnql_game_identity', game_identity_tests)
 
 factory_rotation_tests = executable('fnql_factory_rotation_tests',
   'tests/factory_rotation_tests.cpp',
@@ -2562,6 +2614,12 @@ test('fnql_rtx_raster_feature_parity_source', python,
 test('fnql_rtx_vulkan_safety_source', python,
   args: files('tests/rtx_vulkan_safety_source_tests.py'),
 )
+test('fnql_vulkan_descriptor_lifetime_source', python,
+  args: files('tests/vulkan_descriptor_lifetime_source_tests.py'),
+)
+test('fnql_vulkan_robustness_source', python,
+  args: files('tests/vulkan_robustness_source_tests.py'),
+)
 test('fnql_rtx_runtime_smoke_source', python,
   args: files('tests/rtx_runtime_smoke_tests.py'),
 )
@@ -2612,6 +2670,10 @@ test('fnql_retail_factory_probe', python,
 )
 test('fnql_steam_provider_source', python,
   args: files('tests/steam_provider_source_tests.py'),
+)
+test('fnql_headless_launch', python,
+  args: files('tests/headless_launch_tests.py'),
+  timeout: 300,
 )
 
 steam_identity_tests = executable('fnql_steam_identity_tests',
@@ -2704,6 +2766,18 @@ if get_option('glx-tests')
     args: files('tests/ui_native_bridge_source_tests.py'),
   )
 endif
+
+# These two are plain scripts with a main() and no TestCase, so neither the
+# discovery run below nor pytest collects them; without an entry of their own
+# they ran nowhere.
+test('fnql_shadow_projection_source', python,
+  args: files('tests/shadow_projection_source_tests.py'),
+  workdir: meson.current_source_dir(),
+)
+test('fnql_surfacelight_validation_docs', python,
+  args: files('tests/surfacelight_validation_docs_tests.py'),
+  workdir: meson.current_source_dir(),
+)
 
 # Keep the recursive unittest-compatible source suite visible to the default
 # Meson test workflow. Individual self-running modules above remain part of the

@@ -447,6 +447,10 @@ static void FillSkySide( const int mins[2], const int maxs[2], float skyTexCoord
 }
 
 
+#ifdef USE_VULKAN
+qboolean VK_PushImageUniform( const image_t *image, qboolean applyRtcwFog );
+#endif
+
 static void DrawSkySide( image_t *image, const int mins[2], const int maxs[2] )
 {
 	tess.numVertexes = 0;
@@ -458,11 +462,7 @@ static void DrawSkySide( image_t *image, const int mins[2], const int maxs[2] )
 	{
 		GL_Bind( image );
 #ifdef USE_VULKAN
-		vkUniform_t skyUniform;
-		Com_Memset( &skyUniform, 0, sizeof( skyUniform ) );
-		skyUniform.texFactors[0] = 1;
-		VK_SetRTCWFogParams( &skyUniform, NULL );
-		if ( VK_PushUniform( &skyUniform ) == ~0U ) return;
+		if ( !VK_PushImageUniform( image, qtrue ) ) return;
 		tess.svars.texcoordPtr[0] = tess.texCoords[0];
 
 		vk_bind_pipeline( vk.skybox_pipeline );

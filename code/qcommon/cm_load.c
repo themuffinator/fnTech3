@@ -850,6 +850,21 @@ static void CM_BSP43Free( void *ptr ) {
 	Z_Free( ptr );
 }
 
+/*
+A translated BSP image lives in the zone while the loaders below read it.
+Any of them can leave through Com_Error( ERR_DROP ), which unwinds past the
+release at the end of CM_LoadMap, so the image is tracked here and a stale one
+is released by the next load.
+*/
+static void *cm_translatedMap;
+
+static void CM_FreeTranslatedMap( void ) {
+	if ( cm_translatedMap ) {
+		Z_Free( cm_translatedMap );
+		cm_translatedMap = NULL;
+	}
+}
+
 
 /*
 ==================
@@ -900,6 +915,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 
 	// free old stuff
 	CM_ClearMap();
+	CM_FreeTranslatedMap();
 
 #if 0
 	if ( !name[0] ) {
@@ -970,6 +986,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 			}
 
 			FS_FreeFile( buf );
+			cm_translatedMap = translated.data;
 			buf = translated.data;
 			length = translated.length;
 		}
@@ -985,6 +1002,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 		}
 
 		FS_FreeFile( buf );
+		cm_translatedMap = rbspTranslated.data;
 		buf = rbspTranslated.data;
 		length = rbspTranslated.length;
 	}
@@ -1004,6 +1022,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 		}
 
 		FS_FreeFile( buf );
+		cm_translatedMap = fakkTranslated.data;
 		buf = fakkTranslated.data;
 		length = fakkTranslated.length;
 	}
@@ -1019,6 +1038,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 		}
 
 		FS_FreeFile( buf );
+		cm_translatedMap = mohaaTranslated.data;
 		buf = mohaaTranslated.data;
 		length = mohaaTranslated.length;
 	}
@@ -1035,6 +1055,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 		}
 
 		FS_FreeFile( buf );
+		cm_translatedMap = q3testTranslated.data;
 		buf = q3testTranslated.data;
 		length = q3testTranslated.length;
 	}
@@ -1126,14 +1147,20 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	}
 
 	if ( translated.data ) {
+		// released here on success; cm_translatedMap covers the error exits
+		cm_translatedMap = NULL;
 		Z_Free( translated.data );
 	} else if ( rbspTranslated.data ) {
+		cm_translatedMap = NULL;
 		Z_Free( rbspTranslated.data );
 	} else if ( fakkTranslated.data ) {
+		cm_translatedMap = NULL;
 		Z_Free( fakkTranslated.data );
 	} else if ( mohaaTranslated.data ) {
+		cm_translatedMap = NULL;
 		Z_Free( mohaaTranslated.data );
 	} else if ( q3testTranslated.data ) {
+		cm_translatedMap = NULL;
 		Z_Free( q3testTranslated.data );
 	} else {
 		// we are NOT freeing the file, because it is cached for the ref

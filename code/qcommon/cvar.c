@@ -25,6 +25,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "qcommon.h"
 #include "../compat/game_abi_adapter.h"
 #include "cvar_integer.h"
+#include "cvar_retail_bounds.h"
+#include "cvar_ui_policy.h"
 
 #ifndef DEDICATED
 void CL_WebView_PublishCvarChange( const char *name, const char *value, qboolean replicate );
@@ -39,8 +41,14 @@ Live also reads "0x"-prefixed hex (packed colour cvars); every other profile
 uses atoi alone.
 ============
 */
-static int Cvar_IntegerValue( const char *s ) {
-	return Com_GameIsQuakeLive() ? Cvar_ParseQLInteger( s ) : atoi( s );
+static int Cvar_IntegerValue( const cvar_t *var, const char *s ) {
+	if ( !Com_GameIsQuakeLive() ) {
+		return atoi( s );
+	}
+	if ( var && var->validator == CV_RETAIL_BOUNDED ) {
+		return Cvar_ParseIntegerRetail( s );
+	}
+	return Cvar_ParseQLInteger( s );
 }
 
 static cvar_t	*cvar_vars = NULL;
@@ -376,6 +384,26 @@ static const char *Cvar_Validate( cvar_t *var, const char *value, qboolean warn 
 
 	limit = NULL;
 
+	if ( var->validator == CV_RETAIL_BOUNDED ) {
+		// Retail keeps any string whose numeric prefix is in range, "250x"
+		// included, and replaces an out-of-range one with the bound.
+		switch ( Cvar_RetailBoundsCheck( value, var->mins, var->maxs ) ) {
+		case CVAR_RETAIL_BELOW_MIN:
+			limit = var->mins;
+			break;
+		case CVAR_RETAIL_ABOVE_MAX:
+			limit = var->maxs;
+			break;
+		default:
+			return value;
+		}
+		if ( warn ) {
+			Com_Printf( "WARNING: cvar '%s' is out of range (%s '%s'), setting to '%s'\n",
+				var->name, ( limit == var->mins ) ? "min" : "max", limit, limit );
+		}
+		return limit;
+	}
+
 	if ( var->validator == CV_INTEGER || var->validator == CV_FLOAT ) {
 		if ( !Q_isanumber( value ) ) {
 			if ( warn )
@@ -594,10 +622,10 @@ cvar_t *Cvar_Get( const char *var_name, const char *var_value, int flags ) {
 	var->string = CopyString( var_value );
 	var->modified = qtrue;
 	var->modificationCount = 1;
-	var->value = Q_atof( var->string );
-	var->integer = Cvar_IntegerValue( var->string );
-	var->resetString = CopyString( var_value );
 	var->validator = CV_NONE;
+	var->value = Q_atof( var->string );
+	var->integer = Cvar_IntegerValue( var, var->string );
+	var->resetString = CopyString( var_value );
 	var->description = NULL;
 	var->group = CVG_NONE;
 	cvar_group[ var->group ] = 1;
@@ -894,7 +922,7 @@ cvar_t *Cvar_Set2( const char *var_name, const char *value, qboolean force ) {
 	
 	var->string = CopyString( value );
 	var->value = Q_atof( var->string );
-	var->integer = Cvar_IntegerValue( var->string );
+	var->integer = Cvar_IntegerValue( var, var->string );
 #ifndef DEDICATED
 	Cvar_PublishChange( var );
 #endif
@@ -1052,6 +1080,50 @@ void Cvar_SetValueSafe( const char *var_name, float value )
 	else
 		Com_sprintf( val, sizeof(val), "%f", value );
 	Cvar_SetSafe( var_name, val );
+}
+
+
+/*
+============
+Cvar_SetFromUI
+
+Quake Live UI/native-cgame cvar imports 7 and 8. Retail settings cvars
+registered with CVAR_PROTECTED stay writable; see cvar_ui_policy.h for the
+evidence and the private, read-only and init-only exclusions.
+============
+*/
+void Cvar_SetFromUI( const char *var_name, const char *value )
+{
+	if ( !var_name ) {
+		return;
+	}
+	if ( !Cvar_UIWriteAllowed( Cvar_Flags( var_name ) ) ) {
+		if ( value )
+			Com_Printf( S_COLOR_YELLOW "Restricted source tried to set "
+				"\"%s\" to \"%s\"\n", var_name, value );
+		else
+			Com_Printf( S_COLOR_YELLOW "Restricted source tried to "
+				"modify \"%s\"\n", var_name );
+		return;
+	}
+	Cvar_Set2( var_name, value, qtrue );
+}
+
+
+/*
+============
+Cvar_SetValueFromUI
+============
+*/
+void Cvar_SetValueFromUI( const char *var_name, float value )
+{
+	char val[32];
+
+	if( Q_isintegral( value ) )
+		Com_sprintf( val, sizeof(val), "%i", (int)value );
+	else
+		Com_sprintf( val, sizeof(val), "%f", value );
+	Cvar_SetFromUI( var_name, val );
 }
 
 
@@ -1251,6 +1323,54 @@ static void Cvar_Add_f( void ) {
 	amount = Q_atof( Cmd_Argv( 2 ) );
 
 	Cvar_Set2( Cmd_Argv( 1 ), va( "%0.3f", currentValue + amount ), qfalse );
+}
+
+
+/*
+============
+Cvar_Mult_f
+
+Retail `cvarMult <variable> <amount>` (quakelive_steam.exe 0x4cd560): the
+multiplying twin of cvarAdd, with a missing cvar read as 0.
+============
+*/
+static void Cvar_Mult_f( void ) {
+	cvar_t	*var;
+	float	currentValue;
+	float	amount;
+
+	if ( Cmd_Argc() != 3 ) {
+		Com_Printf( "usage: cvarMult <variable> <amount>\n" );
+		return;
+	}
+
+	var = Cvar_FindVar( Cmd_Argv( 1 ) );
+	currentValue = var ? var->value : 0.0f;
+	amount = Q_atof( Cmd_Argv( 2 ) );
+
+	Cvar_Set2( Cmd_Argv( 1 ), va( "%0.3f", currentValue * amount ), qfalse );
+}
+
+
+/*
+============
+Cvar_Clear_f
+
+Retail `clearcvar <variable>` sets the cvar to the empty string
+(quakelive_steam.exe 0x4cd860); the retail options menu runs it from the
+"clear" buttons beside each cg_weaponConfig row. Retail forces the write.
+fnTech3 sends it down the ordinary user path instead, so a config or a remote
+server's stuffed command cannot blank read-only, init-only or cheat-protected
+engine state; the cvars the retail menu clears are plain archived settings.
+============
+*/
+static void Cvar_Clear_f( void ) {
+	if ( Cmd_Argc() != 2 ) {
+		Com_Printf( "usage: clearcvar <variable>\n" );
+		return;
+	}
+
+	Cvar_Set2( Cmd_Argv( 1 ), "", qfalse );
 }
 
 
@@ -2183,6 +2303,18 @@ void Cvar_CheckRange( cvar_t *var, const char *mins, const char *maxs, cvarValid
 
 	var->validator = type;
 
+	// The integer cache depends on the validator, and Cvar_Set leaves an
+	// unchanged string alone, so refresh it here. Bump the modification count
+	// when it changes so module vmCvar_t copies pick up the new integer.
+	{
+		const int integer = Cvar_IntegerValue( var, var->string );
+		if ( integer != var->integer ) {
+			var->integer = integer;
+			var->modified = qtrue;
+			var->modificationCount++;
+		}
+	}
+
 	if ( type == CV_NONE )
 		return;
 
@@ -2400,7 +2532,7 @@ cvar_t *Cvar_RegisterBounded( vmCvar_t *vmCvar, const char *varName, const char 
 		return cv;
 	} else {
 		cv = Cvar_Get( varName, defaultValue, flags | CVAR_VM_CREATED );
-		Cvar_CheckRange( cv, minimumValue, maximumValue, CV_FLOAT );
+		Cvar_CheckRange( cv, minimumValue, maximumValue, CV_RETAIL_BOUNDED );
 	}
 
 	if (!vmCvar)
@@ -2565,6 +2697,10 @@ void Cvar_Init (void)
 	Cmd_SetCommandCompletionFunc( "toggle", Cvar_CompleteCvarName );
 	Cmd_AddCommand( "cvarAdd", Cvar_Add_f );
 	Cmd_SetCommandCompletionFunc( "cvarAdd", Cvar_CompleteCvarName );
+	Cmd_AddCommand( "cvarMult", Cvar_Mult_f );
+	Cmd_SetCommandCompletionFunc( "cvarMult", Cvar_CompleteCvarName );
+	Cmd_AddCommand( "clearcvar", Cvar_Clear_f );
+	Cmd_SetCommandCompletionFunc( "clearcvar", Cvar_CompleteCvarName );
 	Cmd_AddCommand ("set", Cvar_Set_f);
 	Cmd_SetCommandCompletionFunc( "set", Cvar_CompleteCvarName );
 	Cmd_AddCommand ("sets", Cvar_Set_f);
@@ -2581,6 +2717,7 @@ void Cvar_Init (void)
 	Cmd_AddCommand( "varfunc", Cvar_Func_f );
 
 	Cmd_AddCommand ("cvarlist", Cvar_List_f);
+	Cmd_AddCommand( "listcvars", Cvar_List_f );	// retail alias, same handler (0x4ce578)
 	Cmd_AddCommand ("cvar_modified", Cvar_ListModified_f);
 	Cmd_AddCommand ("cvar_restart", Cvar_Restart_f);
 	Cmd_AddCommand ("cvar_trim", Cvar_Trim_f);

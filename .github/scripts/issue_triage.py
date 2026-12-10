@@ -390,7 +390,12 @@ def pick_duplicate_candidates(
 
 
 def excerpt(path: Path, start_line: int, end_line: int) -> str:
-    lines = path.read_text(encoding="utf-8").splitlines()
+    # A moved or renamed doc must not stop triage; the section is just omitted.
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        print(f"warning: repo context skipped {path}: {exc}", file=sys.stderr)
+        return ""
     start = max(1, start_line)
     end = min(len(lines), end_line)
     rendered = [f"{index}: {lines[index - 1]}" for index in range(start, end + 1)]
@@ -419,7 +424,7 @@ def build_repo_context(issue: dict[str, Any]) -> str:
         keyword_sections.append(("BUILD.md (platform detail)", excerpt(ROOT / "BUILD.md", 55, 140)))
 
     sections = base_sections + keyword_sections
-    pieces = [f"## {name}\n{text}" for name, text in sections]
+    pieces = [f"## {name}\n{text}" for name, text in sections if text]
     context = "\n\n".join(pieces)
     return trim_text(context, limit=MAX_REPO_CONTEXT_CHARS)
 

@@ -157,6 +157,7 @@ struct OpenALSymbols {
 	decltype(&::alSourceQueueBuffers) alSourceQueueBuffers = nullptr;
 	decltype(&::alSourceUnqueueBuffers) alSourceUnqueueBuffers = nullptr;
 	decltype(&::alGetSourcei) alGetSourcei = nullptr;
+	decltype(&::alGetSourcef) alGetSourcef = nullptr;
 	decltype(&::alListenerf) alListenerf = nullptr;
 	decltype(&::alListener3f) alListener3f = nullptr;
 	decltype(&::alListenerfv) alListenerfv = nullptr;
@@ -240,6 +241,7 @@ bool LoadBaseSymbols( const DynamicLibrary &library, OpenALSymbols &al ) {
 	ok = LoadSymbol( library, al.alSourceQueueBuffers, "alSourceQueueBuffers" ) && ok;
 	ok = LoadSymbol( library, al.alSourceUnqueueBuffers, "alSourceUnqueueBuffers" ) && ok;
 	ok = LoadSymbol( library, al.alGetSourcei, "alGetSourcei" ) && ok;
+	ok = LoadSymbol( library, al.alGetSourcef, "alGetSourcef" ) && ok;
 	ok = LoadSymbol( library, al.alListenerf, "alListenerf" ) && ok;
 	ok = LoadSymbol( library, al.alListener3f, "alListener3f" ) && ok;
 	ok = LoadSymbol( library, al.alListenerfv, "alListenerfv" ) && ok;

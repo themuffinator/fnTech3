@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "stats_event.hpp"
 #include "stats_report.hpp"
 #include "stats_session.hpp"
+#include "game_identity.hpp"
 #include "json_document.hpp"
 
 #include <array>
@@ -1118,6 +1119,69 @@ static void SV_CaptureClientSteamId( client_t *client, const char *userinfo ) {
 
 /*
 ==================
+SV_NextAnonymousSteamId
+
+Seeded once per process from random bytes, so an anonymous id saved into the
+game's access list by one server run is not handed to someone else by the next.
+==================
+*/
+static std::uint64_t SV_NextAnonymousSteamId( void ) {
+	static fnql::server::identity::AnonymousIdAllocator allocator;
+
+	if ( !allocator.Seeded() ) {
+		std::uint64_t base = 0;
+		Com_RandomBytes( reinterpret_cast<byte *>( &base ), sizeof( base ) );
+		allocator.Seed( base );
+	}
+	return allocator.Next();
+}
+
+
+/*
+==================
+SV_AssignClientGameIdentity
+
+Decides, once per connection, the SteamID the game module will see for this
+slot.  A bot (NA_BOT, assigned only by the server) gets none.  A connection
+that established its own SteamID keeps it.  Every other human gets an
+anonymous id that no other connection shares, so the game cannot store an
+access entry for one Steam-less player that also matches the rest.
+==================
+*/
+void SV_AssignClientGameIdentity( client_t *client ) {
+	namespace identity = fnql::server::identity;
+
+	client->gameAnonymousSteamId = 0;
+	const bool serverBot = client->netchan.remoteAddress.type == NA_BOT;
+	const std::uint64_t connectionId = identity::UsableConnectionId(
+		client->platformSteamIdFromConnection != qfalse, client->platformSteamIdValue );
+	if ( identity::NeedsAnonymousId( serverBot, connectionId ) ) {
+		client->gameAnonymousSteamId = SV_NextAnonymousSteamId();
+	}
+}
+
+
+/*
+==================
+SV_ClientGameSteamId
+==================
+*/
+uint64_t SV_ClientGameSteamId( int clientNum ) {
+	namespace identity = fnql::server::identity;
+
+	if ( !SV_IsClientIndex( clientNum ) ) {
+		return 0;
+	}
+	const client_t &client = SV_ClientForIndex( clientNum );
+	return identity::GameSteamId( client.netchan.remoteAddress.type == NA_BOT,
+		identity::UsableConnectionId( client.platformSteamIdFromConnection != qfalse,
+			client.platformSteamIdValue ),
+		client.gameAnonymousSteamId );
+}
+
+
+/*
+==================
 SV_MirrorClientSteamIdToUserinfo
 ==================
 */
@@ -1618,6 +1682,18 @@ void SV_SteamStats_ProcessEvent( unsigned int steamIdLow, unsigned int steamIdHi
 }
 
 
+static void SV_ReleaseRestartSlot( client_t *previous, client_t *replacement, int qport ) {
+	const int oldSlot = SV_ClientIndex( previous );
+	Com_Printf( "Client restart: slot %d -> %d, qport %d -> %d\n",
+		oldSlot, SV_ClientIndex( replacement ), previous->netchan.qport, qport );
+	if ( previous->state >= CS_CONNECTED ) {
+		VM_Call( gvm, 1, GAME_CLIENT_DISCONNECT, oldSlot );
+		SV_FreeClient( previous );
+	}
+	SV_ClearClient( *previous );
+	previous->lastDisconnectTime = svs.time;
+}
+
 /*
 ==================
 SV_DirectConnect
@@ -1648,6 +1724,9 @@ void SV_DirectConnect( const netadr_t *from ) {
 	bool		platformAuthSession = false;
 	bool		platformAuthTicketSession = false;
 	bool		platformAuthValidated = false;
+	// set once a reconnecting client's live slot has been torn down, so a
+	// refusal after that point releases the slot instead of leaving it active
+	bool		reconnectTornDown = false;
 	const fnql::protocol::Contract *protocolContract;
 
 	Com_DPrintf( "SVC_DirectConnect()\n" );
@@ -1674,23 +1753,6 @@ void SV_DirectConnect( const netadr_t *from ) {
 				NET_AdrToString( from ) );
 		}
 		return;
-	}
-
-	// check for concurrent connections
-	n = 0;
-	for ( const client_t &client : SV_Clients() ) {
-		const netadr_t *addr = &client.netchan.remoteAddress;
-		if ( addr->type != NA_BOT && NET_CompareBaseAdr( addr, from ) ) {
-			if ( client.state >= CS_CONNECTED && !client.justConnected ) {
-				if ( ++n >= sv_maxclientsPerIP->integer ) {
-					// avoid excessive outgoing traffic
-					if ( !SVC_RateLimit( &bucket, 10, 200 ) ) {
-						NET_OutOfBandPrint( NS_SERVER, from, "print\nToo many connections.\n" );
-					}
-					return;
-				}
-			}
-		}
 	}
 
 	// verify challenge in first place
@@ -1780,6 +1842,42 @@ void SV_DirectConnect( const netadr_t *from ) {
 	}
 	qport = SV_ParseInt( v );
 
+	// Protocol 91 sends snapshots to the UDP endpoint, without a destination
+	// qport. A restarted process can bind the same socket with a new qport.
+	// Keep the previous slot through slot selection and platform authentication.
+	client_t *restartSlot = nullptr;
+	const bool retailUdp = cl_proto == QL_RETAIL_PROTOCOL_VERSION &&
+		( from->type == NA_IP
+#ifdef USE_IPV6
+		  || from->type == NA_IP6
+#endif
+		);
+	n = 0;
+	for ( client_t &client : SV_Clients() ) {
+		if ( client.state == CS_FREE || client.netchan.remoteAddress.type == NA_BOT ||
+			!NET_CompareBaseAdr( from, &client.netchan.remoteAddress ) ) {
+			continue;
+		}
+		if ( NET_CompareAdr( from, &client.netchan.remoteAddress ) ) {
+			if ( client.netchan.qport == qport ) {
+				continue;
+			}
+			if ( retailUdp && client.netchan.wireProfile == NETCHAN_WIRE_QL_RETAIL ) {
+				restartSlot = &client;
+				continue;
+			}
+		}
+		if ( client.state >= CS_CONNECTED && !client.justConnected ) {
+			++n;
+		}
+	}
+	if ( n >= sv_maxclientsPerIP->integer ) {
+		if ( !SVC_RateLimit( &bucket, 10, 200 ) ) {
+			NET_OutOfBandPrint( NS_SERVER, from, "print\nToo many connections.\n" );
+		}
+		return;
+	}
+
 	// if "client" is present in userinfo and it is a modern client
 	// then assume it can properly decode long strings and protocol extensions
 	if ( !compat && !Com_GameIsSTVEFMP() && *Info_ValueForKey( userinfo.data(), "client" ) != '\0' ) {
@@ -1838,6 +1936,33 @@ void SV_DirectConnect( const netadr_t *from ) {
 	// restore burst capacity
 	SVC_RateRestoreBurstAddress( from, 10, 1000 );
 
+	// A protocol-91 client resends `connect` every few seconds until it sees
+	// connectResponse. When that reply was lost, the slot it asked for is
+	// already accepted and its Steam ticket already consumed, so treating the
+	// resend as a new connection tore the slot down and then refused it for
+	// lack of a ticket, and the client stayed on the connecting screen. Retail
+	// keeps the ticket with the challenge and re-accepts (quakelive_steam.exe
+	// 0x4e0b53-0x4e0c97). A resend with the same challenge for a slot that has
+	// not left CS_CONNECTED is answered with connectResponse and nothing else.
+	if ( cl_proto == QL_RETAIL_PROTOCOL_VERSION ) {
+		for ( client_t &client : SV_Clients() ) {
+			if ( client.state != CS_CONNECTED || client.challenge != challenge
+				|| client.netchan.qport != qport
+				|| !NET_CompareAdr( from, &client.netchan.remoteAddress ) ) {
+				continue;
+			}
+			if ( !SVC_RateLimit( &bucket, 10, 200 ) ) {
+				if ( longstr ) {
+					NET_OutOfBandPrint( NS_SERVER, from, "connectResponse %d %d", challenge, sv_proto );
+				} else {
+					NET_OutOfBandPrint( NS_SERVER, from, "connectResponse" );
+				}
+			}
+			Com_DPrintf( "%s: repeated connect, resent connectResponse\n", NET_AdrToString( from ) );
+			return;
+		}
+	}
+
 	// quick reject
 	newcl = nullptr;
 	for ( client_t &client : SV_Clients() ) {
@@ -1880,6 +2005,7 @@ void SV_DirectConnect( const netadr_t *from ) {
 
 				// don't leak memory or file handles due to e.g. downloads in progress
 				SV_FreeClient( newcl );
+				reconnectTornDown = true;
 			}
 
 			goto gotnewcl;
@@ -1903,6 +2029,11 @@ void SV_DirectConnect( const netadr_t *from ) {
 	} else {
 		// skip past the reserved slots
 		startIndex = sv_privateClients->integer;
+	}
+
+	if ( restartSlot && SV_ClientIndex( restartSlot ) >= startIndex ) {
+		newcl = restartSlot;
+		goto gotnewcl;
 	}
 
 	if ( newcl && SV_ClientIndex( newcl ) >= startIndex && newcl->state == CS_FREE ) {
@@ -1979,6 +2110,9 @@ gotnewcl:
 				fnql::server::auth::SecureErase( &auth, sizeof( auth ) );
 				NET_OutOfBandPrint( NS_SERVER, from,
 					"print\nA signed-in Steam identity is required for local play.\n" );
+				if ( reconnectTornDown ) {
+					SV_ClearClient( *newcl );
+				}
 				return;
 			}
 			retailSteamId = localStatus.local_steam_id;
@@ -1990,11 +2124,24 @@ gotnewcl:
 			if ( providerAvailable && !hasRetailAuth ) {
 				NET_OutOfBandPrint( NS_SERVER, from,
 					"print\nA valid platform authentication ticket is required.\n" );
+				// The game was already told this client left and its
+				// resources are released; the slot must not stay active
+				// for a connection that is being refused.
+				if ( reconnectTornDown ) {
+					SV_ClearClient( *newcl );
+				}
 				return;
 			}
 			if ( hasRetailAuth ) {
 				retailSteamId = auth.steamId;
 				if ( providerAvailable ) {
+					// Steam allows one ticket session per account. Retire the verified
+					// session at this endpoint before starting its replacement.
+					if ( restartSlot && restartSlot->platformAuthTicketSession &&
+						restartSlot->platformAuthValidated && restartSlot->platformSteamIdValue == auth.steamId ) {
+						SV_ReleaseRestartSlot( restartSlot, newcl, qport );
+						restartSlot = nullptr;
+					}
 					const fnqlSteamResult_t result = FNQL_Steam_BeginAuthSession(
 						auth.ticket.data(), static_cast<std::uint32_t>( auth.ticketBytes ),
 						auth.steamId );
@@ -2002,6 +2149,9 @@ gotnewcl:
 						fnql::server::auth::SecureErase( &auth, sizeof( auth ) );
 						NET_OutOfBandPrint( NS_SERVER, from,
 							"print\nPlatform authentication rejected the connection.\n" );
+						if ( reconnectTornDown ) {
+							SV_ClearClient( *newcl );
+						}
 						return;
 					}
 					platformAuthSession = true;
@@ -2011,6 +2161,10 @@ gotnewcl:
 			}
 		}
 		fnql::server::auth::SecureErase( &auth, sizeof( auth ) );
+	}
+
+	if ( restartSlot ) {
+		SV_ReleaseRestartSlot( restartSlot, newcl, qport );
 	}
 
 	// build a new connection
@@ -2039,6 +2193,7 @@ gotnewcl:
 	SV_CaptureClientSteamId( newcl, userinfo.data() );
 	if ( retailSteamId != 0 ) {
 		newcl->platformSteamIdValue = retailSteamId;
+		newcl->platformSteamIdFromConnection = qtrue;
 		newcl->platformAuthSession = platformAuthSession ? qtrue : qfalse;
 		newcl->platformAuthTicketSession = platformAuthTicketSession ? qtrue : qfalse;
 		newcl->platformAuthValidated = platformAuthValidated ? qtrue : qfalse;
@@ -2046,6 +2201,7 @@ gotnewcl:
 		Com_sprintf( newcl->platformSteamId, SV_ArraySize( newcl->platformSteamId ),
 			"%llu", static_cast<unsigned long long>( retailSteamId ) );
 	}
+	SV_AssignClientGameIdentity( newcl );
 	SV_MirrorClientSteamIdToUserinfo( newcl, userinfo.data(), SV_ArraySize( userinfo ) );
 
 	// save the userinfo
@@ -2257,6 +2413,7 @@ void SV_DropClient( client_t *drop, const char *reason ) {
 			SV_SendServerCommand( nullptr, "print \"%s" S_COLOR_WHITE " %s\n\"", name.data(), reason );
 		}
 	}
+	drop->rageQuit = qfalse;
 
 	if ( zombieBeforeGame && !zombieBeforeNotice ) {
 		drop->state = CS_ZOMBIE;
@@ -2296,6 +2453,14 @@ void SV_DropClient( client_t *drop, const char *reason ) {
 	// nuke user info
 	SV_SetUserinfo( SV_ClientIndex( drop ), "" );
 	drop->platformSteamId[0] = '\0';
+	// A bot that later takes this slot is not zeroed the way a connecting
+	// player is, and would be published to Steam under the departed player's
+	// SteamID.  A bot's own anonymous id is kept so the next bot reuses it.
+	if ( !isBot ) {
+		drop->platformSteamIdValue = 0;
+	}
+	drop->platformSteamIdFromConnection = qfalse;
+	drop->gameAnonymousSteamId = 0;
 
 	drop->justConnected = qfalse;
 
@@ -2367,8 +2532,9 @@ int SV_RemainingGameState( void )
 	// own entity states, which only its own writer encodes; OpenMoHAA's
 	// engine publishes sv_paks unconditionally too. The IHV Test and Q3Test
 	// send no pak list, so nothing measures them (SV_SetPurePaks).
-	const bool ownWire = Com_GameIsRTCW() || Com_GameIsWolfET() || Com_GameIsSTVEFMP()
-		|| Com_GameIsRitual() || Com_GameIsJKAMP() || Com_GameIsJK2MP() || Com_GameIsMOHAA();
+	const bool ownWire = Com_GameIsQuakeLive() || Com_GameIsRTCW() || Com_GameIsWolfET()
+		|| Com_GameIsSTVEFMP() || Com_GameIsRitual() || Com_GameIsJKAMP()
+		|| Com_GameIsJK2MP() || Com_GameIsMOHAA();
 	const netchanWireProfile_t wire = ownWire
 		? fnql::protocol::FindForProfile( Com_GameProfile()->preferredProtocol,
 			Com_GameProfile() )->wireProfile
@@ -3470,7 +3636,9 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 			cl->state = CS_ZOMBIE; // skip delta generation
 			SV_SendClientSnapshot( cl );
 			cl->state = CS_ACTIVE;
-			SV_DropClient( cl, "Unpure client detected. Invalid pack files referenced!" );
+			SV_DropClient( cl, cl->netchan.wireProfile == NETCHAN_WIRE_QL_RETAIL
+				? "Unpure client detected. Invalid .PK3 files referenced!"
+				: "Unpure client detected. Invalid pack files referenced!" );
 		}
 	}
 }
@@ -3838,7 +4006,129 @@ static void SV_WolfETWebDownload_f( client_t *cl ) {
 	SV_DropClient( cl, va( "SV_WWWDownload: unknown wwwdl subcommand '%s'", subcmd ) );
 }
 
-static constexpr std::array<ucmd_t, 10> ucmds = {{
+/*
+==================
+In-band admin rcon
+
+Retail quakelive_steam.exe registers "rcon" in its client command table
+(0x56bf68 -> 0x4dff80). With at least one argument it asks qagame export 16
+(GAME_IS_CLIENT_ADMIN) about the sender and, for an administrator, executes
+the rest of the command line with the output redirected to the client as
+out-of-band "print" packets (0x4e0018-0x4e007c). No rcon password is involved;
+the game module's admin tier is the authority.
+
+Retail executes the command in the middle of the client's message. fnTech3 runs
+it from SV_Frame, where the ZMQ rcon path already executes, so a "map",
+"kick" or "killserver" can never free the client or the message being parsed.
+The queue is bounded and cleared on shutdown.
+==================
+*/
+namespace {
+
+constexpr std::size_t SV_PENDING_ADMIN_COMMAND_LIMIT = 8;
+
+struct SV_PendingAdminCommand {
+	netadr_t address;
+	int clientNum;
+	std::array<char, MAX_STRING_CHARS> name;
+	std::array<char, MAX_STRING_CHARS> text;
+};
+
+std::array<SV_PendingAdminCommand, SV_PENDING_ADMIN_COMMAND_LIMIT> svPendingAdminCommands;
+std::size_t svPendingAdminCommandCount;
+netadr_t svAdminRedirectAddress;
+
+// The raw text after the leading command token, so quoting survives as the
+// admin typed it (as SVC_RemoteCommand does for "rcon <password> <command>").
+const char *SV_RawTextAfterCommandToken( const char *text ) {
+	while ( *text && *text <= ' ' ) {
+		++text;
+	}
+	if ( *text == '"' ) {
+		++text;
+		while ( *text && *text != '"' ) {
+			++text;
+		}
+		if ( *text == '"' ) {
+			++text;
+		}
+	} else {
+		while ( *text > ' ' ) {
+			++text;
+		}
+	}
+	while ( *text && *text <= ' ' ) {
+		++text;
+	}
+	return text;
+}
+
+void SV_FlushAdminRedirect( const char *outputbuf ) {
+	if ( *outputbuf ) {
+		NET_OutOfBandPrint( NS_SERVER, &svAdminRedirectAddress, "print\n%s", outputbuf );
+	}
+}
+
+} // namespace
+
+static void SV_AdminRcon_f( client_t *cl ) {
+	if ( Cmd_Argc() < 2 ) {
+		return;
+	}
+
+	const int clientNum = SV_ClientIndex( cl );
+	if ( !SV_GameIsClientAdmin( clientNum ) ) {
+		Com_DPrintf( "Ignored in-band rcon from non-admin client %i\n", clientNum );
+		return;
+	}
+
+	const char *text = SV_RawTextAfterCommandToken( Cmd_Cmd() );
+	if ( !*text ) {
+		return;
+	}
+	if ( svPendingAdminCommandCount >= svPendingAdminCommands.size() ) {
+		Com_Printf( S_COLOR_YELLOW "Dropped in-band rcon from client %i: %i commands already pending\n",
+			clientNum, static_cast<int>( svPendingAdminCommands.size() ) );
+		return;
+	}
+
+	SV_PendingAdminCommand &pending = svPendingAdminCommands[svPendingAdminCommandCount++];
+	pending.address = cl->netchan.remoteAddress;
+	pending.clientNum = clientNum;
+	Q_strncpyz( pending.name.data(), cl->name, static_cast<int>( pending.name.size() ) );
+	Q_strncpyz( pending.text.data(), text, static_cast<int>( pending.text.size() ) );
+}
+
+void SV_ExecutePendingAdminCommands( void ) {
+	if ( !svPendingAdminCommandCount ) {
+		return;
+	}
+
+	// Copy out first: a command may queue nothing, but it may shut the server
+	// down, which clears the queue underneath this loop.
+	std::array<SV_PendingAdminCommand, SV_PENDING_ADMIN_COMMAND_LIMIT> commands = svPendingAdminCommands;
+	const std::size_t count = svPendingAdminCommandCount;
+	svPendingAdminCommandCount = 0;
+
+	for ( std::size_t i = 0; i < count; ++i ) {
+		const SV_PendingAdminCommand &command = commands[i];
+		// TTimo's rcon sizing: accumulate without overflowing an OOB packet
+		std::array<char, 1024 - 16> outputbuf{};
+
+		Com_Printf( "Rcon from admin client %i (%s): %s\n", command.clientNum,
+			command.name.data(), command.text.data() );
+		svAdminRedirectAddress = command.address;
+		Com_BeginRedirect( outputbuf.data(), static_cast<int>( outputbuf.size() ), SV_FlushAdminRedirect );
+		Cmd_ExecuteString( command.text.data() );
+		Com_EndRedirect();
+	}
+}
+
+void SV_ClearPendingAdminCommands( void ) {
+	svPendingAdminCommandCount = 0;
+}
+
+static constexpr std::array<ucmd_t, 11> ucmds = {{
 	{"wwwdl", SV_WolfETWebDownload_f},
 	{"userinfo", SV_UpdateUserinfo_f},
 	{"disconnect", SV_Disconnect_f},
@@ -3849,6 +4139,7 @@ static constexpr std::array<ucmd_t, 10> ucmds = {{
 	{"stopdl", SV_StopDownload_f},
 	{"donedl", SV_DoneDownload_f},
 	{"locations", SV_PrintLocations_f},
+	{"rcon", SV_AdminRcon_f},		// retail QL 0x56bf68: admin-only, see SV_AdminRcon_f
 }};
 
 static const ucmd_t *SV_FindClientCommand( const char *name )
@@ -3861,6 +4152,10 @@ static const ucmd_t *SV_FindClientCommand( const char *name )
 		// this name stays unknown to the engine and reaches the game module,
 		// exactly as it did before ET was added.
 		if ( !strcmp( ucmd.name, "wwwdl" ) && !Com_GameIsWolfET() ) {
+			return nullptr;
+		}
+		// Only Quake Live has retail in-band admin rcon.
+		if ( !strcmp( ucmd.name, "rcon" ) && !Com_GameIsQuakeLive() ) {
 			return nullptr;
 		}
 		// American McGee's Alice has no download: retail alice.exe's engine

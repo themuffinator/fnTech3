@@ -110,7 +110,7 @@ static_assert( Netchan_WireHasFeature( NETCHAN_WIRE_QL_RETAIL,
 int main() {
 	static_assert( Netchan_MessageLimit( NETCHAN_WIRE_LEGACY_Q3 ) == 16384 );
 	static_assert( Netchan_MessageLimit( NETCHAN_WIRE_IOQ3 ) == 16384 );
-	static_assert( Netchan_MessageLimit( NETCHAN_WIRE_QL_RETAIL ) == 16384 );
+	static_assert( Netchan_MessageLimit( NETCHAN_WIRE_QL_RETAIL ) == 32768 );
 	static_assert( Netchan_MessageLimit( NETCHAN_WIRE_RTCW_SP ) == 32768 );
 	static_assert( Netchan_MessageLimit( NETCHAN_WIRE_RTCW_MP ) == 32768 );
 	static_assert( Netchan_ReliableCommandLimit( NETCHAN_WIRE_LEGACY_Q3 ) == 64 );

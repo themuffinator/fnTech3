@@ -2457,6 +2457,23 @@ recreation hardening and renderer profiling on the real clock. The FnQL-game
 module host and `sv_lockstep` were not ported. Source/Unit evidence only; no
 gate changed ([record](2026-11-03-fnql-upstream-sync.md)).
 
+On 2026-12-10 FnQL's next 62 commits (`bf3f25b` through `6c6ed7c`) were
+reviewed and ported across five waves, each scoped to its applicable profiles:
+Vulkan descriptor-pool and frame/swapchain robustness, whole-engine audit
+hardening and snapshot-history rollover safety, X11 extension library
+lifetime, zlib 1.3.2 wrap, 64-bit/multi-arch dedicated portability,
+single-joint IQM tag lookup, Quake Live UI/qagame/botlib/headshot ABI fixes,
+32 KiB protocol-91 message limits and bidirectional join-path fixes,
+Steam-less anonymous game identities, protocol-91 same-endpoint slot reuse,
+windowless client mode, Quake Live UI/cgame cvar policy and retail bounded
+`com_maxfps` (`250x` and `[0, 1000]`), OpenAL retail voice loudness,
+one-way read-only Quake Live retail profile config import, remaining retail
+functional parity fixes, and CI/release tooling hardening. `FnQL-game` module
+hosting/bundling, `sv_lockstep`, FnQL target withholding, and FnQL branding
+were not ported. Source, unit, MSVC x86 build, and live headless/profile-import
+evidence; no compatibility gate changed
+([record](2026-12-10-fnql-upstream-sync.md)).
+
 ## Hardening round
 
 On 2026-11-04 the tree at `bd209ffa` was built clean and tested whole (Windows

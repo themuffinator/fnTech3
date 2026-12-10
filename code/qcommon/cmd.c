@@ -533,11 +533,21 @@ static void Cmd_Exec_f( void ) {
 
 	Q_strncpyz( filename, Cmd_Argv(1), sizeof( filename ) );
 	COM_DefaultExtension( filename, sizeof( filename ), ".cfg" );
-	profileConfig = !Q_stricmp( filename, QL_CONFIG_HARDWARE_FILE ) ||
-		!Q_stricmp( filename, QL_CONFIG_REPLICATE_FILE );
+	profileConfig = Com_GameIsQuakeLive() && ( !Q_stricmp( filename, QL_CONFIG_HARDWARE_FILE ) ||
+		!Q_stricmp( filename, QL_CONFIG_REPLICATE_FILE ) );
 	FS_BypassPure();
 	if ( profileConfig ) {
-		FS_ReadProfileFile( filename, &f.v );
+		char profilePath[MAX_QPATH];
+		qboolean retailCopy;
+
+		f.v = NULL;
+		if ( FS_ResolveProfileConfig( filename, profilePath, sizeof( profilePath ), &retailCopy ) ) {
+			if ( retailCopy ) {
+				Com_Printf( "Importing retail Quake Live settings from %s; fnTech3 saves them to %s "
+					"and leaves retail's file unchanged.\n", profilePath, filename );
+			}
+			FS_ReadProfileFile( profilePath, &f.v );
+		}
 	} else {
 		FS_ReadFile( filename, &f.v );
 	}
@@ -1423,6 +1433,7 @@ Cmd_Init
 void Cmd_Init( void ) {
 	Com_Memset( cmd_aliases, 0, sizeof( cmd_aliases ) );
 	Cmd_AddCommand ("cmdlist",Cmd_List_f);
+	Cmd_AddCommand( "listcmds", Cmd_List_f );	// retail alias, same handler (0x4c88b3)
 	Cmd_AddCommand ("exec",Cmd_Exec_f);
 	Cmd_AddCommand ("execq",Cmd_Exec_f);
 	Cmd_SetCommandCompletionFunc( "exec", Cmd_CompleteCfgName );

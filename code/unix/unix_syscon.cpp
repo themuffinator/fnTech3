@@ -930,6 +930,10 @@ static qboolean SysCon_EnsureCreated( void )
 	SDL_WindowFlags flags;
 	int startVideo;
 
+	if ( Com_IsWindowless() ) {
+		return qfalse;
+	}
+
 	if ( s_syscon.window != NULL ) {
 		return qtrue;
 	}

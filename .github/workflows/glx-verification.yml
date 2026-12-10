@@ -5,6 +5,26 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  FNQL_APT_DNS_FALLBACK: |
+    hosts="archive.ubuntu.com security.ubuntu.com"
+    if [ -f /etc/apt/apt-mirrors.txt ]; then hosts="$hosts azure.archive.ubuntu.com"; fi
+    missing=""
+    for host in $hosts; do
+      getent hosts "$host" >/dev/null || missing="$missing $host"
+    done
+    if [ -z "$missing" ]; then
+      echo "Runner DNS resolves the apt mirrors."
+      exit 0
+    fi
+    echo "::warning::Runner DNS cannot resolve$missing; switching this job to public resolvers."
+    sudo=""
+    if [ "$(id -u)" -ne 0 ]; then sudo=sudo; fi
+    if [ -L /etc/resolv.conf ]; then $sudo rm -f /etc/resolv.conf; fi
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 9.9.9.9\noptions timeout:2 attempts:3\n' | $sudo tee /etc/resolv.conf >/dev/null
+    for host in $missing; do
+      getent hosts "$host" >/dev/null || { echo "::error::$host still does not resolve"; exit 1; }
+    done
+    echo "Public resolvers resolve the apt mirrors."
 
 on:
   pull_request:
@@ -133,10 +153,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Ensure apt mirrors resolve
+        run: printf '%s\n' "$FNQL_APT_DNS_FALLBACK" | sh -e
+
       - name: Install build tools
         run: |
           sudo dpkg --add-architecture i386
-          sudo apt-get -qq update
+          sudo apt-get -qq -o Acquire::Retries=3 update
           sudo apt-get install -y \
             file meson ninja-build gcc-multilib g++-multilib \
             libc6-dev-i386 linux-libc-dev:i386 libgl-dev:i386 \
@@ -172,6 +195,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: List GLx RC gates
+        # explicit bash runs with pipefail, so a promotion policy violation is
+        # not hidden by the exit status of tee
+        shell: bash
         run: |
           mkdir -p .tmp
           python scripts/glx_runtime_sweep.py --list-gates
@@ -216,7 +242,10 @@ jobs:
 
   glx-runtime-sweep:
     name: GLx runtime sweep
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_runtime_sweep)
+    # The scheduled sweep needs a self-hosted GLx runner. It runs only once the
+    # repository declares one in FNQL_GLX_RUNTIME_RUNNER_LABELS (or the legacy
+    # FNQ3_ name); otherwise the job would queue until GitHub cancels it.
+    if: (github.event_name == 'schedule' && (vars.FNQL_GLX_RUNTIME_RUNNER_LABELS != '' || vars.FNQ3_GLX_RUNTIME_RUNNER_LABELS != '')) || (github.event_name == 'workflow_dispatch' && inputs.run_runtime_sweep)
     runs-on: ${{ fromJSON(inputs.runtime_runner_labels || vars.FNQL_GLX_RUNTIME_RUNNER_LABELS || vars.FNQ3_GLX_RUNTIME_RUNNER_LABELS || '["self-hosted","glx"]') }}
     steps:
       - uses: actions/checkout@v6

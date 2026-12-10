@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "server_jedi_sp_snapshot.hpp"
 
 #include "../botlib/botlib.h"
+#include "../botlib/be_aas.h"
 #include "../qcommon/cm_game_contract.h"
 #include "../qcommon/entity_text.hpp"
 #include "../compat/alice_module_abi.h"
@@ -1673,7 +1674,21 @@ static intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case BOTLIB_LOAD_MAP:
 		return botlib_export->BotLibLoadMap( VMA(1) );
 	case BOTLIB_UPDATENTITY:
-		return botlib_export->BotLibUpdateEntity( args[1], VMA(2) );
+		{
+			const void *state = static_cast<const void *>( VMA(2) );
+			if ( !state ) {
+				return botlib_export->BotLibUpdateEntity( args[1], nullptr );
+			}
+			// Retail Quake Live native qagame fills a 0xd0-byte bot_entitystate_t
+			// (qagamex86 0x10023773). QVMs and non-QL legacy modules pass the
+			// 0x70-byte Quake III prefix, leaving the QL extension zeroed.
+			bot_entitystate_t full{};
+			const int size = ( Com_GameIsQuakeLive() && gvm && gvm->dllExports )
+				? BOT_QL_ENTITYSTATE_SIZE : BOT_Q3_ENTITYSTATE_SIZE;
+			VM_CHECKBOUNDS( gvm, args[2], size );
+			std::memcpy( &full, state, static_cast<std::size_t>( size ) );
+			return botlib_export->BotLibUpdateEntity( args[1], &full );
+		}
 	case BOTLIB_TEST:
 		return botlib_export->Test( args[1], VMA(2), VMA(3), VMA(4) );
 
@@ -1714,8 +1729,20 @@ static intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case BOTLIB_AAS_ALTERNATIVE_ROUTE_GOAL:
 		return botlib_export->aas.AAS_AlternativeRouteGoals( VMA(1), args[2], VMA(3), args[4], args[5], VMA(6), args[7], args[8] );
 	case BOTLIB_AAS_ENTITY_INFO:
-		botlib_export->aas.AAS_EntityInfo( args[1], VMA(2) );
-		return 0;
+		{
+			void *info = static_cast<void *>( VMA(2) );
+			if ( !info ) {
+				return 0;
+			}
+			std::array<byte, BOT_QL_ENTITYINFO_SIZE> full{};
+			botlib_export->aas.AAS_EntityInfo( args[1],
+				reinterpret_cast<aas_entityinfo_t *>( full.data() ) );
+			const int size = ( Com_GameIsQuakeLive() && gvm && gvm->dllExports )
+				? BOT_QL_ENTITYINFO_SIZE : BOT_Q3_ENTITYINFO_SIZE;
+			VM_CHECKBOUNDS( gvm, args[2], size );
+			std::memcpy( info, full.data(), static_cast<std::size_t>( size ) );
+			return 0;
+		}
 
 	case BOTLIB_AAS_INITIALIZED:
 		return botlib_export->aas.AAS_Initialized();
@@ -2667,13 +2694,24 @@ static qboolean QDECL QL_G_trap_GetSteamId( int clientNum, unsigned int *steamId
 // the "st" key of CS_PLAYERS.  A 32-bit return left EDX undefined.  The older
 // compatibility syscall uses the three-argument output-pointer shape above;
 // sharing one function between those ABIs corrupts the caller stack.
+// Observed: retail answers 0 for a bot, which it recognises by a
+// "characterfile" key in the slot's userinfo (quakelive_steam.exe 0x4e2710),
+// even though the engine holds an anonymous SteamID for the bot so Steam can
+// list it.  Retail qagame keys its access list (admin, mod, ban and complaint
+// tempbans) by this answer and keeps an entry for 0 like any other.
+//
+// fnTech3 decides bot-ness by the NA_BOT address the server alone assigns:
+// userinfo is client-controlled, and a player who set characterfile would
+// otherwise share id 0, escaping a ban on their own id and inheriting any
+// entry stored for 0.  Server bots always have NA_BOT, and retail clients do
+// not send characterfile, so bots and Steam players get the same answer as
+// before.  A player with no Steam identity of its own -- no ticket, no local
+// provider identity; a userinfo "steamid" claim does not count -- gets its
+// connection's own anonymous id instead of 0, so one `ban` or `addadmin` no
+// longer reaches every Steam-less client (SV_AssignClientGameIdentity,
+// game_identity.hpp).
 static std::uint64_t QDECL QL_G_trap_GetSteamId64( int clientNum ) {
-	unsigned int low = 0;
-	unsigned int high = 0;
-	if ( !SV_ClientSteamId( clientNum, &low, &high ) ) {
-		return 0;
-	}
-	return ( static_cast<std::uint64_t>( high ) << 32 ) | low;
+	return SV_ClientGameSteamId( clientNum );
 }
 
 static qboolean QDECL QL_G_trap_VerifySteamAuth( int clientNum ) {
@@ -3382,12 +3420,57 @@ void SV_ShutdownGameProgs( void ) {
 static bool SV_GameNativeExportAvailable( int exportIndex ) {
 	void **exports;
 
-	if ( !gvm || !gvm->dllExports || exportIndex < 0 || exportIndex >= GAME_NATIVE_EXPORT_COUNT ) {
+	if ( !Com_GameIsQuakeLive() || !gvm || !gvm->dllExports || exportIndex < 0 || exportIndex >= GAME_NATIVE_EXPORT_COUNT ) {
 		return false;
 	}
 
 	exports = reinterpret_cast<void **>( gvm->dllExports );
 	return exports[exportIndex] != nullptr;
+}
+
+/*
+==================
+Retail qagame query exports
+
+Retail quakelive_steam.exe calls slots 12-14 from its snapshot builder
+(0x4e548c-0x4e54eb), slot 15 from the Steam voice relay (0x466a07), slot 16
+from the in-band "rcon" client command (0x4dffef) and slot 18 from the Steam
+GameServer player publication (0x466440).
+
+These are Quake Live native-only: a classic vmMain module, QVM, or any other
+profile never sees a QL-only export call, and an absent slot answers the
+neutral value retail's engine would reach without the predicate.
+==================
+*/
+qboolean SV_GameQueryExportsAvailable( void ) {
+	return SV_QBool( Com_GameIsQuakeLive() && gvm && gvm->dllExports );
+}
+
+qboolean SV_GameCanClientSeeClient( int viewerClientNum, int targetClientNum ) {
+	if ( !SV_GameNativeExportAvailable( GAME_NATIVE_EXPORT_CAN_CLIENT_SEE_CLIENT ) ) {
+		return qfalse;
+	}
+
+	return SV_QBool( VM_Call( gvm, 2, GAME_CAN_CLIENT_SEE_CLIENT, viewerClientNum, targetClientNum ) != 0 );
+}
+
+// Slot 13 keeps its historical export name, but retail's snapshot builder
+// drops the entity when it answers true (0x4e54a5: jne past every add), and
+// retail qagame 0x10053020 answers true for opponents of the thawing player.
+qboolean SV_GameSuppressesThawProgressEvent( int viewerClientNum, int entityNum ) {
+	if ( !SV_GameNativeExportAvailable( GAME_NATIVE_EXPORT_FREEZE_CAN_SEE_THAW_PROGRESS_EVENT ) ) {
+		return qfalse;
+	}
+
+	return SV_QBool( VM_Call( gvm, 2, GAME_FREEZE_CAN_SEE_THAW_PROGRESS_EVENT, viewerClientNum, entityNum ) != 0 );
+}
+
+qboolean SV_GameIsObjectiveEntity( int entityNum ) {
+	if ( !SV_GameNativeExportAvailable( GAME_NATIVE_EXPORT_IS_OBJECTIVE_ENTITY ) ) {
+		return qfalse;
+	}
+
+	return SV_QBool( VM_Call( gvm, 1, GAME_IS_OBJECTIVE_ENTITY, entityNum ) != 0 );
 }
 
 qboolean SV_GameShouldSuppressVoiceToClient( int senderClientNum, int recipientClientNum ) {

@@ -586,6 +586,14 @@ ADD_EXECUTABLE(fntech3_cvar_integer_tests tests/cvar_integer_tests.c)
 target_include_directories(fntech3_cvar_integer_tests PRIVATE code/qcommon)
 add_test(NAME fntech3_cvar_integer COMMAND fntech3_cvar_integer_tests)
 
+ADD_EXECUTABLE(fnql_cvar_retail_bounds_tests tests/cvar_retail_bounds_tests.c)
+target_include_directories(fnql_cvar_retail_bounds_tests PRIVATE code/qcommon)
+add_test(NAME fnql_cvar_retail_bounds COMMAND fnql_cvar_retail_bounds_tests)
+
+ADD_EXECUTABLE(fnql_cvar_ui_policy_tests tests/cvar_ui_policy_tests.c)
+target_include_directories(fnql_cvar_ui_policy_tests PRIVATE code/qcommon)
+add_test(NAME fnql_cvar_ui_policy COMMAND fnql_cvar_ui_policy_tests)
+
 ADD_EXECUTABLE(fnql_png_loader_tests
 	tests/png_loader_tests.c
 	code/renderercommon/tr_image_png.c)
@@ -610,6 +618,15 @@ add_test(NAME fnql_client_cvar_compat COMMAND fnql_client_cvar_compat_tests)
 ADD_EXECUTABLE(fnql_server_cvar_compat_tests tests/server_cvar_compat_tests.cpp)
 target_compile_features(fnql_server_cvar_compat_tests PRIVATE cxx_std_17)
 add_test(NAME fnql_server_cvar_compat COMMAND fnql_server_cvar_compat_tests)
+
+ADD_EXECUTABLE(fnql_arena_script_tests tests/arena_script_tests.cpp)
+target_compile_features(fnql_arena_script_tests PRIVATE cxx_std_17)
+add_test(NAME fnql_arena_script COMMAND fnql_arena_script_tests)
+
+ADD_EXECUTABLE(fnql_game_identity_tests tests/game_identity_tests.cpp)
+target_include_directories(fnql_game_identity_tests PRIVATE code/server)
+target_compile_features(fnql_game_identity_tests PRIVATE cxx_std_17)
+add_test(NAME fnql_game_identity COMMAND fnql_game_identity_tests)
 
 ADD_EXECUTABLE(fnql_ql_font_text_tests tests/ql_font_text_tests.cpp)
 target_compile_features(fnql_ql_font_text_tests PRIVATE cxx_std_17)
@@ -755,6 +772,10 @@ IF(Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/client_cvar_compat_source_tests.py")
 	add_test(NAME fnql_server_cvar_compat_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/server_cvar_compat_source_tests.py")
+	add_test(NAME fnql_retail_parity_gap_source
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/retail_parity_gap_source_tests.py")
+	add_test(NAME fnql_qagame_query_export_bridge
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/qagame_query_export_bridge_tests.py")
 	add_test(NAME fnql_spawn_view_angle_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/spawn_view_angle_source_tests.py")
 	add_test(NAME fnql_collision_model_parity_source
@@ -789,6 +810,10 @@ IF(Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtx_raster_feature_parity_source_tests.py")
 	add_test(NAME fnql_rtx_vulkan_safety_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtx_vulkan_safety_source_tests.py")
+	add_test(NAME fnql_vulkan_descriptor_lifetime_source
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_descriptor_lifetime_source_tests.py")
+	add_test(NAME fnql_vulkan_robustness_source
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/vulkan_robustness_source_tests.py")
 	add_test(NAME fnql_rtx_runtime_smoke_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtx_runtime_smoke_tests.py")
 	add_test(NAME fnql_retail_factory_probe

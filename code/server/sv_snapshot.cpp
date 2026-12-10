@@ -520,12 +520,34 @@ static void SV_SortEntityNumbers( SnapshotEntityNumbers &numbers ) {
 }
 
 
+// Quake Live's playerState eFlags bit for a client on the spectator team
+// (retail qagame ClientSpawn 0x1003bda2; Quake III used it for EF_VOTED).
+constexpr int QL_EF_SPECTATOR = 0x00004000;
+
+/*
+===============
+SV_SnapshotSingleClientNum
+
+Retail quakelive_steam.exe 0x4e53d2-0x4e53f6 compares an SVF_SINGLECLIENT
+entity with the viewing client's own slot while its playerState carries
+EF_SPECTATOR, and with ps.clientNum otherwise. Legacy modules and all other
+profiles keep their original rule, since that eFlags bit means something else
+to them.
+===============
+*/
+static int SV_SnapshotSingleClientNum( const clientSnapshot_t *frame, int viewerClientNum ) {
+	if ( SV_GameQueryExportsAvailable() && ( frame->ps.eFlags & QL_EF_SPECTATOR ) ) {
+		return viewerClientNum;
+	}
+	return frame->ps.clientNum;
+}
+
 /*
 ===============
 SV_EntityPassesSnapshotClientFlags
 ===============
 */
-static bool SV_EntityPassesSnapshotClientFlags( const sharedEntity_t &entity, int clientNum ) {
+static bool SV_EntityPassesSnapshotClientFlags( const sharedEntity_t &entity, int clientNum, int singleClientNum ) {
 	if ( entity.r.svFlags & SVF_NOCLIENT ) return false;
 	// Raven's single-player walks test no other client flag (jasp.exe
 	// 0x43c7d7, jk2sp.exe 0x43a21e): their games' 0x2, 0x100 and 0x800 are
@@ -533,7 +555,7 @@ static bool SV_EntityPassesSnapshotClientFlags( const sharedEntity_t &entity, in
 	if ( Com_GameIsJKASP() || Com_GameIsJK2SP() ) return true;
 	// entities can be flagged to be sent to only one client
 	if ( entity.r.svFlags & SVF_SINGLECLIENT ) {
-		if ( entity.r.singleClient != clientNum ) {
+		if ( entity.r.singleClient != singleClientNum ) {
 			return false;
 		}
 	}
@@ -557,29 +579,42 @@ static bool SV_EntityPassesSnapshotClientFlags( const sharedEntity_t &entity, in
 	return true;
 }
 
+enum class SnapshotGameVisibility {
+	Normal,		// area and PVS decide
+	Forced,		// the game module includes it regardless of PVS
+	Suppressed	// the game module hides it from this viewer
+};
+
 /*
 ===============
-SV_GameForcesSnapshotEntity
+SV_GameSnapshotVisibility
 
-Mirrors the retail qagame visibility exports that can include entities before
-the normal area and PVS pass.  Keep this native-only so legacy QVM/classic DLLs
-are not asked for QL-only exports they may not implement.
+Mirrors retail quakelive_steam.exe 0x4e548c-0x4e54f0, reached for every
+non-broadcast entity that passed the client flags: slot 13 first drops a
+Freeze Tag thaw-progress event for the viewer, then slot 12 (client entities)
+or slot 14 (everything else) can include the entity before the area and PVS
+pass. The viewer is the snapshot owner's own slot (0x4e5789: client->gentity
+s.number), not the followed ps.clientNum. Quake Live native-only, so legacy
+QVM, classic DLL modules, and all other profiles keep their own visibility
+rules.
 ===============
 */
-static bool SV_GameForcesSnapshotEntity( int viewerClientNum, int entityNum ) {
-	if ( !gvm || !gvm->dllExports ) {
-		return false;
+static SnapshotGameVisibility SV_GameSnapshotVisibility( int viewerClientNum, int entityNum ) {
+	if ( !SV_GameQueryExportsAvailable() ) {
+		return SnapshotGameVisibility::Normal;
+	}
+
+	if ( SV_GameSuppressesThawProgressEvent( viewerClientNum, entityNum ) ) {
+		return SnapshotGameVisibility::Suppressed;
 	}
 
 	if ( entityNum >= 0 && entityNum < Com_GameClientLimit() ) {
-		return VM_Call( gvm, 2, GAME_CAN_CLIENT_SEE_CLIENT, viewerClientNum, entityNum ) != 0;
+		return SV_GameCanClientSeeClient( viewerClientNum, entityNum )
+			? SnapshotGameVisibility::Forced : SnapshotGameVisibility::Normal;
 	}
 
-	if ( VM_Call( gvm, 2, GAME_FREEZE_CAN_SEE_THAW_PROGRESS_EVENT, viewerClientNum, entityNum ) ) {
-		return true;
-	}
-
-	return VM_Call( gvm, 1, GAME_IS_OBJECTIVE_ENTITY, entityNum ) != 0;
+	return SV_GameIsObjectiveEntity( entityNum )
+		? SnapshotGameVisibility::Forced : SnapshotGameVisibility::Normal;
 }
 
 /*
@@ -668,7 +703,7 @@ knows how to consume for sound.
 ===============
 */
 static void SV_AddAudioReachableEntities( const vec3_t origin, int clientarea, clientSnapshot_t *frame,
-									SnapshotEntityNumbers &eNums ) {
+									SnapshotEntityNumbers &eNums, int viewerClientNum ) {
 	int e;
 	int added;
 	float range;
@@ -702,7 +737,8 @@ static void SV_AddAudioReachableEntities( const vec3_t origin, int clientarea, c
 			Com_Error( ERR_DROP, "%s: invalid entity %i", __func__, es->number );
 			return;
 		}
-		if ( !SV_EntityPassesSnapshotClientFlags( entity, frame->ps.clientNum ) ) {
+		if ( !SV_EntityPassesSnapshotClientFlags( entity, frame->ps.clientNum,
+				SV_SnapshotSingleClientNum( frame, viewerClientNum ) ) ) {
 			continue;
 		}
 		qboolean jediBroadcast = qfalse;
@@ -711,6 +747,11 @@ static void SV_AddAudioReachableEntities( const vec3_t origin, int clientarea, c
 
 		svEnt = &sv.svEntities[ es->number ];
 		if ( svEnt->snapshotCounter == sv.snapshotCounter ) {
+			continue;
+		}
+		// the opt-in audio expansion never re-adds what the game module hides
+		if ( SV_GameQueryExportsAvailable()
+			&& SV_GameSuppressesThawProgressEvent( viewerClientNum, es->number ) ) {
 			continue;
 		}
 		if ( !SV_AreasVisibleForSnapshot( clientarea, svEnt ) ) {
@@ -751,7 +792,7 @@ does for every pass.
 ===============
 */
 static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_t *frame,
-									SnapshotEntityNumbers &eNums, bool portal ) {
+									SnapshotEntityNumbers &eNums, bool portal, int viewerClientNum ) {
 	int		e, i;
 	svEntity_t	*svEnt;
 	entityState_t  *es;
@@ -760,6 +801,7 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 	int		leafnum;
 	byte	*clientpvs;
 	byte	*bitvector;
+	int		singleClientNum;
 	vec3_t	view;
 	// Read into the numbers' buffer: each recursion below copies the
 	// viewpoint it needs first, and nothing reads the buffer after one.
@@ -790,6 +832,7 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 	frame->areabytes = CM_WriteAreaBits( frame->areabits, clientarea );
 
 	clientpvs = CM_ClusterPVS (clientcluster);
+	singleClientNum = SV_SnapshotSingleClientNum( frame, viewerClientNum );
 
 	// Expand an ET player's second viewpoint once per client snapshot. Keeping
 	// the visit state with the snapshot also terminates self-referential portals.
@@ -802,7 +845,7 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 		if ( entity.r.svFlags & SVF_WOLFET_SELF_PORTAL ) {
 			eNums.MarkUnordered();
 			VectorCopy( entity.s.origin2, view );
-			SV_AddEntitiesVisibleFromPoint( view, frame, eNums, portal );
+			SV_AddEntitiesVisibleFromPoint( view, frame, eNums, portal, viewerClientNum );
 		}
 	}
 
@@ -826,7 +869,7 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 			return;
 		}
 
-		if ( !SV_EntityPassesSnapshotClientFlags( entity, frame->ps.clientNum ) ) {
+		if ( !SV_EntityPassesSnapshotClientFlags( entity, frame->ps.clientNum, singleClientNum ) ) {
 			continue;
 		}
 
@@ -845,7 +888,7 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 				eNums.Add( *svEnt, e );
 				eNums.MarkUnordered();
 				VectorCopy( entity.s.origin2, view );
-				SV_AddEntitiesVisibleFromPoint( view, frame, eNums, true );
+				SV_AddEntitiesVisibleFromPoint( view, frame, eNums, true, viewerClientNum );
 			}
 			continue;
 		}
@@ -865,9 +908,14 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 			continue;
 		}
 
-		if ( SV_GameForcesSnapshotEntity( frame->ps.clientNum, es->number ) ) {
+		switch ( SV_GameSnapshotVisibility( viewerClientNum, es->number ) ) {
+		case SnapshotGameVisibility::Suppressed:
+			continue;
+		case SnapshotGameVisibility::Forced:
 			eNums.Add( *svEnt, e );
 			continue;
+		case SnapshotGameVisibility::Normal:
+			break;
 		}
 
 		// ET's origin-only brush rule bypasses both extent and area tests. A
@@ -937,7 +985,7 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 			}
 			eNums.MarkUnordered();
 			VectorCopy( entity.s.origin2, view );
-			SV_AddEntitiesVisibleFromPoint( view, frame, eNums, portal || jediSP );
+			SV_AddEntitiesVisibleFromPoint( view, frame, eNums, portal || jediSP, viewerClientNum );
 		}
 	}
 
@@ -952,7 +1000,7 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 	if ( ( Com_GameIsQuake3() || Com_GameIsQuakeLive() ) &&
 		entity.r.svFlags & SVF_SELF_PORTAL2 && !portal ) {
 		VectorCopy( entity.r.s.origin2, view );
-		SV_AddEntitiesVisibleFromPoint( view, frame, eNums, true );
+		SV_AddEntitiesVisibleFromPoint( view, frame, eNums, true, viewerClientNum );
 		eNums.MarkUnordered();
 	}
 }
@@ -1451,8 +1499,8 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 
 	// add all the entities directly visible to the eye, which
 	// may include portal entities that merge other viewpoints
-	SV_AddEntitiesVisibleFromPoint( org, frame, entityNumbers, false );
-	SV_AddAudioReachableEntities( org, clientArea, frame, entityNumbers );
+	SV_AddEntitiesVisibleFromPoint( org, frame, entityNumbers, false, cl );
+	SV_AddAudioReachableEntities( org, clientArea, frame, entityNumbers, cl );
 
 	// if there were portals visible, there may be out of order entities
 	// in the list which will need to be resorted for the delta compression

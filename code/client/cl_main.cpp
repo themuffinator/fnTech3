@@ -35,6 +35,7 @@ extern "C" {
 #include "client_demo_profile.hpp"
 #include "demo_auto_record.hpp"
 #include "demo_stream.hpp"
+#include "snapshot_history.hpp"
 #include "retail_challenge.hpp"
 #include "window_resize.hpp"
 #include "../qcommon/protocol_contract_profile.hpp"
@@ -1246,14 +1247,13 @@ static void CL_EmitPacketEntities( clSnapshot_t *from, clSnapshot_t *to, msg_t *
 		if ( newindex >= to->numEntities ) {
 			newnum = MAX_GENTITIES+1;
 		} else {
-			newent = &cl.parseEntities[(static_cast<std::uint32_t>( to->parseEntitiesNum ) + newindex) % MAX_PARSE_ENTITIES];
+			newent = &cl.parseEntities[fnql::snapshot::EntityIndex( to->parseEntitiesNum, newindex, MAX_PARSE_ENTITIES - 1 )];
 			newnum = newent->number;
 		}
 
 		if ( oldindex >= from_num_entities ) {
 			oldnum = MAX_GENTITIES+1;
 		} else {
-			//oldent = &cl.parseEntities[(static_cast<std::uint32_t>( from->parseEntitiesNum ) + oldindex) % MAX_PARSE_ENTITIES];
 			oldent = &oldents[ oldindex ];
 			oldnum = oldent->number;
 		}
@@ -1380,7 +1380,7 @@ static void CL_WriteSnapshot( void ) {
 		savedEntities = MAX_SNAPSHOT_ENTITIES;
 
 	for ( i = 0; i < savedEntities; i++ )
-		saved_ents[ i ] = cl.parseEntities[ (static_cast<std::uint32_t>( snap->parseEntitiesNum ) + i) % MAX_PARSE_ENTITIES ];
+		saved_ents[ i ] = cl.parseEntities[ fnql::snapshot::EntityIndex( snap->parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 ) ];
 
 	saved_snap = *snap;
 	saved_snap.numEntities = savedEntities;
@@ -3613,6 +3613,22 @@ static void CL_Vid_Restart( refShutdownCode_t shutdownCode ) {
 
 /*
 =================
+CL_PostProcessRestart_f
+
+The retail Quake Live options menu runs `postprocess_restart` after each of its
+post-process toggles (ui/ingame_options_advanced.menu); retail hands it to a
+renderer export (quakelive_steam.exe 0x4b9060). fnTech3 does not implement that
+retail pipeline, so the command is owned and deliberately does nothing. Left
+unowned it was reported as unknown and, in a match, forwarded to the server as
+a client command.
+=================
+*/
+static void CL_PostProcessRestart_f( void ) {
+}
+
+
+/*
+=================
 CL_Vid_Restart_f
 
 Wrapper for CL_Vid_Restart
@@ -4102,7 +4118,24 @@ static void CL_InitLegacyDownloads( void ) {
 		return;
 	}
 
-	if ( !(cl_allowDownload->integer & DLF_ENABLE) )
+	// Retail Quake Live has no in-band download: its server command table has
+	// no `download`, and its client only warns about missing paks and carries
+	// on (quakelive_steam.exe 0x4bc392-0x4bc3c8). A protocol-91 server that
+	// does not advertise sv_allowDownload is such a server, so asking it for a
+	// pak would leave this client waiting for blocks that never come. An FnQL
+	// or fnTech3 server advertises the key and keeps the download path below.
+	if ( clc.netchan.wireProfile == NETCHAN_WIRE_QL_RETAIL && !clc.demoplaying
+		&& !( clc.sv_allowDownload & DLF_ENABLE ) )
+	{
+		std::array<char, MAXPRINTMSG> missingfiles;
+
+		if ( FS_ComparePaks( missingfiles.data(), static_cast<int>( missingfiles.size() ), qfalse ) )
+		{
+			Com_Printf( "WARNING: Missing pk3s referenced by the server:\n%s\n"
+				"The server will most likely refuse the connection.\n", missingfiles.data() );
+		}
+	}
+	else if ( !(cl_allowDownload->integer & DLF_ENABLE) )
 	{
 		std::array<char, MAXPRINTMSG> missingfiles;
 
@@ -6410,8 +6443,17 @@ static void CL_RegisterAppearanceCvars( void ) {
 		Cvar_Get("team_model", appearance.teamModel, flags);
 		Cvar_Get("team_headmodel", appearance.teamModel, flags);
 	}
-	if (appearance.colorKey) Cvar_Get(appearance.colorKey, "4", CVAR_USERINFO | CVAR_ARCHIVE);
-	if (appearance.secondColor) Cvar_Get("color2", appearance.secondColor, CVAR_USERINFO | CVAR_ARCHIVE);
+	if ( Com_GameIsQuakeLive() ) {
+		// Retail registers the two rail colors as "7" and "25", each bounded to
+		// [1, 26] with flags 0x81803 (quakelive_steam.exe 0x4bcb44, 0x4bcb62).
+		Cvar_CheckRange( Cvar_Get( "color1", "7", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_CLOUD ),
+			"1", "26", CV_INTEGER );
+		Cvar_CheckRange( Cvar_Get( "color2", "25", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_CLOUD ),
+			"1", "26", CV_INTEGER );
+	} else {
+		if (appearance.colorKey) Cvar_Get(appearance.colorKey, "4", CVAR_USERINFO | CVAR_ARCHIVE);
+		if (appearance.secondColor) Cvar_Get("color2", appearance.secondColor, CVAR_USERINFO | CVAR_ARCHIVE);
+	}
 }
 
 /*
@@ -7225,7 +7267,9 @@ void CL_Init( void ) {
 //	Cvar_Get ("g_redTeam", "Stroggs", CVAR_SERVERINFO | CVAR_ARCHIVE);
 //	Cvar_Get ("g_blueTeam", "Pagans", CVAR_SERVERINFO | CVAR_ARCHIVE);
 	Cvar_Get ("handicap", "100", CVAR_USERINFO | CVAR_ARCHIVE_ND );
-//	Cvar_Get ("teamtask", "0", CVAR_USERINFO );
+	if ( quakeLive ) {
+		Cvar_Get( "teamtask", "0", CVAR_USERINFO );
+	}
 	Cvar_Get ("sex", "male", CVAR_USERINFO | CVAR_ARCHIVE_ND );
 	Cvar_Get ("cl_anonymous", "0", CVAR_USERINFO | CVAR_ARCHIVE_ND );
 
@@ -7252,6 +7296,14 @@ void CL_Init( void ) {
 	}
 	Cvar_Get ("password", "", CVAR_USERINFO | CVAR_NORESTART);
 	Cvar_Get ("cg_predictItems", "1", CVAR_USERINFO | CVAR_ARCHIVE );
+	if ( Com_GameIsQuakeLive() ) {
+		// Retail QL registers these two beside cg_predictItems with flags
+		// 0x80803 (quakelive_steam.exe 0x4bcbac, 0x4bcbc0), so the first
+		// userinfo a server sees already carries them; cgame only registers
+		// them once it has loaded.
+		Cvar_Get( "cg_autoAction", "", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_CLOUD );
+		Cvar_Get( "cg_autoHop", "1", CVAR_USERINFO | CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_CLOUD );
+	}
 	if ( Com_GameIsRTCW() ) {
 		// The stock cgame registers these as archive-only. The engine must
 		// publish the pickup policy before the game handles ClientConnect.
@@ -7324,6 +7376,9 @@ void CL_Init( void ) {
 	Cmd_AddCommand ("clientinfo", CL_Clientinfo_f);
 	Cmd_AddCommand ("snd_restart", CL_Snd_Restart_f);
 	Cmd_AddCommand ("vid_restart", CL_Vid_Restart_f);
+	if ( Com_GameIsQuakeLive() ) {
+		Cmd_AddCommand( "postprocess_restart", CL_PostProcessRestart_f );
+	}
 #ifdef USE_RENDERER_DLOPEN
 	Cmd_AddCommand ("renderer_switch", CL_RendererSwitch_f);
 #endif
@@ -7447,6 +7502,9 @@ void CL_Shutdown( const char *finalmsg, qboolean quit ) {
 	Cmd_RemoveCommand ("clientinfo");
 	Cmd_RemoveCommand ("snd_restart");
 	Cmd_RemoveCommand ("vid_restart");
+	if ( Com_GameIsQuakeLive() ) {
+		Cmd_RemoveCommand( "postprocess_restart" );
+	}
 #ifdef USE_RENDERER_DLOPEN
 	Cmd_RemoveCommand ("renderer_switch");
 #endif

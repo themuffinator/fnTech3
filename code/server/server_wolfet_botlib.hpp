@@ -495,12 +495,16 @@ static bool SV_WolfETBotLibCall( const vm_t *vm, fntech3::wolfet::module::Call c
 	}
 	case Call::BOTLIB_AAS_ENTITY_INFO: {
 		auto &exports = library();
-		// ET repeats the engine's aas_entityinfo_t layout field for field.
-		static_assert( sizeof( aas_entityinfo_t ) == 140,
-			"ET entity info is the engine's frozen 140-byte record" );
-		auto *info = static_cast<aas_entityinfo_t *>(
-			SV_RTCWPointer( vm, args[2], sizeof( aas_entityinfo_t ) ) );
-		exports.aas.AAS_EntityInfo( SV_RTCWInteger( args[1] ), info );
+		// ET repeats the Quake III 140-byte prefix of aas_entityinfo_t field for field.
+		static_assert( BOT_Q3_ENTITYINFO_SIZE == 140
+			&& offsetof( aas_entityinfo_t, nextthink ) == BOT_Q3_ENTITYINFO_SIZE,
+			"ET entity info is the engine's frozen 140-byte Quake III prefix" );
+		void *info = SV_RTCWPointer( vm, args[2], BOT_Q3_ENTITYINFO_SIZE );
+		aas_entityinfo_t full{};
+		exports.aas.AAS_EntityInfo( SV_RTCWInteger( args[1] ), &full );
+		if ( info ) {
+			std::memcpy( info, &full, BOT_Q3_ENTITYINFO_SIZE );
+		}
 		result = 0;
 		return true;
 	}

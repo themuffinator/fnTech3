@@ -75,7 +75,7 @@ class CollisionModelParitySourceTests(unittest.TestCase):
         self.assertNotRegex(combined, r"SV_ClipHandleForEntity\(\s*\w+\s*\)")
 
     def test_capsule_sweep_keeps_both_cap_spheres(self) -> None:
-        """QL sweeps a cylinder capped by a sphere at each end.
+        """Moving capsules keep a cylinder capped by a sphere at each end.
 
         Dropping either cap lets a moving capsule pass through the target
         from below or above, so both sphere sweeps have to stay.
@@ -99,10 +99,13 @@ class CollisionModelParitySourceTests(unittest.TestCase):
             "tw->start[0] != tw->end[0] || tw->start[1] != tw->end[1]",
             capsule_trace,
         )
-        # The engine adds no head-hit metadata; QL leaves 0x0400 unallocated.
-        self.assertNotIn("CONTENTS_HEAD", self.surfaceflags)
-        self.assertNotIn("CONTENTS_HEAD", self.trace)
-        self.assertNotIn("CONTENTS_HEAD", self.contract)
+        # Retail QL head metadata is confined to QL point traces; movement and
+        # all other profiles keep the established two-cap sweep.
+        self.assertRegex(
+            capsule_trace,
+            r"if \( tw->isPoint \) \{\s*const comGameProfile_t \*gameProfile = Com_GameProfile\(\);\s*"
+            r"if \( gameProfile && gameProfile->id == COM_GAME_QUAKELIVE \) \{\s*CM_TracePointThroughPlayer",
+        )
 
     def test_cylinder_scale_is_owned_by_the_ql_profile(self) -> None:
         cylinder_trace = function_body(
