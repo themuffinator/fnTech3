@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../renderercommon/tr_mohaa_shade.h"
 #include "../renderercommon/tr_rtcw_normal_fade.h"
 #include "../renderercommon/tr_stvef_alpha.h"
+#include "../renderercommon/tr_jka_shader.h"
 #include "../renderercommon/tr_jka_entity.h"
 #include "../renderercommon/tr_entity_refraction.h"
 #include "../renderercommon/tr_jedi_sprite_draw.h"
@@ -926,12 +927,16 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 	tess.needsNormal = state->needsNormal || r_shownormals->integer ||
 		liquidNeedsNormal;
 #endif
+	if ( backEnd.currentEntity && backEnd.currentEntity->e.jka.disintegrate2 ) {
+		tess.needsNormal = qtrue;
+	}
 #endif
 
 #ifdef USE_TESS_NEEDS_ST2
 	tess.needsST2 = state->needsST2;
 #endif
 
+	tess.jkaDisintegrateValid = qfalse;
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
 	tess.ihvSkyActive = qfalse;
@@ -1000,18 +1005,20 @@ static void DrawMultitextured( const shaderCommands_t *input, int stage ) {
 	const shaderStage_t *pStage;
 	qboolean glxStreamedDraw = qfalse;
 	qboolean depthFade;
+	const qboolean disintegrate1 = RB_JKADisintegrate1();
+	const qboolean disintegrate = RB_JKADisintegrate();
 #ifdef RENDERER_GLX
 	GLint glxMultitextureEnv;
 #endif
 
 	pStage = tess.xstages[ stage ];
-	depthFade = RB_DepthFadeActive( pStage );
+	depthFade = disintegrate1 ? qfalse : RB_DepthFadeActive( pStage );
 
 #ifdef RENDERER_GLX
 	GLX_CompatRecordMaterialStage( pStage, GLX_STAGE_PATH_GENERIC, input->numVertexes, input->numIndexes );
 #endif
 
-	GL_State( pStage->stateBits );
+	GL_State( disintegrate1 ? JKA_DISINTEGRATE1_STATE : pStage->stateBits );
 
 	if ( !setArraysOnce ) {
 		R_ComputeColors( pStage );
@@ -1052,7 +1059,7 @@ static void DrawMultitextured( const shaderCommands_t *input, int stage ) {
 	}
 
 #ifdef RENDERER_GLX
-	if ( !depthFade ) {
+	if ( !depthFade && !disintegrate ) {
 		glxStreamedDraw = GLX_TryStreamDrawStage( input, pStage, qtrue, glxMultitextureEnv );
 	}
 #endif
@@ -1061,7 +1068,7 @@ static void DrawMultitextured( const shaderCommands_t *input, int stage ) {
 			RB_DrawDepthFadeStage( input );
 		else
 			R_DrawElements( input->numIndexes, input->indexes );
-		if ( pStage->depthFragment )
+		if ( pStage->depthFragment && !disintegrate1 )
 		{
 			GL_State( pStage->stateBits | GLS_DEPTHMASK_TRUE );
 			GL_ProgramEnable();
@@ -1534,6 +1541,18 @@ void R_ComputeColors( const shaderStage_t *pStage )
 
 	if ( RB_Q3IHVSkyColors( pStage, tess.svars.colors[0].rgba ) ) return;
 
+	// Jedi Academy: RF_DISINTEGRATE1 / RF_DISINTEGRATE2 replaces both rgbGen
+	// and alphaGen (jamp.exe 1.01 0x4ae2a5..0x4ae391 -> 0x4ae930) while still
+	// allowing adjustColorsForFog below.
+	if ( RB_JKADisintegrate() ) {
+		if ( tess.jkaDisintegrateValid ) {
+			Com_Memcpy( tess.svars.colors, tess.jkaDisintegrateColors,
+				tess.numVertexes * sizeof( tess.svars.colors[0] ) );
+		} else {
+			RB_JKACalcDisintegrateColors( tess.svars.colors[0].rgba );
+		}
+	} else {
+
 	//
 	// rgbGen
 	//
@@ -1746,6 +1765,8 @@ void R_ComputeColors( const shaderStage_t *pStage )
 		}
 		break;
 	}
+
+	} // !RB_JKADisintegrate()
 
 	//
 	// fog adjustment for colors to fade out as fog increases
@@ -1974,13 +1995,20 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 		{
 			qboolean glxStreamedDraw = qfalse;
 			qboolean depthFade = RB_DepthFadeActive( pStage );
+			const qboolean disintegrate = RB_JKADisintegrate();
+			const qboolean disintegrate1 = RB_JKADisintegrate1();
 			// Elite Force: the batch's entity alpha replaces the stage's own.
 			int forcedAlpha = RB_STVEFStageAlpha( pStage );
 			unsigned forcedState = STVEF_FORCED_ALPHA_STATE;
 			qboolean forced = forcedAlpha ? qtrue : qfalse;
 
-			// Jedi Academy: so does the entity's own alpha when it asks.
-			if ( !forced && RB_JKAStageAlpha( pStage, &forcedAlpha ) ) {
+			// Jedi Academy: so does the entity's own alpha when it asks;
+			// RF_DISINTEGRATE1 overrides every stage's state bits with 0x80000165.
+			if ( disintegrate1 ) {
+				forcedAlpha = 0;
+				forced = qtrue;
+				forcedState = JKA_DISINTEGRATE1_STATE;
+			} else if ( !forced && RB_JKAStageAlpha( pStage, &forcedAlpha ) ) {
 				forced = qtrue;
 				forcedState = JKA_FORCED_ALPHA_STATE;
 			}
@@ -2001,7 +2029,9 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 				qglColorPointer( 4, GL_UNSIGNED_BYTE, 0, input->svars.colors[0].rgba );
 			}
 			if ( forced ) {
-				RB_STVEFSetVertexAlpha( tess.svars.colors, tess.numVertexes, forcedAlpha );
+				if ( forcedAlpha ) {
+					RB_STVEFSetVertexAlpha( tess.svars.colors, tess.numVertexes, forcedAlpha );
+				}
 				depthFade = qfalse;
 			}
 
@@ -2023,8 +2053,10 @@ static void RB_IterateStagesGeneric( const shaderCommands_t *input )
 			// draw
 			//
 #ifdef RENDERER_GLX
-			if ( !depthFade && !forced ) {
-				glxStreamedDraw = GLX_TryStreamDrawStage( input, pStage, qfalse, 0 );
+			if ( !disintegrate ) {
+				if ( !depthFade && !forced ) {
+					glxStreamedDraw = GLX_TryStreamDrawStage( input, pStage, qfalse, 0 );
+				}
 			}
 #endif
 			if ( !glxStreamedDraw )
@@ -2634,6 +2666,7 @@ void RB_StageIteratorGeneric( void )
 	shader = input->shader;
 
 	RB_DeformTessGeometry();
+	RB_JKAPrepareDisintegrate();
 #ifdef USE_PMLIGHT
 	RB_ApplyDlightShadowCasterNormalBias();
 #endif

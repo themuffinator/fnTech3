@@ -103,6 +103,11 @@ int main() {
     assert(!RT_BvhRefit(&bvh,vertices.data(),unsigned(vertices.size()),indices.data(),96,oldBias,oldBias,qtrue));
     indices[0]=0; vertices[0].xyz[0]=std::numeric_limits<float>::quiet_NaN();
     assert(!RT_BvhRefit(&bvh,vertices.data(),unsigned(vertices.size()),indices.data(),96,oldBias,oldBias,qtrue));
+    vertices[0].xyz[0]=std::numeric_limits<float>::infinity();
+    assert(!RT_BvhRefit(&bvh,vertices.data(),unsigned(vertices.size()),indices.data(),96,oldBias,oldBias,qtrue));
+    vertices[0].xyz[0]=-std::numeric_limits<float>::infinity();
+    assert(!RT_BvhRefit(&bvh,vertices.data(),unsigned(vertices.size()),indices.data(),96,oldBias,oldBias,qtrue));
+    vertices[0].xyz[0]=0.0f;
     RT_BvhFree(&bvh); assert(!bvh.nodes && !bvh.tris && !bvh.numNodes);
     // Long, overlapping triangles have the widest centroid extent in X,
     // but separate into two tight Y bands. The split must evaluate Y too.
@@ -116,6 +121,18 @@ int main() {
     assert(RT_BvhAppend(&bvh,vertices.data(),unsigned(vertices.size()),indices.data(),64,0,qfalse,&no,&to));
     const auto& root=bvh.nodes[0]; assert(!root.count);
     assert(bvh.nodes[root.first].bmax[1] < bvh.nodes[root.first+1].bmin[1]);
+    validate(bvh,vertices,indices,0);
+    RT_BvhFree(&bvh);
+    // All-3-axes-active fast path in RT_BvhBestSplitAllAxes + Inf rejection in RT_BvhAppend.
+    vertices.resize(128*3); indices.resize(vertices.size());
+    for (unsigned t=0;t<128;++t) for(unsigned c=0;c<3;++c) {
+        auto& v=vertices[t*3+c]; indices[t*3+c]=t*3+c;
+        v.xyz[0]=float((t&7)*10+(c==1));
+        v.xyz[1]=float(((t>>3)&3)*10+(c==2));
+        v.xyz[2]=float((t>>5)*10+(c==1?0.5f:0.0f));
+    }
+    assert(RT_BvhAppend(&bvh,vertices.data(),unsigned(vertices.size()),indices.data(),128,0,qtrue,&no,&to));
+    assert(bvh.numNodes>1);
     validate(bvh,vertices,indices,0);
     RT_BvhFree(&bvh);
     std::puts("BVH refit: translation, deformation, quality, invalid input and cleanup PASS");

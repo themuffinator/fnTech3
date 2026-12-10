@@ -143,6 +143,17 @@ static ID_INLINE void RT_BvhAddBox( float *bmin, float *bmax, const float *box )
 	bmax[2] = rt_bvh_maxf( bmax[2], box[5] );
 }
 
+static ID_INLINE qboolean RT_BvhVec3Finite( const float v[3] )
+{
+	uint32_t b0, b1, b2;
+	Com_Memcpy( &b0, v + 0, sizeof( b0 ) );
+	Com_Memcpy( &b1, v + 1, sizeof( b1 ) );
+	Com_Memcpy( &b2, v + 2, sizeof( b2 ) );
+	return ( ( b0 & 0x7f800000u ) == 0x7f800000u ||
+		( b1 & 0x7f800000u ) == 0x7f800000u ||
+		( b2 & 0x7f800000u ) == 0x7f800000u ) ? qfalse : qtrue;
+}
+
 static ID_INLINE int RT_BvhBin( float value, float lo, float scale )
 {
 	const int bin = (int)( ( value - lo ) * scale );
@@ -203,22 +214,39 @@ static int RT_BvhBestSplitAllAxes( const rtBvh_t *bvh, uint32_t start, uint32_t 
 	}
 
 	// Single cache pass over triangle bounds to populate all three axis histograms.
-	for ( i = start; i < end; i++ ) {
-		const float *box = &bvh->bounds[ bvh->ids[i] * 6u ];
-		if ( active[0] ) {
-			const int bin = RT_BvhBin( box[0] + box[3], cmin[0], scales[0] );
-			binCount[0][bin]++;
-			RT_BvhAddBox( &bins[0][bin][0], &bins[0][bin][3], box );
+	if ( active[0] && active[1] && active[2] ) {
+		const float cmin0 = cmin[0], cmin1 = cmin[1], cmin2 = cmin[2];
+		const float s0 = scales[0], s1 = scales[1], s2 = scales[2];
+		for ( i = start; i < end; i++ ) {
+			const float *box = &bvh->bounds[ bvh->ids[i] * 6u ];
+			const int bin0 = RT_BvhBin( box[0] + box[3], cmin0, s0 );
+			const int bin1 = RT_BvhBin( box[1] + box[4], cmin1, s1 );
+			const int bin2 = RT_BvhBin( box[2] + box[5], cmin2, s2 );
+			binCount[0][bin0]++;
+			RT_BvhAddBox( &bins[0][bin0][0], &bins[0][bin0][3], box );
+			binCount[1][bin1]++;
+			RT_BvhAddBox( &bins[1][bin1][0], &bins[1][bin1][3], box );
+			binCount[2][bin2]++;
+			RT_BvhAddBox( &bins[2][bin2][0], &bins[2][bin2][3], box );
 		}
-		if ( active[1] ) {
-			const int bin = RT_BvhBin( box[1] + box[4], cmin[1], scales[1] );
-			binCount[1][bin]++;
-			RT_BvhAddBox( &bins[1][bin][0], &bins[1][bin][3], box );
-		}
-		if ( active[2] ) {
-			const int bin = RT_BvhBin( box[2] + box[5], cmin[2], scales[2] );
-			binCount[2][bin]++;
-			RT_BvhAddBox( &bins[2][bin][0], &bins[2][bin][3], box );
+	} else {
+		for ( i = start; i < end; i++ ) {
+			const float *box = &bvh->bounds[ bvh->ids[i] * 6u ];
+			if ( active[0] ) {
+				const int bin = RT_BvhBin( box[0] + box[3], cmin[0], scales[0] );
+				binCount[0][bin]++;
+				RT_BvhAddBox( &bins[0][bin][0], &bins[0][bin][3], box );
+			}
+			if ( active[1] ) {
+				const int bin = RT_BvhBin( box[1] + box[4], cmin[1], scales[1] );
+				binCount[1][bin]++;
+				RT_BvhAddBox( &bins[1][bin][0], &bins[1][bin][3], box );
+			}
+			if ( active[2] ) {
+				const int bin = RT_BvhBin( box[2] + box[5], cmin[2], scales[2] );
+				binCount[2][bin]++;
+				RT_BvhAddBox( &bins[2][bin][0], &bins[2][bin][3], box );
+			}
 		}
 	}
 
@@ -309,41 +337,46 @@ static qboolean RT_BvhAppend( rtBvh_t *bvh, const vkRtPackedVertex_t *vertices, 
 	RT_BvhClearBounds( rootCMin, rootCMax );
 	for ( i = 0; i < count; i++ ) {
 		float *box = &bvh->bounds[i * 6u];
-		qboolean valid = qtrue;
-		int v, k;
+		const uint32_t i0 = indices[i * 3u + 0];
+		const uint32_t i1 = indices[i * 3u + 1];
+		const uint32_t i2 = indices[i * 3u + 2];
 
-		RT_BvhClearBounds( box, box + 3 );
-		for ( v = 0; v < 3; v++ ) {
-			const uint32_t index = indices[i * 3u + v];
-			if ( index >= numVertices ) {
-				valid = qfalse;
-				break;
-			}
-			for ( k = 0; k < 3; k++ ) {
-				const float x = vertices[index].xyz[k];
-				if ( !( x >= -FLT_MAX && x <= FLT_MAX ) ) {
-					valid = qfalse;
-					break;
-				}
-				box[k] = rt_bvh_minf( box[k], x );
-				box[3 + k] = rt_bvh_maxf( box[3 + k], x );
-			}
-			if ( !valid ) {
-				break;
+		if ( i0 < numVertices && i1 < numVertices && i2 < numVertices ) {
+			const float *p0 = vertices[i0].xyz;
+			const float *p1 = vertices[i1].xyz;
+			const float *p2 = vertices[i2].xyz;
+			if ( RT_BvhVec3Finite( p0 ) && RT_BvhVec3Finite( p1 ) && RT_BvhVec3Finite( p2 ) ) {
+				const float min0 = rt_bvh_minf( p0[0], rt_bvh_minf( p1[0], p2[0] ) );
+				const float min1 = rt_bvh_minf( p0[1], rt_bvh_minf( p1[1], p2[1] ) );
+				const float min2 = rt_bvh_minf( p0[2], rt_bvh_minf( p1[2], p2[2] ) );
+				const float max0 = rt_bvh_maxf( p0[0], rt_bvh_maxf( p1[0], p2[0] ) );
+				const float max1 = rt_bvh_maxf( p0[1], rt_bvh_maxf( p1[1], p2[1] ) );
+				const float max2 = rt_bvh_maxf( p0[2], rt_bvh_maxf( p1[2], p2[2] ) );
+				const float c0 = min0 + max0;
+				const float c1 = min1 + max1;
+				const float c2 = min2 + max2;
+
+				box[0] = min0; box[1] = min1; box[2] = min2;
+				box[3] = max0; box[4] = max1; box[5] = max2;
+				rootMin[0] = rt_bvh_minf( rootMin[0], min0 );
+				rootMin[1] = rt_bvh_minf( rootMin[1], min1 );
+				rootMin[2] = rt_bvh_minf( rootMin[2], min2 );
+				rootMax[0] = rt_bvh_maxf( rootMax[0], max0 );
+				rootMax[1] = rt_bvh_maxf( rootMax[1], max1 );
+				rootMax[2] = rt_bvh_maxf( rootMax[2], max2 );
+				rootCMin[0] = rt_bvh_minf( rootCMin[0], c0 );
+				rootCMax[0] = rt_bvh_maxf( rootCMax[0], c0 );
+				rootCMin[1] = rt_bvh_minf( rootCMin[1], c1 );
+				rootCMax[1] = rt_bvh_maxf( rootCMax[1], c1 );
+				rootCMin[2] = rt_bvh_minf( rootCMin[2], c2 );
+				rootCMax[2] = rt_bvh_maxf( rootCMax[2], c2 );
+				bvh->ids[i] = i;
+				continue;
 			}
 		}
-		if ( !valid ) {
-			// inverted: the slab test never enters it
-			box[0] = box[1] = box[2] = 1.0f;
-			box[3] = box[4] = box[5] = -1.0f;
-		} else {
-			RT_BvhAddBox( rootMin, rootMax, box );
-			for ( k = 0; k < 3; k++ ) {
-				const float c2 = box[k] + box[3 + k];
-				rootCMin[k] = rt_bvh_minf( rootCMin[k], c2 );
-				rootCMax[k] = rt_bvh_maxf( rootCMax[k], c2 );
-			}
-		}
+		// inverted: the slab test never enters it
+		box[0] = box[1] = box[2] = 1.0f;
+		box[3] = box[4] = box[5] = -1.0f;
 		bvh->ids[i] = i;
 	}
 	if ( rootMin[0] > rootMax[0] ) {
@@ -535,15 +568,17 @@ static qboolean RT_BvhRefit( rtBvh_t *bvh, const vkRtPackedVertex_t *vertices, u
 	if ( !bvh->numNodes || bvh->numTris != count ) return qfalse;
 	for ( i = bvh->numNodes; i-- > 0; ) {
 		rtBvhNode_t *n = &bvh->nodes[i];
-		RT_BvhClearBounds( n->bmin, n->bmax );
 		if ( n->count ) {
+			float bmin[3] = { FLT_MAX, FLT_MAX, FLT_MAX };
+			float bmax[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
 			uint32_t j;
+			const uint32_t end = n->first + n->count;
 			if ( n->first > count || n->count > count - n->first ) return qfalse;
-			for ( j = n->first; j < n->first + n->count; j++ ) {
+			for ( j = n->first; j < end; j++ ) {
 				rtBvhTri_t *tri = &bvh->tris[j];
 				uint32_t prim, local, i0, i1, i2, triFlags;
 				const float *p0, *p1, *p2;
-				int k;
+				float a, b, c;
 
 				Com_Memcpy( &prim, &tri->v0[3], sizeof( prim ) );
 				if ( prim < oldBias || prim - oldBias >= count ) return qfalse;
@@ -555,24 +590,31 @@ static qboolean RT_BvhRefit( rtBvh_t *bvh, const vkRtPackedVertex_t *vertices, u
 				p0 = vertices[i0].xyz;
 				p1 = vertices[i1].xyz;
 				p2 = vertices[i2].xyz;
-				for ( k = 0; k < 3; k++ ) {
-					const float a = p0[k], b = p1[k], c = p2[k];
-					if ( !( a >= -FLT_MAX && a <= FLT_MAX ) ||
-						!( b >= -FLT_MAX && b <= FLT_MAX ) ||
-						!( c >= -FLT_MAX && c <= FLT_MAX ) ) {
-						return qfalse;
-					}
-					tri->v0[k] = a;
-					tri->v1[k] = b - a;
-					tri->v2[k] = c - a;
-					n->bmin[k] = rt_bvh_minf( n->bmin[k], rt_bvh_minf( a, rt_bvh_minf( b, c ) ) );
-					n->bmax[k] = rt_bvh_maxf( n->bmax[k], rt_bvh_maxf( a, rt_bvh_maxf( b, c ) ) );
+				if ( !RT_BvhVec3Finite( p0 ) || !RT_BvhVec3Finite( p1 ) || !RT_BvhVec3Finite( p2 ) ) {
+					return qfalse;
 				}
+				a = p0[0]; b = p1[0]; c = p2[0];
+				tri->v0[0] = a; tri->v1[0] = b - a; tri->v2[0] = c - a;
+				bmin[0] = rt_bvh_minf( bmin[0], rt_bvh_minf( a, rt_bvh_minf( b, c ) ) );
+				bmax[0] = rt_bvh_maxf( bmax[0], rt_bvh_maxf( a, rt_bvh_maxf( b, c ) ) );
+
+				a = p0[1]; b = p1[1]; c = p2[1];
+				tri->v0[1] = a; tri->v1[1] = b - a; tri->v2[1] = c - a;
+				bmin[1] = rt_bvh_minf( bmin[1], rt_bvh_minf( a, rt_bvh_minf( b, c ) ) );
+				bmax[1] = rt_bvh_maxf( bmax[1], rt_bvh_maxf( a, rt_bvh_maxf( b, c ) ) );
+
+				a = p0[2]; b = p1[2]; c = p2[2];
+				tri->v0[2] = a; tri->v1[2] = b - a; tri->v2[2] = c - a;
+				bmin[2] = rt_bvh_minf( bmin[2], rt_bvh_minf( a, rt_bvh_minf( b, c ) ) );
+				bmax[2] = rt_bvh_maxf( bmax[2], rt_bvh_maxf( a, rt_bvh_maxf( b, c ) ) );
+
 				prim = newBias + local;
 				triFlags = RT_BvhTriFlags( &vertices[i0], dynamic );
 				Com_Memcpy( &tri->v0[3], &prim, sizeof( prim ) );
 				Com_Memcpy( &tri->v1[3], &triFlags, sizeof( triFlags ) );
 			}
+			n->bmin[0] = bmin[0]; n->bmin[1] = bmin[1]; n->bmin[2] = bmin[2];
+			n->bmax[0] = bmax[0]; n->bmax[1] = bmax[1]; n->bmax[2] = bmax[2];
 		} else {
 			const rtBvhNode_t *left, *right;
 			if ( n->first <= i || n->first >= bvh->numNodes - 1 ) return qfalse;

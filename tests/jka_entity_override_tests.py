@@ -113,14 +113,21 @@ int main() {
     auto sprite = Model(0xc00); sprite.reType = 2; sprite.radius = 4;
     assert(Entity(sprite, out) == Status::Ok && out.reType == RT_SPRITE && out.jka.forceAlpha);
     /* Retail's other render flags stay refused by name: node depth, volumetric,
-     * shadow only, forked, tapered, grow, both disintegrations, alpha depth
-     * and forced post-render. Distortion (0x2000) and the animation index
-     * (0x80000) cross as their own fields (jka_entity_refraction_tests.py,
-     * jka_oneshot_animmap_tests.py). */
-    for (int flag : {0x10, 0x20, 0x1000, 0x4000, 0x8000, 0x10000, 0x20000, 0x40000,
+     * shadow only, forked, tapered, grow, alpha depth and forced post-render.
+     * Distortion (0x2000), both disintegrations (0x20000, 0x40000) and the
+     * animation index (0x80000) cross as their own fields. */
+    for (int flag : {0x10, 0x20, 0x1000, 0x4000, 0x8000, 0x10000,
                      0x100000, 0x200000, 0x400000, int(0x80000000u)}) {
         assert(Entity(Model(0xc00 | flag), out) == Status::EntityFlags);
         assert(Entity(Model(flag), out) == Status::EntityFlags);
+    }
+    /* RF_DISINTEGRATE1/2 cross with validated endTime. */
+    for (int flag : {0x20000, 0x40000, 0x60000, 0x40800}) {
+        auto d = Model(flag); d.endTime = 2500.0f;
+        assert(Entity(d, out) == Status::Ok);
+        assert(out.jka.disintegrate1 == ((flag & 0x20000) ? qtrue : qfalse));
+        assert(out.jka.disintegrate2 == ((flag & 0x40000) ? qtrue : qfalse));
+        assert(out.jka.endTime == 2500.0f);
     }
     puts("ok");
     return 0;
@@ -147,9 +154,11 @@ def color_fixture(renderer):
 #define Com_Memset memset
 #define Com_Memcpy memcpy
 '''
-    source += defines(local, ('GLS_SRCBLEND_SRC_ALPHA', 'GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA', 'REFENTITYNUM_BITS',
-                              'REFENTITYNUM_MASK', 'REFENTITYNUM_WORLD', 'DLIGHT_BITS', 'FOGNUM_BITS',
-                              'QSORT_FOGNUM_SHIFT', 'QSORT_REFENTITYNUM_SHIFT'))
+    source += defines(local, ('GLS_SRCBLEND_SRC_ALPHA', 'GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA',
+                              'GLS_DEPTHMASK_TRUE', 'GLS_ALICE_ATEST_FUNC_SHIFT', 'GLS_ALICE_ATEST_REF_SHIFT',
+                              'REFENTITYNUM_BITS', 'REFENTITYNUM_MASK', 'REFENTITYNUM_WORLD',
+                              'DLIGHT_BITS', 'FOGNUM_BITS', 'QSORT_FOGNUM_SHIFT', 'QSORT_REFENTITYNUM_SHIFT'))
+    source += defines(read('code/renderercommon/tr_jka_shader.h'), ('GLS_JEDI_ATEST_GE_C0',))
     source += records(local, ('alphaGen_t', 'colorGen_t', 'acff_t'))
     source += f'enum {{ VPF_DLIGHT_SHADOW = {shadow} }};\n'
     source += r'''
@@ -183,15 +192,18 @@ struct trRefEntity_t { refEntity_t e; };
 struct drawSurf_t { unsigned sort; int *surface; unsigned flags; };
 static struct {
     float identityLight; byte identityLightByte; world_t *world;
+    shader_t *projectionShadowShader; shader_t *shadowShader;
     struct { trRefEntity_t *entities; int num_entities; } refdef;
 } tr;
 static struct {
     trRefEntity_t *currentEntity; int stvefForcedAlpha;
+    struct { int time; } refdef;
     struct { int passFlags; struct { vec3_t origin; } or; } viewParms;
 } backEnd;
 static struct {
     int numVertexes, fogNum; qboolean csmCasterPass; shader_t *shader;
     struct { color4ub_t colors[N]; } svars; color4ub_t vertexColors[N]; vec4_t xyz[N], normal[N];
+    qboolean jkaDisintegrateValid; color4ub_t jkaDisintegrateColors[N];
 } tess;
 static int temporaryBlocks;
 static void *TempAlloc(int bytes) { ++temporaryBlocks; return malloc(bytes); }
@@ -317,6 +329,61 @@ int main() {
     backEnd.currentEntity = &entity;
     /* It never changes a stage's colour source by itself. */
     Expect(Compute(vertex), 1, 2, 3, 66);
+    entity.e.jka.forceAlpha = qfalse;
+
+    /* RF_DISINTEGRATE1 (0x20000): all five distance bands around t2 = ((time-endTime)*0.045)^2,
+     * skipping rgbGen/alphaGen (overriding even RF_RGB_TINT), keeping adjustColorsForFog,
+     * and ignoring projectionShadowShader / shadowShader / shadow-map passes. */
+    static_assert(JKA_DISINTEGRATE1_STATE == (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA |
+                  GLS_DEPTHMASK_TRUE | GLS_JEDI_ATEST_GE_C0), "disintegrate1 stage state");
+    shader_t regularShader{}, projShadow{}, blobShadow{};
+    tr.projectionShadowShader = &projShadow; tr.shadowShader = &blobShadow;
+    tess.shader = &regularShader;
+    tess.numVertexes = 5;
+    backEnd.refdef.time = 2000;
+    entity.e.jka.disintegrate1 = qtrue; entity.e.jka.rgbTint = qtrue; entity.e.jka.endTime = 1000.0f;
+    /* threshold = 1000 * 0.045 = 45 -> t2 = 2025. Pick squared distances: 1000, 2050, 2100, 2190, 2500. */
+    VectorSet(entity.e.oldorigin, 0, 0, 0);
+    const float xs[5] = { 31.6f, 45.28f, 45.83f, 46.80f, 50.0f };
+    for (int i = 0; i < 5; ++i) {
+        VectorSet(tess.xyz[i], xs[i], 0, 0);
+        VectorSet(tess.normal[i], 1.0f, 2.0f, 4.0f);
+    }
+    assert(R_JKAEntityOverrides(&entity) && RB_JKADisintegrate() && RB_JKADisintegrate1() && !RB_JKADisintegrate2());
+    RB_JKAPrepareDisintegrate();
+    const color4ub_t *d1 = Compute(Stage(CGEN_LIGHTING_DIFFUSE, AGEN_CONST));
+    assert(d1[0].rgba[3] == 0x00);
+    assert(d1[1].rgba[0] == 0x00 && d1[1].rgba[1] == 0x00 && d1[1].rgba[2] == 0x00 && d1[1].rgba[3] == 0xff);
+    assert(d1[2].rgba[0] == 0x6f && d1[2].rgba[1] == 0x6f && d1[2].rgba[2] == 0x6f && d1[2].rgba[3] == 0xff);
+    assert(d1[3].rgba[0] == 0xaf && d1[3].rgba[1] == 0xaf && d1[3].rgba[2] == 0xaf && d1[3].rgba[3] == 0xff);
+    assert(d1[4].rgba[0] == 0xff && d1[4].rgba[1] == 0xff && d1[4].rgba[2] == 0xff && d1[4].rgba[3] == 0xff);
+    /* Disintegrate still runs adjustColorsForFog when fogNum != 0. */
+    int beforeOther = otherCalls;
+    tess.fogNum = 1;
+    shaderStage_t fogged = Stage(CGEN_IDENTITY, AGEN_IDENTITY);
+    GEN(fogged).adjustColorsForFog = ACFF_MODULATE_RGBA;
+    Compute(fogged);
+    assert(otherCalls == beforeOther + 1);
+    tess.fogNum = 0;
+    /* Shadow shaders & shadow passes skip disintegration. */
+    tess.shader = &projShadow; assert(!RB_JKADisintegrate());
+    tess.shader = &blobShadow; assert(!RB_JKADisintegrate());
+    tess.shader = &regularShader;
+    tess.csmCasterPass = qtrue; assert(!RB_JKADisintegrate()); tess.csmCasterPass = qfalse;
+    /* RF_DISINTEGRATE2 (0x40000): colors from pre-deform xyz, then normal expansion for < t2 and < t2+50. */
+    entity.e.jka.disintegrate1 = qfalse; entity.e.jka.disintegrate2 = qtrue;
+    for (int i = 0; i < 5; ++i) VectorSet(tess.xyz[i], xs[i], 0, 0);
+    RB_JKAPrepareDisintegrate();
+    const color4ub_t *d2 = Compute(Stage(CGEN_LIGHTING_DIFFUSE, AGEN_CONST));
+    assert(d2[0].rgba[0] == 0 && d2[0].rgba[3] == 0);
+    for (int i = 1; i < 5; ++i)
+        assert(d2[i].rgba[0] == 0xff && d2[i].rgba[1] == 0xff && d2[i].rgba[2] == 0xff && d2[i].rgba[3] == 0xff);
+    /* Vertex 0 (< t2): +(2*nx, 2*ny, 0.5*nz); Vertex 1 (< t2+50): +(nx, ny, 0); Vertex 2 (>= t2+50): unchanged. */
+    assert(tess.xyz[0][0] == xs[0] + 2.0f && tess.xyz[0][1] == 4.0f && tess.xyz[0][2] == 2.0f);
+    assert(tess.xyz[1][0] == xs[1] + 1.0f && tess.xyz[1][1] == 2.0f && tess.xyz[1][2] == 0.0f);
+    assert(tess.xyz[2][0] == xs[2] && tess.xyz[2][1] == 0.0f && tess.xyz[2][2] == 0.0f);
+    entity.e.jka.disintegrate2 = qfalse; entity.e.jka.rgbTint = qfalse;
+    tess.jkaDisintegrateValid = qfalse; tess.numVertexes = 4;
 
     /* The surface list draws a forced-alpha entity's surfaces after the
      * rest, keeping the order within both parts (0x48aba6). The world,
@@ -494,6 +561,7 @@ class JKAEntityOverrideTests(unittest.TestCase):
                     self.assertNotIn('RB_JKAStageAlpha', generic[:generic.index('DrawMultitextured( input, stage );')])
                     self.assertIn('if ( !forced && RB_JKAStageAlpha( pStage, &forcedAlpha ) ) {', single)
                     self.assertIn('forcedState = JKA_FORCED_ALPHA_STATE;', single)
+                    self.assertIn('forcedState = JKA_DISINTEGRATE1_STATE;', single)
                     self.assertIn('GL_State( forced ? forcedState : pStage->stateBits );', single)
                     multi = function(shade, 'static void DrawMultitextured(')
                     self.assertIn('R_ComputeColors( pStage );', multi)
@@ -504,8 +572,8 @@ class JKAEntityOverrideTests(unittest.TestCase):
                     self.assertIn('if ( !forced && RB_JKAStageAlpha( pStage, &forcedAlpha ) ) {', generic)
                     self.assertIn('forced = VK_STVEFForcedAlphaPipeline( stagePipeline, &forcedPipeline );', generic)
                     self.assertIn('tinted = VK_JKATintPipeline( stagePipeline, pStage, &forcedPipeline );', generic)
-                    self.assertIn('if ( forced || tint ) {', generic)
-                    self.assertIn('if ( forced || tinted ) {', generic)
+                    self.assertIn('if ( forced || tint || disintegrate ) {', generic)
+                    self.assertIn('if ( forced || tinted || disintegrated ) {', generic)
                 # The world buffer's precomputed colours never draw an overridden entity.
                 body = function(backend, 'RB_RenderDrawSurfList( drawSurf_t *drawSurfs')
                 loop = body[:body.index('// draw the contents of the last shader batch')]
@@ -521,8 +589,9 @@ class JKAEntityOverrideTests(unittest.TestCase):
                 self.assertLess(order.index(portal), defer)
                 self.assertLess(defer, order.rindex('R_AddDrawSurfCmd( drawSurfs, numDrawSurfs );'))
         tracer = read('code/renderervk/rt/rt_backend.c')
-        self.assertIn('if ( ent->e.jka.rgbTint || ent->e.jka.forceAlpha || ent->e.jka.distortion ) {',
-                      function(tracer, 'static int RT_EntityClass( const trRefEntity_t *ent )'))
+        rt_class = function(tracer, 'static int RT_EntityClass( const trRefEntity_t *ent )')
+        self.assertIn('if ( ent->e.jka.rgbTint || ent->e.jka.forceAlpha || ent->e.jka.distortion ) {', rt_class)
+        self.assertIn('if ( ent->e.jka.disintegrate1 || ent->e.jka.disintegrate2 ) {', rt_class)
 
     def test_decal_clear_empties_the_pool_and_returns_zero(self):
         """Retail 0x412c71 calls the renderer's decal clear and returns 0; Fn

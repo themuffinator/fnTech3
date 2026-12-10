@@ -2609,6 +2609,12 @@ void R_AddDrawSurfFlags( surfaceType_t *surface, shader_t *shader,
 		return;
 	}
 
+	// Jedi Academy's RDF_NOFOG (0x40) clears the BSP fog index on every
+	// surface added to this view (jamp.exe 1.01 0x4a62a0, 0x4a8101, 0x4ab032).
+	if ( tr.refdef.jkaNoFog ) {
+		fogIndex = 0;
+	}
+
 	// instead of checking for overflow, we just mask the index
 	// so it wraps around
 	index = tr.refdef.numDrawSurfs & DRAWSURF_MASK;

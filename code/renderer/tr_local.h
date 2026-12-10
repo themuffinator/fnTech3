@@ -730,6 +730,13 @@ typedef struct {
 	char		text[MAX_RENDER_STRINGS][MAX_RENDER_STRING_LENGTH];
 	rtcwRenderView_t rtcw;
 	aliceRenderView_t alice;
+	// RTCW's, Enemy Territory's and Jedi Academy's portal sky: a scene
+	// their client games draw before the view it is seen from (their
+	// RDF_SKYBOXPORTAL)
+	qboolean	skyboxPortalScene;
+	// Jedi Academy's RDF_NOFOG (0x40): clears BSP fogIndex on draw surfaces
+	// added to this view (jamp.exe 1.01 0x4a62a0, 0x4a8101, 0x4ab032).
+	qboolean	jkaNoFog;
 	fnRTCWFogFrame_t rtcwFog;
 	int numRTCWCoronas;
 	fnRTCWCorona_t rtcwCoronas[FN_RTCW_MAX_CORONAS];
@@ -2905,6 +2912,8 @@ typedef struct shaderCommands_s
 	int			numPasses;
 	qboolean	ihvSkyActive;
 	byte		ihvSkyColors[MAX_SHADER_STAGES];
+	qboolean	jkaDisintegrateValid;
+	color4ub_t	jkaDisintegrateColors[SHADER_MAX_VERTEXES];
 	shaderStage_t **xstages;
 
 } shaderCommands_t;

@@ -29,6 +29,12 @@
  */
 
 #define JKA_FORCED_ALPHA_STATE ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA )
+#if defined(GLS_DEPTHMASK_TRUE) && defined(GLS_JEDI_ATEST_GE_C0)
+/* Retail jamp.exe 1.01 0x4aef72..0x4aef79: RF_DISINTEGRATE1 (0x20000) replaces
+ * every stage's state bits with 0x80000165 (SRC_ALPHA | ONE_MINUS_SRC_ALPHA |
+ * DEPTHMASK_TRUE | ATEST_GE_C0). */
+#define JKA_DISINTEGRATE1_STATE ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHMASK_TRUE | GLS_JEDI_ATEST_GE_C0 )
+#endif
 
 #ifdef FNTECH3_TR_STVEF_ALPHA_H
 /* Elite Force's forced alpha draws with the same state, so the Vulkan
@@ -36,9 +42,10 @@
 typedef char rJKAForcedAlphaStateIsSTVEF[ ( JKA_FORCED_ALPHA_STATE == STVEF_FORCED_ALPHA_STATE ) ? 1 : -1 ];
 #endif
 
-/* Whether an entity carries either override. */
+/* Whether an entity carries any Academy stage override. */
 static ID_INLINE qboolean R_JKAEntityOverrides( const trRefEntity_t *entity ) {
-	return entity && ( entity->e.jka.rgbTint || entity->e.jka.forceAlpha ) ? qtrue : qfalse;
+	return entity && ( entity->e.jka.rgbTint || entity->e.jka.forceAlpha ||
+		entity->e.jka.disintegrate1 || entity->e.jka.disintegrate2 ) ? qtrue : qfalse;
 }
 
 static ID_INLINE qboolean RB_JKAShadowPass( void ) {
@@ -48,6 +55,130 @@ static ID_INLINE qboolean RB_JKAShadowPass( void ) {
 	}
 #endif
 	return qfalse;
+}
+
+/* Retail jamp.exe 1.01 0x4ae280..0x4ae2c5: disintegration applies to every
+ * stage except projectionShadowShader and shadowShader (and never shadow-map
+ * passes), skipping both rgbGen and alphaGen while keeping adjustColorsForFog. */
+static ID_INLINE qboolean RB_JKADisintegrate( void ) {
+	const trRefEntity_t *entity = backEnd.currentEntity;
+
+	return entity && ( entity->e.jka.disintegrate1 || entity->e.jka.disintegrate2 ) &&
+		!RB_JKAShadowPass() && tess.shader != tr.projectionShadowShader &&
+		tess.shader != tr.shadowShader ? qtrue : qfalse;
+}
+
+static ID_INLINE qboolean RB_JKADisintegrate1( void ) {
+	return RB_JKADisintegrate() && backEnd.currentEntity->e.jka.disintegrate1 ? qtrue : qfalse;
+}
+
+static ID_INLINE qboolean RB_JKADisintegrate2( void ) {
+	return RB_JKADisintegrate() && backEnd.currentEntity->e.jka.disintegrate2 ? qtrue : qfalse;
+}
+
+/* Retail jamp.exe 1.01 RB_CalcDisintegrateColors (0x4b1ba0): radial distance
+ * squared from entity oldorigin compared against ((time - endTime) * 0.045)^2.
+ * RF_DISINTEGRATE1 takes precedence over RF_DISINTEGRATE2 when both are set. */
+static ID_INLINE void RB_JKACalcDisintegrateColors( unsigned char *colors ) {
+	const trRefEntity_t *entity = backEnd.currentEntity;
+	const float threshold = ( (float)backEnd.refdef.time - entity->e.jka.endTime ) * 0.045f;
+	const float t2 = threshold * threshold;
+	int i;
+
+	if ( entity->e.jka.disintegrate1 ) {
+		for ( i = 0; i < tess.numVertexes; i++ ) {
+			vec3_t delta;
+			float dis;
+			VectorSubtract( entity->e.oldorigin, tess.xyz[i], delta );
+			dis = VectorLengthSquared( delta );
+			if ( dis < t2 ) {
+				colors[i * 4 + 0] = 0x00;
+				colors[i * 4 + 1] = 0x00;
+				colors[i * 4 + 2] = 0x00;
+				colors[i * 4 + 3] = 0x00;
+			} else if ( dis < t2 + 60.0f ) {
+				colors[i * 4 + 0] = 0x00;
+				colors[i * 4 + 1] = 0x00;
+				colors[i * 4 + 2] = 0x00;
+				colors[i * 4 + 3] = 0xff;
+			} else if ( dis < t2 + 150.0f ) {
+				colors[i * 4 + 0] = 0x6f;
+				colors[i * 4 + 1] = 0x6f;
+				colors[i * 4 + 2] = 0x6f;
+				colors[i * 4 + 3] = 0xff;
+			} else if ( dis < t2 + 180.0f ) {
+				colors[i * 4 + 0] = 0xaf;
+				colors[i * 4 + 1] = 0xaf;
+				colors[i * 4 + 2] = 0xaf;
+				colors[i * 4 + 3] = 0xff;
+			} else {
+				colors[i * 4 + 0] = 0xff;
+				colors[i * 4 + 1] = 0xff;
+				colors[i * 4 + 2] = 0xff;
+				colors[i * 4 + 3] = 0xff;
+			}
+		}
+	} else if ( entity->e.jka.disintegrate2 ) {
+		for ( i = 0; i < tess.numVertexes; i++ ) {
+			vec3_t delta;
+			float dis;
+			VectorSubtract( entity->e.oldorigin, tess.xyz[i], delta );
+			dis = VectorLengthSquared( delta );
+			if ( dis < t2 ) {
+				colors[i * 4 + 0] = 0x00;
+				colors[i * 4 + 1] = 0x00;
+				colors[i * 4 + 2] = 0x00;
+				colors[i * 4 + 3] = 0x00;
+			} else {
+				colors[i * 4 + 0] = 0xff;
+				colors[i * 4 + 1] = 0xff;
+				colors[i * 4 + 2] = 0xff;
+				colors[i * 4 + 3] = 0xff;
+			}
+		}
+	}
+}
+
+/* Retail jamp.exe 1.01 RB_CalcDisintegrateVertDeform (0x4b1d60): RF_DISINTEGRATE2
+ * expands vertices along their normals inside the rip radius. */
+static ID_INLINE void RB_JKACalcDisintegrateVertDeform( void ) {
+	const trRefEntity_t *entity = backEnd.currentEntity;
+	const float threshold = ( (float)backEnd.refdef.time - entity->e.jka.endTime ) * 0.045f;
+	const float t2 = threshold * threshold;
+	int i;
+
+	if ( !entity || !entity->e.jka.disintegrate2 ) {
+		return;
+	}
+	for ( i = 0; i < tess.numVertexes; i++ ) {
+		vec3_t delta;
+		float dis;
+		VectorSubtract( entity->e.oldorigin, tess.xyz[i], delta );
+		dis = VectorLengthSquared( delta );
+		if ( dis < t2 ) {
+			tess.xyz[i][0] += tess.normal[i][0] * 2.0f;
+			tess.xyz[i][1] += tess.normal[i][1] * 2.0f;
+			tess.xyz[i][2] += tess.normal[i][2] * 0.5f;
+		} else if ( dis < t2 + 50.0f ) {
+			tess.xyz[i][0] += tess.normal[i][0];
+			tess.xyz[i][1] += tess.normal[i][1];
+		}
+	}
+}
+
+/* Prepare disintegration once per batch after RB_DeformTessGeometry and before
+ * GPU vertex upload so colors evaluate on undeformed vertices and RF_DISINTEGRATE2
+ * deforms xyz once even for multi-stage shaders. */
+static ID_INLINE void RB_JKAPrepareDisintegrate( void ) {
+	tess.jkaDisintegrateValid = qfalse;
+	if ( !RB_JKADisintegrate() ) {
+		return;
+	}
+	RB_JKACalcDisintegrateColors( tess.jkaDisintegrateColors[0].rgba );
+	tess.jkaDisintegrateValid = qtrue;
+	if ( RB_JKADisintegrate2() ) {
+		RB_JKACalcDisintegrateVertDeform();
+	}
 }
 
 /* Whether the batch's entity gives its stages its colour. */

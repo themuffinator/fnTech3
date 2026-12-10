@@ -90,8 +90,12 @@ static ID_INLINE int R_MOHAASkinCacheCopy( mohaaSkinCache_t *cache, unsigned int
 	Com_Memcpy( xyz, cache->xyz + entry->firstVert, entry->numVerts * sizeof( vec4_t ) );
 	Com_Memcpy( normal, cache->normal + entry->firstVert, entry->numVerts * sizeof( vec4_t ) );
 	Com_Memcpy( st, cache->st + entry->firstVert, entry->numVerts * sizeof( vec2_t ) );
-	for ( i = 0; i < entry->numIndexes; i++ ) {
-		indexes[i] = baseVertex + cache->indexes[entry->firstIndex + i];
+	if ( baseVertex == 0 ) {
+		Com_Memcpy( indexes, cache->indexes + entry->firstIndex, (size_t)entry->numIndexes * sizeof( unsigned int ) );
+	} else {
+		for ( i = 0; i < entry->numIndexes; i++ ) {
+			indexes[i] = baseVertex + cache->indexes[entry->firstIndex + i];
+		}
 	}
 	*numIndexes = entry->numIndexes;
 	return entry->numVerts;
@@ -127,8 +131,12 @@ static ID_INLINE void R_MOHAASkinCacheKeep( mohaaSkinCache_t *cache, unsigned in
 	Com_Memcpy( cache->xyz + entry->firstVert, xyz, verts * sizeof( vec4_t ) );
 	Com_Memcpy( cache->normal + entry->firstVert, normal, verts * sizeof( vec4_t ) );
 	Com_Memcpy( cache->st + entry->firstVert, st, verts * sizeof( vec2_t ) );
-	for ( i = 0; i < numIndexes; i++ ) {
-		cache->indexes[entry->firstIndex + i] = indexes[i] - baseVertex;
+	if ( baseVertex == 0 ) {
+		Com_Memcpy( cache->indexes + entry->firstIndex, indexes, (size_t)numIndexes * sizeof( unsigned int ) );
+	} else {
+		for ( i = 0; i < numIndexes; i++ ) {
+			cache->indexes[entry->firstIndex + i] = indexes[i] - baseVertex;
+		}
 	}
 	cache->usedVerts += verts;
 	cache->usedIndexes += numIndexes;

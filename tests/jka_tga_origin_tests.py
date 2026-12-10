@@ -73,7 +73,9 @@ int main() {
             Header(bits==8?3:2,bits,attributes);
             for(byte value:{1,2,3,4})Pixel(bits,value);
             Decode(jedi && (attributes&0x20)?std::vector<byte>{1,2,3,4}:std::vector<byte>{3,4,1,2});
-            assert(warnings==((attributes&0x20) && !jedi && profile!=COM_GAME_WOLFET?1:0));
+            const bool silentTopDown = jedi || profile==COM_GAME_WOLFET ||
+                profile==COM_GAME_RTCW_SP || profile==COM_GAME_RTCW_MP;
+            assert(warnings==((attributes&0x20) && !silentTopDown?1:0));
         }
         for(int attributes:{0,0x10,0x20,0x30}) {
             Header(10,32,attributes);input.push_back(3);

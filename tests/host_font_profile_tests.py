@@ -102,7 +102,6 @@ static qboolean QL_LoadHostFace( int index, const char *, const char *path ) {
 	qlHostFonts.faceIds[index] = index;
 	qlHostFonts.faceData[index].data = &faceBytes[index];
 	qlHostFonts.faceData[index].dataLength = 1;
-	qlHostFonts.faceData[index].dataFromFileSystem = qtrue;
 	return qtrue;
 }
 #if defined( _WIN32 )

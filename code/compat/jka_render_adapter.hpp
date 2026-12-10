@@ -77,15 +77,21 @@ inline Status Entity(const fntech3_jka_mp_refEntity_t &source, refEntity_t &dest
     // stage iterator, measured in renderercommon/tr_jka_entity.h). 0x2000
     // marks a distortion copy, which retail draws only as a refraction of
     // the screen behind it (backend 0x48af26; renderercommon/
-    // tr_entity_refraction.h). 0x80000 (Raven's RF_SETANIMINDEX) makes an
-    // animMap stage show the frame the entity's skinNum names instead of its
-    // timed one (R_BindAnimatedImage 0x4ac3d0 tests it at 0x4ac42f); the
-    // client game sets it on EF_SHADER_ANIM movers. None has a Q3 flag, so
-    // they cross as engine-owned refEntity_t.jka fields.
+    // tr_entity_refraction.h). 0x20000 (RF_DISINTEGRATE1) and 0x40000
+    // (RF_DISINTEGRATE2) drive procedural vertex-colour/alpha hole ripping
+    // and (for 0x40000) normal-directed vertex expansion from endTime and
+    // oldorigin (jamp.exe 0x4ae2a5, 0x4aef72, 0x4b1ba0, 0x4b1d60). 0x80000
+    // (Raven's RF_SETANIMINDEX) makes an animMap stage show the frame the
+    // entity's skinNum names instead of its timed one (R_BindAnimatedImage
+    // 0x4ac3d0 tests it at 0x4ac42f); the client game sets it on
+    // EF_SHADER_ANIM movers. None has a Q3 flag, so they cross as
+    // engine-owned refEntity_t.jka fields.
     constexpr uint32_t commonFlags = 0x000fu | 0x00c0u | 0x0300u;
     constexpr uint32_t forceEntityAlpha = 0x0400u, rgbTint = 0x0800u, distortion = 0x2000u;
+    constexpr uint32_t disintegrate1 = 0x20000u, disintegrate2 = 0x40000u;
     constexpr uint32_t setAnimIndex = 0x80000u;
-    if (uint32_t(source.renderfx) & ~(commonFlags | forceEntityAlpha | rgbTint | distortion | setAnimIndex))
+    if (uint32_t(source.renderfx) & ~(commonFlags | forceEntityAlpha | rgbTint | distortion |
+            disintegrate1 | disintegrate2 | setAnimIndex))
         return Status::EntityFlags;
     if ((source.nonNormalizedAxes != 0 && source.nonNormalizedAxes != 1) ||
         !Finite(source.origin) || !Finite(source.oldorigin) || !Finite(source.lightingOrigin) ||
@@ -94,10 +100,11 @@ inline Status Entity(const fntech3_jka_mp_refEntity_t &source, refEntity_t &dest
         !Finite(source.shaderTime) || source.radius < 0 || source.backlerp < 0 || source.backlerp > 1)
         return Status::InvalidRecord;
     for (const auto &axis : source.axis) if (!Finite(axis)) return Status::InvalidRecord;
-    // Only the type that draws from a shape field must carry a number there;
-    // the union's other members are the module's leftovers.
+    // Only the type/effect that draws from an optional tail field must carry a
+    // finite number there; other members are the module's leftovers.
     if ((type == RT_JKA_SABER_GLOW && !Finite(source.saberLength)) ||
-        (type == RT_JKA_ORIENTEDLINE && (!Finite(source.data.line.width) || !Finite(source.data.line.stscale))))
+        (type == RT_JKA_ORIENTEDLINE && (!Finite(source.data.line.width) || !Finite(source.data.line.stscale))) ||
+        ((uint32_t(source.renderfx) & (disintegrate1 | disintegrate2)) && !Finite(source.endTime)))
         return Status::InvalidRecord;
     refEntity_t output{};
     output.reType = type;
@@ -115,6 +122,9 @@ inline Status Entity(const fntech3_jka_mp_refEntity_t &source, refEntity_t &dest
     output.jka.rgbTint = (uint32_t(source.renderfx) & rgbTint) ? qtrue : qfalse;
     output.jka.distortion = (uint32_t(source.renderfx) & distortion) ? qtrue : qfalse;
     output.jka.setAnimIndex = (uint32_t(source.renderfx) & setAnimIndex) ? qtrue : qfalse;
+    output.jka.disintegrate1 = (uint32_t(source.renderfx) & disintegrate1) ? qtrue : qfalse;
+    output.jka.disintegrate2 = (uint32_t(source.renderfx) & disintegrate2) ? qtrue : qfalse;
+    if (output.jka.disintegrate1 || output.jka.disintegrate2) output.jka.endTime = source.endTime;
     // Retail's copy draws only the screen behind it, so it casts no shadow.
     if (output.jka.distortion) output.renderfx |= RF_NOSHADOW;
     output.hModel = source.hModel;
@@ -140,11 +150,10 @@ inline Status Entity(const fntech3_jka_mp_refEntity_t &source, refEntity_t &dest
  * which also clears it from the portal's own scene). It never sets 0x80. A
  * view this adapter refuses is named by the first flag it does not serve, in
  * Raven's terms (OpenJK codemp/rd-common/tr_types.h). */
-inline constexpr uint32_t ServedViewFlags = 0x1u | 0x4u | 0x8u | 0x10u;
+inline constexpr uint32_t ServedViewFlags = 0x1u | 0x4u | 0x8u | 0x10u | 0x40u;
 inline const char *ViewFlagsName(int32_t rdflags) noexcept {
     const uint32_t flags = uint32_t(rdflags);
     if (flags & 0x20u) return "the automap (0x20)";
-    if (flags & 0x40u) return "no global fog in this view (0x40)";
     if (flags & 0x80u) return "force sight (0x80)";
     if (flags & ~ServedViewFlags) return "a bit Raven never named";
     if ((flags & 0x8u) && !(flags & 0x10u)) return "a sky portal's scene without its world (0x8 without 0x10)";
@@ -179,6 +188,7 @@ inline Status View(const fntech3_jka_mp_refdef_t &source, refdef_t &destination)
     if (source.rdflags & 0x1) output.rdflags |= RDF_NOWORLDMODEL;
     if (source.rdflags & 0x4) output.rdflags |= RDF_HYPERSPACE;
     output.jka.skyboxPortal = (flags & 0x8u) ? qtrue : qfalse;
+    output.jka.noFog = (flags & 0x40u) ? qtrue : qfalse;
     Copy(output.areamask, source.areamask); Copy(output.text, source.text);
     // Retail does not consume viewangles/viewContents here. The host obtains
     // its liquid/underwater samples from its own collision and scene hooks.

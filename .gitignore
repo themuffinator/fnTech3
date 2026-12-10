@@ -14,6 +14,7 @@ output/
 __pycache__/
 *.pyc
 .tmp/
+.agents/temp/
 # Local reverse-engineering notes of retail binaries; never committed.
 .ref/
 subprojects/*

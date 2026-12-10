@@ -12820,6 +12820,13 @@ void vk_draw_world_cel_outline( void )
 
 	if ( !R_CelShadingWorldActive() ||
 		( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ||
+		backEnd.refdef.skyboxPortalScene ||
+		R_ViewPassIsPortal( &backEnd.viewParms ) ||
+		backEnd.viewParms.stereoFrame != STEREO_CENTER ||
+		backEnd.viewParms.viewportX != 0 ||
+		backEnd.viewParms.viewportY != 0 ||
+		backEnd.viewParms.viewportWidth != glConfig.vidWidth ||
+		backEnd.viewParms.viewportHeight != glConfig.vidHeight ||
 		!vk.fboActive || vk.world_outline_pipeline == VK_NULL_HANDLE ||
 		!vk_depth_fade_available() || vk.renderPassIndex != RENDER_PASS_MAIN ) {
 		return;
@@ -12864,6 +12871,7 @@ void vk_draw_world_cel_outline( void )
 
 void vk_draw_global_fog( void )
 {
+	static int lastFogFrame = -1;
 	const globalFog_t *fog = tr.world ? &tr.world->globalFog : NULL;
 	float constants[12];
 	qboolean sceneLinear;
@@ -12876,19 +12884,32 @@ void vk_draw_global_fog( void )
 
 	if ( !r_globalFog || !r_globalFog->integer || !r_globalFogStrength || !fog ||
 		!fog->loaded || !vk.fboActive || vk.global_fog_pipeline == VK_NULL_HANDLE ||
-		( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) || !vk_depth_fade_ready() ||
+		( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ||
+		/* A full-screen sky portal precedes the world view. Its depth must
+		 * neither fog the sky portal nor consume the world view's pass. */
+		backEnd.refdef.skyboxPortalScene ||
+		R_ViewPassIsPortal( &backEnd.viewParms ) ||
+		backEnd.viewParms.stereoFrame != STEREO_CENTER ||
+		backEnd.viewParms.viewportX != 0 ||
+		backEnd.viewParms.viewportY != 0 ||
+		backEnd.viewParms.viewportWidth != glConfig.vidWidth ||
+		backEnd.viewParms.viewportHeight != glConfig.vidHeight ||
+		!vk_depth_fade_ready() ||
 		vk.renderPassIndex != RENDER_PASS_MAIN ||
 		( vk_current_render_pass != vk.render_pass.main &&
-			vk_current_render_pass != vk.render_pass.main_load ) ) {
+			vk_current_render_pass != vk.render_pass.main_load ) ||
+		lastFogFrame == tr.frameCount ) {
 		return;
 	}
 
 	opacity = Com_Clamp( 0.0f, 1.0f, fog->opacity * r_globalFogStrength->value );
 	zNear = r_znear ? r_znear->value : 4.0f;
 	zFar = backEnd.viewParms.zFar;
-	if ( opacity <= 0.0f || zNear <= 0.0f || zFar <= zNear ) {
+	if ( opacity <= 0.0f || fog->density <= 0.0f || zNear <= 0.0f || zFar <= zNear ) {
 		return;
 	}
+
+	lastFogFrame = tr.frameCount;
 
 	/* Match the gamma pipeline's obScale/tone-map exposure so the authored
 	 * color survives the output transform unchanged. */
@@ -14009,9 +14030,10 @@ qboolean vk_motion_blur( void )
 		R_MotionBlur_ResetView( &vk_motion_blur_view );
 		return qfalse;
 	}
-	/* Recursive portal/mirror views are submitted before the primary view.
-	 * Ignore them without disturbing the primary camera's temporal history. */
-	if ( R_ViewPassIsPortal( &backEnd.viewParms ) ) {
+	/* Recursive portal/mirror views and full-screen skybox portals are
+	 * submitted before the primary view. Ignore them without disturbing the
+	 * primary camera's temporal history or consuming its pass. */
+	if ( backEnd.refdef.skyboxPortalScene || R_ViewPassIsPortal( &backEnd.viewParms ) ) {
 		return qfalse;
 	}
 	if ( backEnd.doneMotionBlur ) {
@@ -14136,10 +14158,11 @@ qboolean vk_draw_underwater( void )
 		( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
 		return qfalse;
 	}
-	/* Recursive portal and mirror views are submitted before the primary view
-	 * and carry their own camera.  The medium belongs to the eye, so the layer
-	 * composites once, over the primary view only. */
-	if ( R_ViewPassIsPortal( &backEnd.viewParms ) ) {
+	/* Recursive portal/mirror views and full-screen skybox portals are
+	 * submitted before the primary view and carry their own camera. The medium
+	 * belongs to the eye, so the layer composites once, over the primary view
+	 * only. */
+	if ( backEnd.refdef.skyboxPortalScene || R_ViewPassIsPortal( &backEnd.viewParms ) ) {
 		return qfalse;
 	}
 	if ( backEnd.screenshotCubeActive || backEnd.screenshotCubeFrontPending ) {

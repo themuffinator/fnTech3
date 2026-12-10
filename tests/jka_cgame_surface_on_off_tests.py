@@ -148,11 +148,11 @@ int main(){
  _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
 #endif
  vm_t vm{};vm.index=VM_CGAME;vm.entryPoint=reinterpret_cast<decltype(vm.entryPoint)>(1);cgvm=&vm;
+ if(sizeof(void *)!=4){Reject([&]{Switch(0,"root",2);});Reject([&]{intptr_t a[]{324,0,0,0};Invoke(a);});std::cout<<"x86-only cgame Ghoul2 refused\n";return 0;}
  // A null identity answers 0 (0x4deb76), before any model loads too, and
  // makes no store; an unknown one is refused, and makes none either.
  assert(Switch(0,"root",2)==0&&!jkaCgameGhoul2Store&&!jkaCgameSkins);
  Reject([&]{Switch(0x1234,"root",2);});assert(!jkaCgameGhoul2Store);
- if(sizeof(void *)!=4){std::cout<<"x86-only cgame Ghoul2 refused\n";return 0;}
  auto files=Installed();assets=files.files;
  assets["models/players/weighted/pose.gla"]=PoseSkeleton();
  assets["models/players/weighted/model.glm"]=Tree(0,2);
@@ -217,6 +217,47 @@ int main(){
  fntech3::ghoul2::Store foreign(files);void *foreignHandle=nullptr;fntech3::ghoul2::LoadError error;
  assert(foreign.AddModel(&foreignHandle,"models/players/test/model.glm",error)==0);
  Reject([&]{Switch(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(foreignHandle)),"root",2);});
+ // Import 324 (CG_G2_GETSURFACERENDERSTATUS): retail 0x413dd2 -> 0x4dec00 -> 0x4eee70.
+ auto Status=[&](std::uint32_t id,int modelIndex,const char *name) {
+  intptr_t args[]{324,static_cast<intptr_t>(id),modelIndex,reinterpret_cast<intptr_t>(name)};
+  return Invoke(args);
+ };
+ // Null identity and out-of-range modelIndex are refused; unknown name and empty place answer -1.
+ Reject([&]{Status(0,0,"root");});
+ Reject([&]{Status(tree,-1,"root");});
+ Reject([&]{Status(tree,1,"root");});
+ assert(Status(tree,0,"missing")==-1);
+ {std::string longName(64,'a');assert(Status(tree,0,longName.c_str())==-1);}
+ // Default 0 surface ("root") reports its effective override; default nonzero surface ("child", 2)
+ // reports its file flag (2) even when turned on (0x4eef47), and ancestor NODESCENDANTS adds OFF.
+ assert(Switch(tree,"root",0)==1&&Switch(tree,"child",0)==1);
+ assert(Status(tree,0,"root")==0);
+ assert(Status(tree,0,"child")==2);
+ assert(Switch(tree,"root",2)==1&&Status(tree,0,"root")==2&&Status(tree,0,"child")==2);
+ assert(Switch(tree,"root",0x100)==1&&Status(tree,0,"root")==0x100&&Status(tree,0,"child")==2);
+ assert(Switch(tree,"root",0)==1&&Status(tree,0,"root")==0);
+ // Multi-model index 1 on pair works, and empty place returns -1 before reading name.
+ assert(Status(pair,0,"root")==2);
+ assert(Status(pair,1,"child")==2);
+ auto *pairFirst=const_cast<fntech3::ghoul2::Model *>(CL_JKACgameGhoul2Resolve(pair)->At(0));
+ pairFirst->present=false;
+ {intptr_t args[]{324,static_cast<intptr_t>(pair),0,0};assert(Invoke(args)==-1);}
+ pairFirst->present=true;
+ // Client "_off" suffix stripping (jamp.exe R_LoadMDXM 0x49ae00..0x49ae4b):
+ // a .glm surface named "child_off" is found as "child" and NOT as "child_off".
+ {
+  const auto &keptTree=*CL_JKACgameGhoul2Resolve(tree)->At(0);
+  auto bytesCopy=*keptTree.meshBytes;
+  fntech3::jka::model::Reader rd(bytesCopy.data(),bytesCopy.size());
+  const auto childRec=static_cast<std::size_t>(rd.Int(156))+144+static_cast<std::size_t>(rd.Int(static_cast<std::size_t>(rd.Int(156))+140))*4;
+  std::memset(bytesCopy.data()+childRec,0,64);
+  std::memcpy(bytesCopy.data()+childRec,"child_off",10);
+  fntech3::ghoul2::Model stripped;stripped.name=keptTree.name;stripped.meshBytes=&bytesCopy;stripped.mesh=keptTree.mesh;
+  std::uint32_t strippedFlags=0;
+  assert(CL_JKACgameGhoul2SurfaceNamed(stripped,"child",strippedFlags)==1&&strippedFlags==2);
+  assert(CL_JKACgameGhoul2SurfaceNamed(stripped,"CHILD",strippedFlags)==1&&strippedFlags==2);
+  assert(CL_JKACgameGhoul2SurfaceNamed(stripped,"child_off",strippedFlags)==-1);
+ }
  // The lookup refuses a changed header and an unterminated record name.
  const auto &kept=*CL_JKACgameGhoul2Resolve(tree)->At(0);std::uint32_t defaults=0;
  fntech3::ghoul2::Model model;model.name="models/players/weighted/model.glm";
