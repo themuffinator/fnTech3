@@ -61,6 +61,9 @@ Release packages include them as web pages in their `manual` folder, built by
   how evidence is recorded.
 - [Compatibility ledger](fntech3/COMPATIBILITY.md) -- the unified goal, every
   profile's gate matrix, evidence levels and release sign-off.
+- [Roadmap](fntech3/ROADMAP.md) -- planned engine-wide engineering tracks,
+  including loading-time optimization and parallelization for high-resolution
+  PBR assets and complex maps.
 - [Engine package](fntech3/PACKAGES.md) -- `fntech3-pkg.fnz`, its per-profile
   namespaces, lookup rules and shipped sidecars.
 - [Releasing](fntech3/RELEASING.md) -- versioning, the changelog and draft
