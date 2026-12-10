@@ -271,12 +271,14 @@ NETCHAN_PROFILE_INLINE int Netchan_MessageLimit( netchanWireProfile_t profile ) 
 	case NETCHAN_WIRE_Q3_66:
 	case NETCHAN_WIRE_Q3_67:
 	case NETCHAN_WIRE_IOQ3:
-	case NETCHAN_WIRE_QL_RETAIL:
 	case NETCHAN_WIRE_STVEF_HM:
 	case NETCHAN_WIRE_IOEF:
 	case NETCHAN_WIRE_STVEF_SP: return 16384;
 	/* jk2mp.exe Netchan_Transmit 0x43296f bounds a message at 0x4000. */
 	case NETCHAN_WIRE_JK2_MP: return 16384;
+	/* Retail Quake Live sizes its gamestate, snapshot and netchan fragment
+	 * buffers at 0x8000 (quakelive_steam.exe 0x4d7505, 0x4d7858, 0x4e5b0d). */
+	case NETCHAN_WIRE_QL_RETAIL:
 	case NETCHAN_WIRE_RTCW_SP:
 	case NETCHAN_WIRE_RTCW_MP:
 	case NETCHAN_WIRE_WOLFET: return 32768;

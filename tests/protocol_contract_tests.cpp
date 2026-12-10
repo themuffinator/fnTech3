@@ -10,6 +10,10 @@ using namespace fnql::protocol;
 
 static_assert( Find( 91 ) == &QuakeLive );
 static_assert( Find( 68 ) == &LegacyQuake3 );
+// Retail Quake Live's 0x8000-byte message limit; legacy Q3 and ioq3 keep 16384.
+static_assert( QuakeLive.limits.messageBytes == 32768 );
+static_assert( LegacyQuake3.limits.messageBytes == 16384 );
+static_assert( Ioquake3.limits.messageBytes == 16384 );
 static_assert( Find( 66 ) == &Quake3_66 && Find( 67 ) == &Quake3_67 );
 static_assert( Find( 66, true ) == &Quake3_66 && Find( 67, true ) == &Quake3_67 );
 static_assert( TryForWireProfile( NETCHAN_WIRE_Q3_66 ) == &Quake3_66 );

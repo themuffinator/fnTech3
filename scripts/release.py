@@ -307,6 +307,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def display_path(path: Path) -> str:
+    """How an output file is named in the manifest and on stdout.
+
+    Repository-relative when the file is inside the repository. An
+    --output-dir outside it used to raise ValueError here, after the first
+    archive had already been built; such a file is named by its file name,
+    so a published manifest never carries a path from the build machine.
+    """
+    try:
+        return path.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return path.name
+
+
 def sha256sum(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -348,12 +362,15 @@ def copy_release_artifact_contents(source: Path, target: Path) -> list[str]:
     target.mkdir(parents=True, exist_ok=True)
     skipped: list[str] = []
 
-    for item in sorted(source.rglob("*")):
+    # Walk the resolved root so every entry shares its spelling. MSYS2's
+    # Python joins iterdir() results with "\\" but rglob() children with "/",
+    # so relative_to() against the unresolved root can fail for a real child.
+    for item in sorted(resolved_source.rglob("*")):
         if item.is_symlink():
             raise ValueError(f"Release artifact contains unsupported symbolic link: {item}")
         if not path_is_relative_to(item.resolve(), resolved_source):
             raise ValueError(f"Release artifact entry escapes source root: {item}")
-        relative = item.relative_to(source)
+        relative = item.relative_to(resolved_source)
         if should_skip_artifact_path(relative, is_dir=item.is_dir()):
             skipped.append(relative.as_posix())
             if item.is_dir():
@@ -1418,13 +1435,13 @@ def build_archives(args: argparse.Namespace) -> dict[str, object]:
                 "artifact_dir": artifact_dir.name,
                 "archive": archive_path.name,
                 "format": archive_suffix[1:],
-                "path": archive_path.relative_to(ROOT).as_posix(),
+                "path": display_path(archive_path),
                 "sha256": checksum,
                 "skipped_artifact_file_count": len(skipped_files),
                 "skipped_artifact_file_examples": skipped_files[:12],
             }
         )
-        print(archive_path.relative_to(ROOT).as_posix())
+        print(display_path(archive_path))
 
     glx_runtime_proof = resolve_glx_runtime_proof(
         args,

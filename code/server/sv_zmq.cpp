@@ -95,6 +95,8 @@ struct Api {
 struct RconPeer {
 	std::string identity;
 	bool requestDelimiter = false;
+	// value of Runtime::peerClock when this peer last sent a message
+	std::uint64_t lastSeen = 0;
 };
 
 struct Runtime {
@@ -104,6 +106,7 @@ struct Runtime {
 	void *rconSocket = nullptr;
 	void *statsSocket = nullptr;
 	std::vector<RconPeer> peers;
+	std::uint64_t peerClock = 0;
 	std::thread::id ownerThread;
 	bool broadcasting = false;
 	bool loadAttempted = false;
@@ -914,14 +917,32 @@ void Zmq_PumpRcon( void ) {
 		auto peer = FindPeer( identity );
 		if ( peer == runtime.peers.end() ) {
 			if ( runtime.peers.size() >= MAX_RCON_PEERS ) {
-				SendToPeer( identity, "RCON peer limit reached\n", requestDelimiter );
-				continue;
+				// A request-reply peer is never sent anything unprompted, so
+				// one that has gone away is never found out by a failed send
+				// and would hold its entry until the passwords change.  Every
+				// REQ socket has a fresh identity, so a tool that polls with
+				// short-lived connections would fill the table for good.
+				// Give the newcomer the entry of the request-reply peer that
+				// has been silent longest; streaming peers are left alone.
+				auto stalest = runtime.peers.end();
+				for ( auto candidate = runtime.peers.begin(); candidate != runtime.peers.end(); ++candidate ) {
+					if ( candidate->requestDelimiter &&
+						( stalest == runtime.peers.end() || candidate->lastSeen < stalest->lastSeen ) ) {
+						stalest = candidate;
+					}
+				}
+				if ( stalest == runtime.peers.end() ) {
+					SendToPeer( identity, "RCON peer limit reached\n", requestDelimiter );
+					continue;
+				}
+				runtime.peers.erase( stalest );
 			}
-			runtime.peers.push_back( { identity, requestDelimiter } );
+			runtime.peers.push_back( { identity, requestDelimiter, ++runtime.peerClock } );
 			SendToPeer( identity, "FnQL ZMQ RCON ready\n", requestDelimiter );
 			continue;
 		}
 		peer->requestDelimiter = requestDelimiter;
+		peer->lastSeen = ++runtime.peerClock;
 		Com_DPrintf( "ZMQ RCON command received from authenticated peer\n" );
 		std::array<char, MAX_STRING_CHARS> redirectBuffer{};
 		runtime.commandOutput.clear();
@@ -934,7 +955,11 @@ void Zmq_PumpRcon( void ) {
 			runtime.commandOutput = "\n";
 		}
 		if ( !SendToPeer( identity, runtime.commandOutput.c_str(), requestDelimiter ) ) {
-			runtime.peers.erase( FindPeer( identity ) );
+			// the command may itself have emptied the table
+			const auto failed = FindPeer( identity );
+			if ( failed != runtime.peers.end() ) {
+				runtime.peers.erase( failed );
+			}
 		}
 		ScrubString( runtime.commandOutput );
 		runtime.commandOutputTruncated = false;

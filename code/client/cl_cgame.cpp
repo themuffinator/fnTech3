@@ -34,6 +34,7 @@ extern "C" {
 #include "client_cvar_compat.hpp"
 #include "client_jk2_strings.hpp"
 #include "ql_font_bridge.hpp"
+#include "snapshot_history.hpp"
 #include "../compat/game_abi_adapter.h"
 #include "../compat/rtcw_module_abi.h"
 #include "../compat/rtcw_state_adapter.hpp"
@@ -371,7 +372,7 @@ static void CL_LiquidSnapshotCensus( clLiquidCensusVisit_t visit ) {
 	visit( cl.snap.ps.clientNum, ET_PLAYER, cl.snap.ps.eFlags, qtrue );
 	for ( i = 0; i < cl.snap.numEntities; i++ ) {
 		const entityState_t *state = &cl.parseEntities[
-			( static_cast<std::uint32_t>( cl.snap.parseEntitiesNum ) + i ) & ( MAX_PARSE_ENTITIES - 1 ) ];
+			fnql::snapshot::EntityIndex( cl.snap.parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 ) ];
 
 		visit( state->number, state->eType, state->eFlags, qfalse );
 	}
@@ -1185,7 +1186,7 @@ static const entityState_t *CL_FindEnemyHighlightPlayerState( const refEntity_t 
 	CL_GetEnemyHighlightMatchOrigin( ent, matchOrigin );
 
 	for ( i = 0; i < cl.snap.numEntities; i++ ) {
-		const entityState_t *state = &cl.parseEntities[ ( static_cast<std::uint32_t>( cl.snap.parseEntitiesNum ) + i ) & ( MAX_PARSE_ENTITIES - 1 ) ];
+		const entityState_t *state = &cl.parseEntities[ fnql::snapshot::EntityIndex( cl.snap.parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 ) ];
 		float distSq;
 
 		if ( state->eType != ET_PLAYER ) {
@@ -1587,29 +1588,21 @@ CL_GetSnapshot
 */
 // Snapshot numbers use the 31-bit network sequence space; entity history
 // counters use all 32 bits. Validate before any module-owned memory is written.
-static clSnapshot_t *CL_FindSnapshot( int snapshotNumber ) {
+static const clSnapshot_t *CL_FindSnapshot( int snapshotNumber ) {
 	if ( snapshotNumber < 0 ) return nullptr;
-	if ( fnql::net::IsNewerSequence( snapshotNumber, cl.snap.messageNum ) ) {
+	const auto result = fnql::snapshot::Lookup( snapshotNumber, cl.snap.messageNum,
+		cl.snapshots, cl.parseEntitiesNum, MAX_PARSE_ENTITIES );
+	if ( result.status == fnql::snapshot::LookupStatus::Future ) {
 		Com_Error( ERR_DROP, "CL_GetSnapshot: snapshotNumber (%i) is newer than current (%i)",
 			snapshotNumber, cl.snap.messageNum );
 		return nullptr;
 	}
-	if ( fnql::net::SequenceDistance( cl.snap.messageNum, snapshotNumber ) >= PACKET_BACKUP )
-		return nullptr;
-	clSnapshot_t *source = &cl.snapshots[snapshotNumber & PACKET_MASK];
-	const std::uint32_t entityAge = fnql::net::CounterDistance(
-		cl.parseEntitiesNum, source->parseEntitiesNum );
-	if ( !source->valid || source->messageNum != snapshotNumber ||
-		source->numEntities < 0 ||
-		entityAge >= MAX_PARSE_ENTITIES ||
-		static_cast<std::uint32_t>( source->numEntities ) > entityAge )
-		return nullptr;
-	return source;
+	return result.snapshot;
 }
 
 static qboolean CL_GetSnapshot( int snapshotNumber, snapshot_t *snapshot ) {
-	clSnapshot_t	*clSnap;
-	int				i, count;
+	const clSnapshot_t	*clSnap;
+	int					i, count;
 
 	if ( !snapshot ) return qfalse;
 	clSnap = CL_FindSnapshot( snapshotNumber );
@@ -1630,7 +1623,7 @@ static qboolean CL_GetSnapshot( int snapshotNumber, snapshot_t *snapshot ) {
 	snapshot->numEntities = count;
 	for ( i = 0 ; i < count ; i++ ) {
 		snapshot->entities[i] =
-			cl.parseEntities[ ( static_cast<std::uint32_t>( clSnap->parseEntitiesNum ) + i ) & (MAX_PARSE_ENTITIES-1) ];
+			cl.parseEntities[ fnql::snapshot::EntityIndex( clSnap->parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 ) ];
 	}
 
 	// FIXME: configstring changes and server commands!!!
@@ -1650,7 +1643,7 @@ legacy vmMain DLL destination.
 */
 static qboolean CL_GetQ3Snapshot( int snapshotNumber,
 	fntech3_q3_snapshot_t *snapshot ) {
-	clSnapshot_t *clSnap;
+	const clSnapshot_t *clSnap;
 	int count;
 
 	if ( !snapshot ) {
@@ -1676,7 +1669,7 @@ static qboolean CL_GetQ3Snapshot( int snapshotNumber,
 	snapshot->numEntities = count;
 	for ( int index = 0; index < count; ++index ) {
 		const entityState_t &source = cl.parseEntities[
-			( static_cast<std::uint32_t>( clSnap->parseEntitiesNum ) + index ) & ( MAX_PARSE_ENTITIES - 1 ) ];
+			fnql::snapshot::EntityIndex( clSnap->parseEntitiesNum, index, MAX_PARSE_ENTITIES - 1 ) ];
 		FnTech3_Q3EntityStateFromInternal( &snapshot->entities[index], &source );
 	}
 	snapshot->serverCommandSequence = clSnap->serverCommandNum;
@@ -1696,7 +1689,7 @@ static qboolean CL_GetWolfETSnapshot( int number, fntech3_wolfet_snapshot_t *des
 	if ( !fntech3::wolfet::state::FromInternal( source->ps, result.ps ) ) return qfalse;
 	result.numEntities = std::min( source->numEntities, (int)FNTECH3_WOLFET_MAX_ENTITIES_IN_SNAPSHOT );
 	for ( int i = 0; i < result.numEntities; ++i ) {
-		const auto index = ( static_cast<uint32_t>( source->parseEntitiesNum ) + i ) & ( MAX_PARSE_ENTITIES - 1 );
+		const auto index = fnql::snapshot::EntityIndex( source->parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 );
 		if ( !fntech3::wolfet::state::FromInternal( cl.parseEntities[index], result.entities[i] ) ) return qfalse;
 	}
 	// ET's own client leaves numServerCommands zero here as well; the reliable
@@ -1720,7 +1713,7 @@ static qboolean CL_GetRTCWSnapshot( int number, ExternalSnapshot *destination ) 
 	if ( !fntech3::rtcw::state::FromInternal( source->ps, result.ps ) ) return qfalse;
 	result.numEntities = std::min( source->numEntities, (int)FNTECH3_RTCW_MAX_ENTITIES_IN_SNAPSHOT );
 	for ( int i = 0; i < result.numEntities; ++i ) {
-		const auto index = ( static_cast<uint32_t>( source->parseEntitiesNum ) + i ) & ( MAX_PARSE_ENTITIES - 1 );
+		const auto index = fnql::snapshot::EntityIndex( source->parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 );
 		if ( !fntech3::rtcw::state::FromInternal( cl.parseEntities[index], result.entities[i] ) ) return qfalse;
 	}
 	// Retail does not fill numServerCommands; publish deterministic zero there.
@@ -1794,7 +1787,7 @@ static qboolean CL_GetRetailNativeSnapshot( int snapshotNumber, void *destinatio
 	snapshot.numEntities = entityCount;
 	for ( int i = 0; i < entityCount; ++i ) {
 		FnTech3_QLEntityStateFromInternal( &snapshot.entities[i], &cl.parseEntities[
-			( static_cast<std::uint32_t>( source.parseEntitiesNum ) + i ) & ( MAX_PARSE_ENTITIES - 1 ) ] );
+			fnql::snapshot::EntityIndex( source.parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 ) ] );
 	}
 	snapshot.serverCommandSequence = source.serverCommandNum;
 	return qtrue;
@@ -2883,7 +2876,17 @@ static intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		}
 		return 0;
 	case CG_CVAR_SET:
-		Cvar_SetSafe( VMA(1), VMA(2) );
+		// Retail Quake Live cgame import 7 is the engine's plain Cvar_Set
+		// (quakelive_steam.exe table 0x565958 slot 7 -> 0x4ea2a0 -> 0x4cd250),
+		// the same thunk as UI import 7, and retail cgame writes cvars it
+		// registered with 0x800 through it (cg_viewsize from sizeup/sizedown,
+		// cg_announcer). The QL native module therefore gets the UI write
+		// policy; legacy VM cgames and all other profiles keep Cvar_SetSafe.
+		if ( Com_GameIsQuakeLive() && cgvm->dllExports ) {
+			Cvar_SetFromUI( VMA(1), VMA(2) );
+		} else {
+			Cvar_SetSafe( VMA(1), VMA(2) );
+		}
 		return 0;
 	case CG_CVAR_VARIABLESTRINGBUFFER:
 		VM_CHECKBOUNDS( cgvm, args[2], args[3] );
@@ -3549,11 +3552,16 @@ static uint64_t QL_CG_PackFloatBits64( float lo, float hi ) {
 static void QDECL QL_CG_trap_Cvar_RegisterRange( vmCvar_t *vmCvar, const char *varName,
 		const char *defaultValue, const char *minimumValue, const char *maximumValue, int flags ) {
 	cvar_t *cv = Cvar_Get( varName, defaultValue, flags );
-	if ( cv ) {
+	if ( cv && cv != com_maxfps ) {
 		// Retail bounds are numeric clamps, not an integer type declaration. A
 		// large part of cgame uses integral-looking endpoints for float defaults
 		// such as 0.75; treating those as integers destroys retail settings.
-		Cvar_CheckRange( cv, minimumValue, maximumValue, CV_FLOAT );
+		// Retail also keeps strings with trailing text ("250x"), so these use
+		// the retail validator rather than CV_FLOAT.
+		// Deliberate superset: com_maxfps keeps the engine's [0, 1000] range
+		// (common.c) instead of cgame's [30, 250] registration, while "250x"
+		// keeps its retail meaning under CV_RETAIL_BOUNDED.
+		Cvar_CheckRange( cv, minimumValue, maximumValue, CV_RETAIL_BOUNDED );
 	}
 
 	// Clamp before filling the module's copy, as retail does, so cgame starts
@@ -3562,7 +3570,8 @@ static void QDECL QL_CG_trap_Cvar_RegisterRange( vmCvar_t *vmCvar, const char *v
 }
 
 static void QDECL QL_CG_trap_Cvar_SetValue( const char *varName, float value ) {
-	Cvar_SetValueSafe( varName, value );
+	// Native-only import 8; same write policy as import 7 above.
+	Cvar_SetValueFromUI( varName, value );
 }
 
 static float QDECL QL_CG_trap_Cvar_VariableValue( const char *varName ) {
@@ -3801,14 +3810,14 @@ static bool CL_ValidateRetailCGameImportTable( void ) {
 		const bool expectedNull = CL_IsExpectedRetailCGameNullImport( slot );
 
 		if ( isNull != expectedNull ) {
-			Com_Printf( "CL_InitCGameImports: retail cgame import slot %i is %s; expected %s\\n",
+			Com_Printf( "CL_InitCGameImports: retail cgame import slot %i is %s; expected %s\n",
 				slot, isNull ? "null" : "callable", expectedNull ? "null" : "callable" );
 			return false;
 		}
 
 		if ( !isNull && CL_IsExpectedRetailCGameReservedFallbackImport( slot ) &&
 			ql_cgame_imports[slot] != (ql_import_f)QL_CG_trap_RetailReservedImport ) {
-			Com_Printf( "CL_InitCGameImports: retail cgame reserved import slot %i has no fallback\\n", slot );
+			Com_Printf( "CL_InitCGameImports: retail cgame reserved import slot %i has no fallback\n", slot );
 			return false;
 		}
 	}
@@ -4018,7 +4027,7 @@ static vm_t *CL_LoadCGameVM( vmInterpret_t interpret ) {
 	}
 
 	if ( !CL_InitCGameImports() ) {
-		Com_Printf( S_COLOR_RED "Native cgame import table validation failed.\\n" );
+		Com_Printf( S_COLOR_RED "Native cgame import table validation failed.\n" );
 		return nullptr;
 	}
 

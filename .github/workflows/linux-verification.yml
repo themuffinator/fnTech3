@@ -3,6 +3,28 @@ name: Linux verification
 permissions:
   contents: read
 
+env:
+  FNQL_APT_DNS_FALLBACK: |
+    hosts="archive.ubuntu.com security.ubuntu.com"
+    if [ -f /etc/apt/apt-mirrors.txt ]; then hosts="$hosts azure.archive.ubuntu.com"; fi
+    missing=""
+    for host in $hosts; do
+      getent hosts "$host" >/dev/null || missing="$missing $host"
+    done
+    if [ -z "$missing" ]; then
+      echo "Runner DNS resolves the apt mirrors."
+      exit 0
+    fi
+    echo "::warning::Runner DNS cannot resolve$missing; switching this job to public resolvers."
+    sudo=""
+    if [ "$(id -u)" -ne 0 ]; then sudo=sudo; fi
+    if [ -L /etc/resolv.conf ]; then $sudo rm -f /etc/resolv.conf; fi
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 9.9.9.9\noptions timeout:2 attempts:3\n' | $sudo tee /etc/resolv.conf >/dev/null
+    for host in $missing; do
+      getent hosts "$host" >/dev/null || { echo "::error::$host still does not resolve"; exit 1; }
+    done
+    echo "Public resolvers resolve the apt mirrors."
+
 on:
   push:
     branches:
@@ -34,10 +56,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Ensure apt mirrors resolve
+        run: printf '%s\n' "$FNQL_APT_DNS_FALLBACK" | sh -e
+
       - name: Install i686 compiler support
         run: |
           sudo dpkg --add-architecture i386
-          sudo apt-get -qq update
+          sudo apt-get -qq -o Acquire::Retries=3 update
           sudo apt-get install -y file gcc-multilib g++-multilib make python3 zlib1g-dev:i386
 
       - name: Build retail-width Linux dedicated server
@@ -72,10 +97,13 @@ jobs:
       - name: Install pinned Meson
         run: python -m pip install meson==1.9.1
 
+      - name: Ensure apt mirrors resolve
+        run: printf '%s\n' "$FNQL_APT_DNS_FALLBACK" | sh -e
+
       - name: Install i686 Meson build dependencies
         run: |
           sudo dpkg --add-architecture i386
-          sudo apt-get -qq update
+          sudo apt-get -qq -o Acquire::Retries=3 update
           sudo apt-get install -y \
             file \
             gcc-multilib \

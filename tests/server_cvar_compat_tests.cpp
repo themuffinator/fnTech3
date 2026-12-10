@@ -90,6 +90,31 @@ void TestSteamTags()
 	CHECK( BuildSteamGameTags( inputs, 512 ) == "ffa,quadhog" );
 	CHECK( BuildSteamGameTags( inputs, 8 ) == "ffa,qua" );
 	CHECK( BuildSteamGameTags( inputs, 1 ).empty() );
+
+	// Retail appends the active factory's tags after sv_tags.
+	inputs = {};
+	inputs.gametype = 4;
+	inputs.retailTags = "ranked";
+	inputs.factoryTags = "pql, turbo";
+	CHECK( BuildSteamGameTags( inputs, 512 ) == "clanarena,ranked,pql,turbo" );
+	inputs.retailTags = {};
+	CHECK( BuildSteamGameTags( inputs, 512 ) == "clanarena,pql,turbo" );
+}
+
+void TestSteamIdentity()
+{
+	using fnql::server::cvars::SteamGameDescription;
+
+	CHECK( std::string_view( fnql::server::cvars::kRetailSteamServerVersion ) == "1069" );
+	CHECK( std::string_view( fnql::server::cvars::kRetailSteamServerProduct ) == "Quake Live" );
+	CHECK( SteamGameDescription( 0 ) == "Free For All" );
+	CHECK( SteamGameDescription( 1 ) == "Duel" );
+	CHECK( SteamGameDescription( 4 ) == "Clan Arena" );
+	CHECK( SteamGameDescription( 5 ) == "Capture the Flag" );
+	CHECK( SteamGameDescription( 11 ) == "Attack and Defend" );
+	CHECK( SteamGameDescription( 12 ) == "Red Rover" );
+	CHECK( SteamGameDescription( 13 ) == "Unknown Gametype" );
+	CHECK( SteamGameDescription( -1 ) == "Unknown Gametype" );
 }
 
 } // namespace
@@ -100,5 +125,6 @@ int main()
 	TestInactivityTimer();
 	TestEntityPaths();
 	TestSteamTags();
+	TestSteamIdentity();
 	return failures == 0 ? 0 : 1;
 }

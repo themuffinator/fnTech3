@@ -455,7 +455,11 @@ static qboolean R_LoadMD3( model_t *mod, int lod, void *buffer, int fileSize, co
 
 	size = LittleLong( pinmodel->ofsEnd );
 
-	if ( size > fileSize ) {
+	// ofsEnd sizes the copy below and every later offset is tested against
+	// it, so it has to cover at least the header that is about to be read
+	// out of that copy (a negative value would also run the allocator
+	// backwards)
+	if ( size < (int)sizeof( md3Header_t ) || size > fileSize ) {
 		ri.Printf( PRINT_WARNING, "%s: %s has corrupted header\n", __func__, mod_name );
 		return qfalse;
 	}
@@ -489,6 +493,19 @@ static qboolean R_LoadMD3( model_t *mod, int lod, void *buffer, int fileSize, co
 		return qfalse;
 	}
 	if ( (unsigned)( hdr->numFrames | hdr->numTags | hdr->numSkins ) > (1 << 20) ) {
+		ri.Printf( PRINT_WARNING, "%s: %s has corrupted header\n", __func__, mod_name );
+		return qfalse;
+	}
+
+	// The frame and tag blocks are byte-swapped in place inside the copy of
+	// "size" bytes made above, so they are held to that copy, not to the
+	// file.  Offsets are tested for sign and the extents are formed in 64
+	// bits: the mixed int/size_t sums below wrap, and a negative ofsTags
+	// chosen to cancel the tag extent used to pass them and send the tag
+	// loop writing in front of the model.
+	if ( hdr->ofsFrames < 0 || hdr->ofsTags < 0 || hdr->ofsSurfaces < 0 || hdr->numSurfaces < 0
+		|| (int64_t)hdr->ofsFrames + (int64_t)hdr->numFrames * (int64_t)sizeof( md3Frame_t ) > size
+		|| (int64_t)hdr->ofsTags + (int64_t)hdr->numTags * hdr->numFrames * (int64_t)sizeof( md3Tag_t ) > size ) {
 		ri.Printf( PRINT_WARNING, "%s: %s has corrupted header\n", __func__, mod_name );
 		return qfalse;
 	}

@@ -282,6 +282,54 @@ class ClientCvarCompatibilitySourceTests(unittest.TestCase):
             adapter,
         )
 
+    def test_retail_bounded_cvars_use_retail_validation(self) -> None:
+        # Retail keeps a bounded cvar string whose atof prefix is in range
+        # ("250x") and computes its integer with the strstr("0x") helper, so
+        # com_maxfps "250x" lifts the frame cap. CV_FLOAT / CV_INTEGER reset
+        # such strings to the default. Non-QL profiles keep CV_INTEGER and atoi.
+        common = read("code/qcommon/common.c")
+        cvar = read("code/qcommon/cvar.c")
+        self.assertIn(
+            'Cvar_CheckRange( com_maxfps, "0", "1000",\n'
+            "\t\tCom_GameIsQuakeLive() ? CV_RETAIL_BOUNDED : CV_INTEGER );",
+            common.replace("\r\n", "\n"),
+        )
+        self.assertIn(
+            "Cvar_CheckRange( cv, minimumValue, maximumValue, CV_RETAIL_BOUNDED );",
+            self.cgame,
+        )
+        self.assertIn(
+            "Cvar_CheckRange( cv, minimumValue, maximumValue, CV_RETAIL_BOUNDED );",
+            cvar,
+        )
+        self.assertIn("Cvar_RetailBoundsCheck( value, var->mins, var->maxs )", cvar)
+        self.assertIn("return Cvar_ParseIntegerRetail( s );", cvar)
+        self.assertIn("var->integer = Cvar_IntegerValue( var, var->string );", cvar)
+        # The engine-safe integer parse stays the default for other QL cvars.
+        self.assertIn("return Cvar_ParseQLInteger( s );", cvar)
+
+    def test_frame_cap_keeps_engine_range_under_cgame_bounds(self) -> None:
+        # Retail's cgame registers com_maxfps as [30, 250]. fnTech3 keeps the
+        # engine's [0, 1000] range instead, so a cap set in game is not cut to
+        # 250 while one set before the cgame loaded survives. Every other
+        # cgame-bounded cvar still takes the retail bound, and Cvar_Register
+        # runs after Cvar_CheckRange so cgame starts from the bounded value.
+        cgame = self.cgame.replace("\r\n", "\n")
+        start = cgame.index("static void QDECL QL_CG_trap_Cvar_RegisterRange(")
+        body = cgame[start : cgame.index("\n}\n", start)]
+        exemption = body.index("if ( cv && cv != com_maxfps ) {")
+        check = body.index(
+            "Cvar_CheckRange( cv, minimumValue, maximumValue, CV_RETAIL_BOUNDED );"
+        )
+        reg = body.index("Cvar_Register( vmCvar, varName, defaultValue, flags,")
+        self.assertLess(exemption, check)
+        self.assertLess(check, reg)
+        settings = read("code/client/webui/fnql-settings.js")
+        self.assertIn(
+            "{ name: 'com_maxfps', title: 'Frame Rate Limit', type: 'range', min: 0, max: 1000,",
+            settings,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

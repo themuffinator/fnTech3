@@ -1395,6 +1395,12 @@ static void RoQInterrupt()
 		switch(cinTable[currentHandle].roq_id)
 		{
 			case	ROQ_QUAD_VQ:
+				if ( cinTable[currentHandle].numQuads < 0 ) {
+					// no ROQ_QUAD_INFO yet: there is no frame size, cell table
+					// or decoder to run this chunk through
+					RoQReject( "video chunk before quad info" );
+					return;
+				}
 				movie.normalBuffer0 = movie.t[movie.numQuads & 1];
 				RoQPrepMcomp( movie.roqF0, movie.roqF1 );
 				if ( !RoQValidateVQ( cin.qStatus[movie.numQuads & 1], framedata, movie.RoQFrameSize ) ) {

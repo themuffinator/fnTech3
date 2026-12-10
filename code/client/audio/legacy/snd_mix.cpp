@@ -709,7 +709,7 @@ extern "C" void S_PaintChannels( int endtime ) {
 
 	// An offscreen window (a private probe desktop) still mixes, into the
 	// secondary buffer, so its output stays silent without changing the mix.
-	if ( gw_offscreen || (!gw_active && !gw_minimized && s_muteWhenUnfocused->integer) || (gw_minimized && s_muteWhenMinimized->integer) ) {
+	if ( gw_offscreen || S_MutedByWindowState() ) {
 		buffer = dma_buffer2;
 		if ( !muted ) {
 			// switching to muted, clear hardware buffer

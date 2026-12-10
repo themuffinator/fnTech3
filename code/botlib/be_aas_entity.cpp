@@ -45,6 +45,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_interface.h"
 #include "be_aas_def.h"
 
+#include <cstddef>
+
+static_assert( offsetof( bot_entitystate_t, nextthink ) == BOT_Q3_ENTITYSTATE_SIZE,
+	"bot_entitystate_t Quake III prefix" );
+static_assert( sizeof( bot_entitystate_t ) == BOT_QL_ENTITYSTATE_SIZE, "bot_entitystate_t Quake Live size" );
+static_assert( offsetof( aas_entityinfo_t, nextthink ) == BOT_Q3_ENTITYINFO_SIZE,
+	"aas_entityinfo_t Quake III prefix" );
+static_assert( sizeof( aas_entityinfo_t ) == BOT_QL_ENTITYINFO_SIZE, "aas_entityinfo_t Quake Live size" );
+
 // Each shared entity retains the owner of its links when world selection changes.
 static void AAS_UnlinkEntityAreas(aas_entity_t *entity)
 {
@@ -120,6 +129,21 @@ int AAS_UpdateEntity(int entnum, bot_entitystate_t *state)
 	info.weapon = state->weapon;
 	info.legsAnim = state->legsAnim;
 	info.torsoAnim = state->torsoAnim;
+	// the Quake Live extension is copied through unchanged (retail engine
+	// 0x00484f28-0x00484fa0); a Quake III-layout caller's state arrives with
+	// it zeroed (sv_game.cpp, rtcw_bot_entity.hpp, wolfet_bot_actions.hpp)
+	info.nextthink = state->nextthink;
+	info.itemQuantity = state->itemQuantity;
+	info.itemType = state->itemType;
+	info.itemTag = state->itemTag;
+	info.health = state->health;
+	info.maxHealth = state->maxHealth;
+	for (int w = 0; w < 16; ++w)
+	{
+		info.ammoFull[w] = state->ammoFull[w];
+	}
+	info.trainingClear = state->trainingClear;
+	info.carriesFlag = state->carriesFlag;
 	//number of the entity
 	info.number = entnum;
 	//updated so set valid flag

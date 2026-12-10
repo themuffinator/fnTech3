@@ -41,8 +41,13 @@ namespace {
 constexpr uint32_t kQuakeLiveAppId = 282440u;
 
 #if defined(_WIN32)
+#if defined(_WIN64)
+constexpr const char *kDefaultProviderName = "fnql_steam64.dll";
+constexpr const char *kSteamApiName = "steam_api64.dll";
+#else
 constexpr const char *kDefaultProviderName = "fnql_steam.dll";
 constexpr const char *kSteamApiName = "steam_api.dll";
+#endif
 using LibraryHandle = HMODULE;
 #elif defined(__APPLE__)
 constexpr const char *kDefaultProviderName = "libfnql_steam.dylib";
@@ -53,6 +58,11 @@ constexpr const char *kDefaultProviderName = "libfnql_steam.so";
 constexpr const char *kSteamApiName = "libsteam_api.so";
 using LibraryHandle = void *;
 #endif
+
+/* Environment switch read by FnQL-Steam 0.3.3 and later: "0" stops the
+ * provider repairing Steam's stale HKCU ActiveProcess\pid and leaves it to
+ * report the problem.  Older providers ignore it. */
+constexpr const char *kActiveProcessRepairVariable = "FNQL_STEAM_REPAIR_ACTIVE_PROCESS";
 
 struct SteamState {
 	struct EventObserver {
@@ -459,8 +469,15 @@ bool Utf8ToWide(const char *source, wchar_t *target, size_t capacity) {
 	if (!source || !target || capacity == 0) {
 		return false;
 	}
-	const int converted = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+	int converted = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
 		source, -1, target, static_cast<int>(capacity));
+	if (converted <= 0) {
+		// Some engine paths arrive from ANSI Win32 calls in the active code
+		// page rather than UTF-8; fall back so non-ASCII install directories
+		// can still load the provider.
+		converted = MultiByteToWideChar(CP_ACP, 0,
+			source, -1, target, static_cast<int>(capacity));
+	}
 	if (converted <= 0) {
 		target[0] = L'\0';
 		return false;
@@ -925,6 +942,21 @@ void FNQL_Steam_Init(uint32_t roles) {
 		CVAR_ARCHIVE | CVAR_INIT);
 	Cvar_SetDescription(loginPrompt, "Offer a proceed/retry/quit notification at "
 		"startup when Steam has no signed-in account; zero continues silently.");
+	cvar_t *repairActiveProcess = Cvar_Get("com_steamRepairActiveProcess", "1",
+		CVAR_ARCHIVE_ND | CVAR_INIT);
+	Cvar_SetDescription(repairActiveProcess, "Let the Steam provider correct Steam's "
+		"stale legacy ActiveProcess registration on Windows so the retail Steam API "
+		"can find a running Steam client; zero only reports it.");
+	/* The provider reads this switch from the environment, which keeps the
+	 * provider ABI unchanged.  Only an explicit zero is forwarded, so a value
+	 * the user exported before launch still applies at the default. */
+	if (repairActiveProcess->integer == 0) {
+#if defined(_WIN32)
+		SetEnvironmentVariableA(kActiveProcessRepairVariable, "0");
+#else
+		setenv(kActiveProcessRepairVariable, "0", 1);
+#endif
+	}
 	Cvar_Get("com_steamProviderStatus", "disabled", CVAR_ROM);
 	Cvar_Get("com_steamProviderName", "none", CVAR_ROM);
 	Cvar_Get("com_steamProviderVersion", "none", CVAR_ROM);

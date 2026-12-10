@@ -545,6 +545,13 @@ void SV_ChangeMaxClients( void ) {
 		}
 		if ( oldClients[slot.index].state >= CS_CONNECTED ) {
 			slot.client = oldClients[slot.index];
+			// An empty transmit queue's tail points at the head field inside
+			// the client itself, so the copied pointer still aims into the
+			// array that was just freed.  A non-empty queue's tail lives in
+			// its last heap buffer and stays valid.
+			if ( !slot.client.netchan_start_queue ) {
+				slot.client.netchan_end_queue = &slot.client.netchan_start_queue;
+			}
 		}
 	}
 }
@@ -1735,6 +1742,12 @@ static void SV_FinalMessage( const char *message ) {
 					if ( Com_GameIsSTVEF() ) {
 						SV_SendServerCommand( &client, "print \"%s%s\"", message, lineEnd );
 						SV_SendServerCommand( &client, "%s", Com_GameIsSTVEFMP() ? "disconnect server shut down" : "disconnect" );
+					} else if ( client.netchan.wireProfile == NETCHAN_WIRE_QL_RETAIL ) {
+						// Retail's final message is the print and then a bare
+						// disconnect (quakelive_steam.exe 0x4e3f15); with a
+						// reason the retail client words its notice differently.
+						SV_SendServerCommand( &client, "print \"%s\"", message );
+						SV_SendServerCommand( &client, "disconnect" );
 					} else {
 						SV_SendServerCommand( &client, "print \"%s\n\"\n", message );
 						SV_SendServerCommand( &client, "disconnect \"%s\"", message );
@@ -1776,6 +1789,7 @@ void SV_Shutdown( const char *finalmsg ) {
 	}
 
 	SV_RemoveOperatorCommands();
+	SV_ClearPendingAdminCommands();
 	SV_MasterShutdown();
 	SV_MOHAAGameSpyStop();
 	if ( Com_GameIsQuakeLive() ) {

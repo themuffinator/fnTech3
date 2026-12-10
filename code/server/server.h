@@ -211,6 +211,8 @@ typedef struct client_s {
 	char			name[MAX_NAME_LENGTH];			// extracted from userinfo, high bits masked
 	char			platformSteamId[SV_PLATFORM_STEAM_ID_SIZE];	// server-owned QL SteamID
 	uint64_t		platformSteamIdValue;				// parsed provider identity
+	qboolean		platformSteamIdFromConnection;		// platformSteamIdValue came from the connect ticket or the local provider, not userinfo
+	uint64_t		gameAnonymousSteamId;				// this connection's own anonymous id for the game (game_identity.hpp), 0 if it has a connection identity
 	qboolean		platformAuthSession;				// connection identity has passed the server auth gate
 	qboolean		platformAuthTicketSession;			// provider BeginAuthSession succeeded; EndAuthSession is required
 	qboolean		platformAuthValidated;			// provider delivered a successful auth result
@@ -535,6 +537,7 @@ void SV_MapPoolReload_f( void );
 void SV_StartRandomMap_f( void );
 qboolean SV_FactoryExists( const char *factoryName );
 qboolean SV_FactoryHasActive( void );
+void SV_FactoryActiveTags( char *buffer, int bufferSize );
 qboolean SV_FactoryPrepareMap( const char *mapName, const char *factoryName,
 	qboolean factoryArgumentPresent, qboolean developerMap );
 void SV_FactoryPrintMapUsage( const char *commandName );
@@ -556,6 +559,8 @@ void SV_InitChallenger( void );
 void SV_DirectConnect( const netadr_t *from );
 void SV_PrintClientStateChange( const client_t *cl, clientState_t newState );
 
+void SV_ExecutePendingAdminCommands( void );
+void SV_ClearPendingAdminCommands( void );
 void SV_ExecuteClientMessage( client_t *cl, msg_t *msg );
 void SV_UserinfoChanged( client_t *cl, qboolean updateUserinfo, qboolean runFilter );
 
@@ -714,6 +719,7 @@ void		SV_RefreshPlatformServiceCvars( void );
 void		SV_RegisterSteamEventSink( void );
 void		SV_PublishWorkshopReferences( void );
 void		SV_SteamGameServerStart( const char *mapName );
+void		SV_SteamPublishServerInfo( void );
 void		SV_SteamGameServerStop( void );
 void		SV_SteamP2PFrame( void );
 void		SV_SteamP2PCloseClient( uint64_t steamId );
@@ -722,6 +728,8 @@ void		SV_GameRefreshRankingsPolicyCvars( void );
 void		SV_ShutdownGameProgs ( void );
 void		SV_RestartGameProgs( void );
 qboolean	SV_ClientSteamId( int clientNum, unsigned int *steamIdLow, unsigned int *steamIdHigh );
+void		SV_AssignClientGameIdentity( client_t *client );	// once per connection, before GAME_CLIENT_CONNECT
+uint64_t	SV_ClientGameSteamId( int clientNum );				// the SteamID the game module sees (import slot 200)
 qboolean	SV_VerifyClientSteamAuth( int clientNum );
 void		SV_SteamStats_AddFieldValue( int clientNum, int statIndex, int delta );
 void		SV_SteamStats_UnlockAchievement( int clientNum, int achievementId );
@@ -732,6 +740,12 @@ void		SV_SteamStats_ProcessEvent( unsigned int steamIdLow, unsigned int steamIdH
 void		SV_FlushAllSteamStats( void );
 void		SV_HandleSteamProviderEvent( unsigned int type, int result,
 				uint64_t subjectId );
+// Retail Quake Live qagame query exports (native structured ABI only). Each
+// answers its documented neutral value when the loaded module lacks the slot.
+qboolean	SV_GameQueryExportsAvailable( void );
+qboolean	SV_GameCanClientSeeClient( int viewerClientNum, int targetClientNum );
+qboolean	SV_GameSuppressesThawProgressEvent( int viewerClientNum, int entityNum );
+qboolean	SV_GameIsObjectiveEntity( int entityNum );
 qboolean	SV_GameShouldSuppressVoiceToClient( int senderClientNum, int recipientClientNum );
 qboolean	SV_GameIsClientAdmin( int clientNum );
 qboolean	SV_GameAreEnemyClients( int clientNumA, int clientNumB );

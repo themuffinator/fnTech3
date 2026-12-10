@@ -161,7 +161,7 @@ typedef char fnql_pointer_width_must_be_32_bits[( sizeof( void * ) == 4 ) ? 1 : 
 #endif // __arm64__
 
 #if defined (__PPC64__)
-#if defined (__LITTLE_ENDIAN__) || defined (__LITTLE_ENDIAN)
+#if defined (__LITTLE_ENDIAN__) || ( defined (__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ )
 #define ARCH_STRING "ppc64le"
 #define Q3_LITTLE_ENDIAN
 #else
@@ -266,6 +266,14 @@ typedef char fnql_pointer_width_must_be_32_bits[( sizeof( void * ) == 4 ) ? 1 : 
 #if defined( Q3_BIG_ENDIAN ) && defined( Q3_LITTLE_ENDIAN )
 
 #error "Endianness defined as both big and little"
+
+#elif defined( __BYTE_ORDER__ ) && defined( Q3_BIG_ENDIAN ) && ( __BYTE_ORDER__ != __ORDER_BIG_ENDIAN__ )
+
+#error "Q3_BIG_ENDIAN on a compiler target that is not big endian"
+
+#elif defined( __BYTE_ORDER__ ) && defined( Q3_LITTLE_ENDIAN ) && ( __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__ ) && !defined( Q3_VM )
+
+#error "Q3_LITTLE_ENDIAN on a compiler target that is not little endian"
 
 #elif defined( Q3_BIG_ENDIAN )
 

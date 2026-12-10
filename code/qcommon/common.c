@@ -164,6 +164,9 @@ static char com_errorMessage[ MAXPRINTMSG ];
 
 static void Com_Shutdown( void );
 static void Com_WriteConfig_f( void );
+#ifndef DEDICATED
+static void Com_WriteClientConfig_f( void );
+#endif
 void CIN_CloseAllVideos( void );
 void Zmq_BroadcastRconOutput( const char *message );
 void Zmq_ShutdownRuntime( void );
@@ -259,7 +262,10 @@ void FORMAT_PRINTF(1, 2) QDECL Com_Printf( const char *fmt, ... ) {
 
 			mode = com_logfile->integer - 1;
 
-			if ( mode & 2 )
+			// Retail `appendlogfile 1` reopens qconsole.log for append instead of
+			// truncating it (quakelive_steam.exe 0x4c99af); logfile 3 and 4
+			// select the same thing.
+			if ( ( mode & 2 ) || Cvar_VariableIntegerValue( "appendlogfile" ) )
 				logfile = FS_FOpenFileAppend( logName );
 			else
 				logfile = FS_FOpenFileWrite( logName );
@@ -338,7 +344,7 @@ void NORETURN FORMAT_PRINTF(2, 3) QDECL Com_Error( errorParm_t code, const char 
 
 #if defined(_WIN32) && defined(_DEBUG)
 	if ( code != ERR_DISCONNECT && code != ERR_NEED_CD && code != ERR_ENDGAME ) {
-		if ( !com_noErrorInterrupt->integer ) {
+		if ( !Com_IsWindowless() && com_noErrorInterrupt && !com_noErrorInterrupt->integer ) {
 			ShowWindow( g_wv.hWnd, SW_MINIMIZE );
 			DebugBreak();
 		}
@@ -674,6 +680,21 @@ char cl_title[ MAX_CVAR_VALUE_STRING ] = CLIENT_WINDOW_TITLE;
 static qboolean com_customClientTitle;
 static qboolean com_customConsoleTitle;
 
+// Fixed before any platform UI is created; configs and runtime commands must
+// not turn an unattended process into an interactive client later.
+// 0: interactive; 1: headless dedicated (no client); 2: windowless client,
+// which renders and runs the game but never shows a window or prompt, for
+// unattended captures and gates.
+static int com_headless;
+
+qboolean Com_IsHeadless( void ) {
+	return com_headless == 1 ? qtrue : qfalse;
+}
+
+qboolean Com_IsWindowless( void ) {
+	return com_headless != 0 ? qtrue : qfalse;
+}
+
 /*
 ===================
 Com_EarlyParseCmdLine
@@ -685,12 +706,33 @@ qboolean Com_EarlyParseCmdLine( char *commandLine, char *con_title, int title_si
 {
 	int		flags = 0;
 	int		i;
+	int		headless = -1;
+#ifdef DEDICATED
+	int		dedicated = 1;
+#else
+	int		dedicated = 0;
+#endif
 
 	*con_title = '\0';
 	Com_ParseCommandLine( commandLine );
 
 	for ( i = 0 ; i < com_numConsoleLines ; i++ ) {
 		Cmd_TokenizeString( com_consoleLines[i] );
+		// Match Com_StartupVariable: only +set takes effect before startup.
+		if ( !Q_stricmp( Cmd_Argv(0), "set" ) && Cmd_Argc() >= 3 ) {
+			if ( !Q_stricmp( Cmd_Argv(1), "dedicated" ) ) {
+#ifndef DEDICATED
+				dedicated = atoi( Cmd_Argv(2) ) > 0;
+#endif
+			} else if ( !Q_stricmp( Cmd_Argv(1), "com_headless" ) ) {
+				const int level = atoi( Cmd_Argv(2) );
+				headless = level == 2 ? 2 : level != 0 ? 1 : 0;
+				// Consume this platform option so later +set passes cannot
+				// change the registered, read-only effective value.
+				com_consoleLines[i][0] = '\0';
+				continue;
+			}
+		}
 		if ( !Q_stricmpn( Cmd_Argv(0), "set", 3 ) && !Q_stricmp( Cmd_Argv(1), "cl_title" ) ) {
 			com_consoleLines[i][0] = '\0';
 			Q_strncpyz( cl_title, Cmd_ArgsFrom( 2 ), sizeof(cl_title) );
@@ -739,6 +781,27 @@ qboolean Com_EarlyParseCmdLine( char *commandLine, char *con_title, int title_si
 			continue;
 		}
 	}
+
+	if ( headless < 0 ) {
+		// Automation (test runners, gates, agents) can make every launch
+		// unattended without editing each command line; an explicit
+		// +set com_headless still wins.
+		const char *policy = getenv( "FNTECH3_HEADLESS" );
+		if ( !policy || !policy[0] ) {
+			policy = getenv( "FNQL_HEADLESS" );
+		}
+		if ( policy && policy[0] >= '0' && policy[0] <= '9' ) {
+			const int level = atoi( policy );
+			headless = level == 2 ? 2 : level != 0 ? 1 : 0;
+		}
+	}
+	if ( headless < 0 ) {
+		headless = dedicated ? 1 : 0;
+	} else if ( headless == 2 && dedicated ) {
+		// A dedicated launch has no client to keep windowless.
+		headless = 1;
+	}
+	com_headless = headless;
 
 	com_customConsoleTitle = con_title[0] ? qtrue : qfalse;
 	return (flags == 3) ? qtrue : qfalse ;
@@ -3488,11 +3551,12 @@ static void Com_ExecuteCfg( void )
 		return;
 	}
 
-	// Retail QL stores the managed client config at the active Steam profile
-	// root. Existing FnQ3/FnQL q3config.cfg files remain a one-way migration
-	// fallback when no qzconfig.cfg exists yet.
+	// fnTech3 keeps the managed QL client config at the active Steam profile
+	// root. Until it has written one, retail's copy in <profile>/baseq3 is
+	// imported (FS_ResolveProfileConfig); existing q3config.cfg files remain
+	// the last one-way migration fallback when neither qzconfig.cfg exists.
 	if ( !Com_SafeMode() ) {
-		const qboolean legacyConfig = !FS_ProfileFileExists( QL_CONFIG_HARDWARE_FILE );
+		const qboolean legacyConfig = !FS_ProfileConfigExists( QL_CONFIG_HARDWARE_FILE );
 		if ( !legacyConfig ) {
 			Cbuf_ExecuteText( EXEC_NOW, "execq " QL_CONFIG_HARDWARE_FILE "\n" );
 		} else {
@@ -4521,6 +4585,7 @@ void Com_Init( char *commandLine ) {
 
 	Com_InitSmallZoneMemory();
 	Cvar_Init();
+	Cvar_Get( "com_headless", va( "%i", com_headless ), CVAR_ROM );
 
 #if defined(_WIN32) && defined(_DEBUG)
 	com_noErrorInterrupt = Cvar_Get( "com_noErrorInterrupt", "0", 0 );
@@ -4595,6 +4660,8 @@ void Com_Init( char *commandLine ) {
 	FS_InitFilesystem();
 
 	com_logfile = Cvar_Get( "logfile", "0", CVAR_TEMP | CVAR_NORESTART );
+	Cvar_SetDescription( Cvar_Get( "appendlogfile", "0", CVAR_TEMP ),
+		"Quake Live switch: append to qconsole.log instead of overwriting it." );
 	Cvar_CheckRange( com_logfile, "0", "4", CV_INTEGER );
 	Cvar_SetDescription( com_logfile, "System console logging:\n"
 		" 0 - disabled\n"
@@ -4619,6 +4686,13 @@ void Com_Init( char *commandLine ) {
 	Cvar_CheckRange( com_dedicated, "0", "2", CV_INTEGER );
 #endif
 	Cvar_SetDescription( com_dedicated, "Enables dedicated server mode.\n 0: Listen server\n 1: Unlisted dedicated server \n 2: Listed dedicated server" );
+	if ( com_headless == 1 ) {
+		if ( !com_dedicated->integer ) {
+			Cvar_Set( "dedicated", "1" );
+		}
+		com_dedicated->flags &= ~CVAR_LATCH;
+		com_dedicated->flags |= CVAR_INIT;
+	}
 	// allocate the stack based hunk allocator
 	Com_InitHunkMemory();
 
@@ -4637,10 +4711,14 @@ void Com_Init( char *commandLine ) {
 	// selects the same replicated config file here. CVAR_VM_CREATED is
 	// deliberately not copied: Cvar_Restart( qtrue ) on a game-directory change
 	// unsets those, and this cvar is held by an engine pointer read every frame.
-	// FnQL keeps its own wider 0..1000 range.
+	// fnTech3 keeps the wider 0..1000 range, and under Quake Live validates
+	// it as retail does (CV_RETAIL_BOUNDED): retail configs set "250x", which
+	// retail stores verbatim with integer 0 so the limiter is off. All other
+	// profiles keep CV_INTEGER.
 	com_maxfps = Cvar_Get( "com_maxfps", "125",
 		CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_CLOUD );
-	Cvar_CheckRange( com_maxfps, "0", "1000", CV_INTEGER );
+	Cvar_CheckRange( com_maxfps, "0", "1000",
+		Com_GameIsQuakeLive() ? CV_RETAIL_BOUNDED : CV_INTEGER );
 	Cvar_SetDescription( com_maxfps, "Sets maximum frames per second." );
 	com_maxfpsUnfocused = Cvar_Get( "com_maxfpsUnfocused", "60", CVAR_ARCHIVE_ND );
 	Cvar_CheckRange( com_maxfpsUnfocused, "0", "1000", CV_INTEGER );
@@ -4720,6 +4798,12 @@ void Com_Init( char *commandLine ) {
 	Cmd_AddCommand( "changeVectors", MSG_ReportChangeVectors_f );
 	Cmd_AddCommand( "writeconfig", Com_WriteConfig_f );
 	Cmd_SetCommandCompletionFunc( "writeconfig", Cmd_CompleteWriteCfgName );
+#ifndef DEDICATED
+	if ( Com_GameIsQuakeLive() ) {
+		Cmd_AddCommand( "writeClientConfig", Com_WriteClientConfig_f );
+		Cmd_SetCommandCompletionFunc( "writeClientConfig", Cmd_CompleteWriteCfgName );
+	}
+#endif
 	Cmd_AddCommand( "game_restart", Com_GameRestart_f );
 
 	s = va( "%s %s %s", Q3_VERSION, PLATFORM_STRING, __DATE__ );
@@ -4910,6 +4994,51 @@ static qboolean Com_WriteQLConfigurationFiles( void ) {
 	FS_SV_Rename( hardwareTemp, QL_CONFIG_HARDWARE_FILE );
 	FS_SV_Rename( replicateTemp, QL_CONFIG_REPLICATE_FILE );
 	return qtrue;
+}
+
+
+/*
+===============
+Com_WriteClientConfig_f
+
+Retail `writeClientConfig <filename>` (quakelive_steam.exe 0x4cb630) writes one
+portable file holding the key bindings, the aliases, and every cloud-flagged
+(0x80000) cvar whose value differs from its default, skipping cl_cdkey and
+password. It is the export half of the Quake Live profile: the settings a
+player takes to another machine, without the hardware-specific ones.
+===============
+*/
+static void Com_WriteClientConfig_f( void ) {
+	char	filename[MAX_QPATH];
+	const char *ext;
+	fileHandle_t f;
+
+	if ( Cmd_Argc() != 2 ) {
+		Com_Printf( "Usage: writeClientConfig <filename>\n" );
+		return;
+	}
+
+	Q_strncpyz( filename, Cmd_Argv(1), sizeof( filename ) );
+	COM_DefaultExtension( filename, sizeof( filename ), ".cfg" );
+
+	if ( !FS_AllowedExtension( filename, qfalse, &ext ) ) {
+		Com_Printf( "%s: Invalid filename extension: '%s'.\n", __func__, ext );
+		return;
+	}
+
+	Com_Printf( "Writing %s.\n", filename );
+
+	f = FS_FOpenFileWrite( filename );
+	if ( f == FS_INVALID_HANDLE ) {
+		Com_Printf( "Couldn't write %s.\n", filename );
+		return;
+	}
+
+	FS_Printf( f, "// Client cfg - Generated by FnQL for QUAKE LIVE compatibility. Do not modify" Q_NEWLINE );
+	Key_WriteBindings( f );
+	Cmd_WriteAliases( f );
+	Cvar_WriteQLConfigVariables( f, f, qtrue );
+	FS_FCloseFile( f );
 }
 #endif
 

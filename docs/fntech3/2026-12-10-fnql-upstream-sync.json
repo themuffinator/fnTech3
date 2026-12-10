@@ -1,0 +1,165 @@
+{
+  "date": "2026-12-10",
+  "scope": "FnQL upstream review since previous sync (bf3f25b..6c6ed7c)",
+  "upstream": {
+    "repository": "https://github.com/themuffinator/FnQL",
+    "from": "bf3f25b",
+    "to": "6c6ed7c",
+    "commits_reviewed": 62
+  },
+  "use": "reference port of GPL-2.0-or-later FnQL text",
+  "ported": [
+    {
+      "wave": 1,
+      "commits": [
+        "bfae29d",
+        "6c6ed7c"
+      ],
+      "change": "Vulkan descriptor pool lifetime, full layout binds, swapchain index bounds, fault handling, and sky/flare/image/menu-blur hardening",
+      "profiles": "all"
+    },
+    {
+      "wave": 2,
+      "commits": [
+        "5c87965",
+        "891d900",
+        "fdacc16",
+        "2cfb14a",
+        "72ad872",
+        "417c402",
+        "765921b"
+      ],
+      "change": "Engine audit hardening, snapshot history rollover safety, headless launch boundaries, X11 extension dlclose safety, zlib 1.3.2 wrap, 64-bit/multi-arch dedicated portability, single-joint IQM tag lookup, release NDEBUG",
+      "profiles": "all",
+      "notes": "tr_font_stash.c and tr_image_tga.c hunks landed in 4deb4cb6; snd_codec_ogg.cpp, snd_codec_wav.cpp, AudioSystemBackend.inl, bsp_v43.h, win_shared.cpp, and scripts/root_archive.py already held equivalent or stricter hardening in fnTech3"
+    },
+    {
+      "wave": 3,
+      "commits": [
+        "f7a481a",
+        "cff57df",
+        "4608ad6",
+        "d65f138",
+        "d18a5b7",
+        "13038cb",
+        "a487e82",
+        "803ca90",
+        "810e132"
+      ],
+      "change": "Quake Live UI ExecuteText stack fix, qagame query export bridge, headshot hit profile, botlib entity ABI, 32 KiB QL message limit and bidirectional join-path fixes, Steam-less anonymous game identities, and protocol-91 same-endpoint slot reuse",
+      "profiles": [
+        "ql"
+      ],
+      "scoping": "Strictly gated on Com_GameIsQuakeLive(), NETCHAN_WIRE_QL_RETAIL, or QL native module exports; fnTech3 preserves its own SV_ServerTypeDropsPacket/SV_ServerTypeRefusesChallenge and SVC_Status/SVC_Info contract"
+    },
+    {
+      "wave": 4,
+      "commits": [
+        "8c66ac7",
+        "40553db",
+        "57f081f",
+        "828ce21",
+        "debc7c8",
+        "17df3b8",
+        "1ab327e"
+      ],
+      "change": "Windowless client mode, QL UI/cgame cvar write policy, CV_RETAIL_BOUNDED and com_maxfps 250x / [0, 1000] range, OpenAL retail voice loudness, com_steamRepairActiveProcess, one-way read-only QL profile config import, and retail functional parity audit fixes",
+      "profiles": "ql for QL-specific cvars/commands/Steam identity/kick/say/disconnect; all for windowless mode and shared console/audio/input helpers"
+    },
+    {
+      "wave": 5,
+      "commits": [
+        "8c18bf3",
+        "90b36a9",
+        "cd4e0d6",
+        "888c62e",
+        "27504dd",
+        "d9cf178",
+        "7d907a7"
+      ],
+      "change": "MSYS2 resolved artifact staging, changelog continuation wrapping and whole-queue manual release notes, PE required-import gate (fntech3.exe=winmm.dll!joyGetPosEx), CI apt public-DNS fallback and retries, GLx scheduled sweep runner label gate, and issue triage missing-doc tolerance",
+      "profiles": "tooling and CI"
+    }
+  ],
+  "not_ported": [
+    {
+      "commits": [
+        "5c17f78",
+        "07dd07e",
+        "bd483db",
+        "1797df5",
+        "619150a",
+        "c3c1977",
+        "31bbff4",
+        "d214762",
+        "dd1b924",
+        "7f44f3b",
+        "7a58787",
+        "9a0d582",
+        "15b040b",
+        "28e575d"
+      ],
+      "part": "FnQL-game companion module hosting, bundling, JSON stats, and purity selection",
+      "reason": "Deferred feature outside this compatibility sync"
+    },
+    {
+      "commits": [
+        "5024c66",
+        "00991f0"
+      ],
+      "part": "sv_lockstep scripting and Steam-call recording",
+      "reason": "FnQL-game differential tooling limited to Quake Live layouts"
+    },
+    {
+      "commits": [
+        "1e8cd62"
+      ],
+      "part": "FnQL target withholding policy",
+      "reason": "fnTech3 manages profile and target availability under its own policy"
+    },
+    {
+      "commits": [
+        "ed5e1ed",
+        "b65fce5",
+        "3e36895",
+        "3a26655",
+        "b9984f7",
+        "5e3c1fa"
+      ],
+      "part": "FnQL branding, logos, README theme, ModDB and Steam promo kit",
+      "reason": "FnQL-specific marketing and branding; fnTech3 docs/GAMES.md already covers sv_serverType"
+    },
+    {
+      "commits": [
+        "97ff4d3",
+        "04977f2",
+        "a813faa",
+        "3fae84b",
+        "f0feb16",
+        "83d2245",
+        "4eb7ba3"
+      ],
+      "part": "FnQL changelog resets and merge commits",
+      "reason": "FnQL repository housekeeping"
+    }
+  ],
+  "validation": {
+    "platform": "Windows x86 (MSVC 19.44.35222, /W4 /WX)",
+    "observed": [
+      "meson compile -C meson/build/win32-dev: 0 warnings, 0 errors across fntech3.exe, fntech3.ded.exe, fnql_glx_x86.dll, fnql_vk_x86.dll, fntech3-launcher.exe, fnql-web.pak, fntech3-pkg.fnz, and all native test executables",
+      "Direct MSVC x86 /W4 /WX compile-check of native Win32 backend files (win_input.cpp, win_glimp.cpp, win_gamma.cpp, win_wndproc.cpp) with -DUSE_JOYSTICK: 0 warnings, 0 errors",
+      "170 native Meson tests in meson/build/win32-dev: 169 OK, 0 failed, 1 skipped (fnql_audio_loopback, no OpenAL Soft runtime on PATH)",
+      "tests/headless_launch_tests.py live against meson/build/win32-dev and retail Quake Live (E:\\SteamLibrary\\steamapps\\common\\Quake Live): 12/12 OK",
+      "Real C/C++ compiler harness tests: cvar_range_check_tests.py (3/3 OK), ql_server_type_tests.py (OK), stvef_server_messages_tests.py (OK)",
+      "24/24 Waves 1-5 Python source and tooling suites passed, plus release_packaging_tests.py (54 tests: 53 OK, 1 skipped for Windows symlink privilege), release_workflow_tests.py (24/24 OK), and glx_runtime_sweep_tests.py GlxWorkflowTests (3/3 OK)"
+    ],
+    "not_observed": [
+      "live multi-client Steam-authenticated network joins",
+      "live OpenAL voice playback with a remote speaker",
+      "provoked Vulkan driver fault recovery",
+      "Linux/X11 and non-x86 builds",
+      "live GitHub Actions runner execution"
+    ]
+  },
+  "compatibility_gates_changed": []
+}

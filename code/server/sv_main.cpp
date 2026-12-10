@@ -354,6 +354,16 @@ void QDECL SV_SendServerCommand( client_t *cl, const char *fmt, ... ) {
 			|| SV_ClientIsWolfETBot( &client ) ) ) {
 			continue;
 		}
+		// Retail broadcasts to a client that is still loading (CS_PRIMED) only
+		// commands beginning "chat " (quakelive_steam.exe 0x4e42a2-0x4e430f);
+		// prints, centerprints and the rest reach active clients alone. Queuing
+		// them all filled the 64-command reliable window during a long load on
+		// a busy server and dropped the client with a command overflow.
+		if ( client.state == CS_PRIMED
+			&& client.netchan.wireProfile == NETCHAN_WIRE_QL_RETAIL
+			&& strncmp( message.data(), "chat ", 5 ) != 0 ) {
+			continue;
+		}
 		if ( len <= 1022 || client.longstr ) {
 			SV_AddServerCommand( &client, message.data() );
 		}
@@ -1086,7 +1096,8 @@ static void SVC_Status( const netadr_t *from ) {
 
 	// ignore if we are in single player
 #ifndef DEDICATED
-	if ( SV_GameTypeHidesListenServer( Cvar_VariableIntegerValue( "g_gametype" ) ) || Cvar_VariableIntegerValue("ui_singlePlayerActive")) {
+	if ( SV_GameTypeHidesListenServer( Cvar_VariableIntegerValue( "g_gametype" ) )
+		|| Cvar_VariableIntegerValue("ui_singlePlayerActive")) {
 		return;
 	}
 #endif
@@ -1208,7 +1219,8 @@ static void SVC_Info( const netadr_t *from ) {
 
 	// ignore if we are in single player
 #ifndef DEDICATED
-	if ( SV_GameTypeHidesListenServer( Cvar_VariableIntegerValue( "g_gametype" ) ) || Cvar_VariableIntegerValue("ui_singlePlayerActive")) {
+	if ( SV_GameTypeHidesListenServer( Cvar_VariableIntegerValue( "g_gametype" ) )
+		|| Cvar_VariableIntegerValue("ui_singlePlayerActive")) {
 		return;
 	}
 #endif
@@ -1563,6 +1575,7 @@ void SV_PacketEvent( const netadr_t *from, msg_t *msg ) {
 	qport = MSG_ReadShort( msg ) & 0xffff;
 
 	// find which client the message is from
+	bool knownSender = false;
 	for ( client_t &client : SV_Clients() ) {
 		if ( client.state == CS_FREE ) {
 			continue;
@@ -1594,6 +1607,19 @@ void SV_PacketEvent( const netadr_t *from, msg_t *msg ) {
 			}
 			return;
 		}
+
+		// A known client whose packet was stale or malformed keeps its slot.
+		knownSender = true;
+	}
+
+	// Retail Quake Live answers a sequenced packet from an address and qport
+	// that match no client slot with an out-of-band "disconnect"
+	// (quakelive_steam.exe 0x4e463f), so a client left over from before a
+	// restart stops at once instead of timing out. The reply is no larger than
+	// the packet that triggered it; the limiter keeps a spoofed flood from
+	// being relayed. Keep other profiles silent as their retail engines are.
+	if ( Com_GameIsQuakeLive() && !knownSender && !SVC_RateLimitAddress( from, 4, 1000 ) ) {
+		NET_OutOfBandPrint( NS_SERVER, from, "disconnect" );
 	}
 }
 
@@ -1924,6 +1950,15 @@ void SV_Frame( int msec, int realMsec ) {
 
 	Zmq_UpdatePasswords();
 	Zmq_PumpRcon();
+	SV_ExecutePendingAdminCommands();
+
+	// Both rcon paths execute commands inside this frame.  One of them can
+	// shut the server down (killserver, or a map change that fails), after
+	// which there are no configstrings, clients or game module left for the
+	// rest of the frame to work on.
+	if ( !com_sv_running->integer ) {
+		return;
+	}
 
 	// Holomatch's server clock is its game clock: stvoyHM.exe 1.20 advances it
 	// only with each tick (SV_Frame 0x4353a4), so snapshot deadlines,
@@ -2037,6 +2072,7 @@ void SV_Frame( int msec, int realMsec ) {
 
 	// update infostrings if anything has been changed
 	if ( cvar_modifiedFlags & CVAR_SERVERINFO ) {
+		SV_SteamPublishServerInfo();
 		SV_SetConfigstring( CS_SERVERINFO, Cvar_InfoString( CVAR_SERVERINFO, nullptr ) );
 		cvar_modifiedFlags &= ~CVAR_SERVERINFO;
 	}

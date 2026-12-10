@@ -64,15 +64,6 @@
       ['r_windowedmode', 'windowed mode (resolution)'],
       ['r_lightmap', 'enable lightmaps'],
       ['r_fullbright', 'enable full bright']
-    ],
-    game: [
-      ['com_allowconsole', 'enable console']
-    ],
-    sound: [
-      ['s_announcervolume', 'announcer volume'],
-      ['s_killbeepvolume', 'kill beep volume'],
-      ['s_mutebackground', 'mute in background'],
-      ['s_ambient', 'ambient sound']
     ]
   };
 
@@ -81,9 +72,9 @@
     video: 'FnQL replaces the retail resolution rows with its own video mode ' +
       'table and does not implement the retail post-processing pipeline. The ' +
       'supported framebuffer, lighting, and effect controls are below.',
-    sound: 'FnQL routes background muting through separate unfocused and ' +
-      'minimized controls, and has no separate announcer or kill-beep volume ' +
-      'lane.'
+    sound: 'Mute in Background is the master switch: turned off, audio keeps ' +
+      'playing in the background; turned on, the unfocused and minimized ' +
+      'controls decide.'
   };
 
   // Rows appended to the tail of a retail two-column layout row. Column 0 is
@@ -277,7 +268,7 @@
       {
         title: 'Performance',
         left: [
-          { name: 'com_maxfps', title: 'Frame Rate Limit', type: 'range', min: 0, max: 250, step: 5,
+          { name: 'com_maxfps', title: 'Frame Rate Limit', type: 'range', min: 0, max: 1000, step: 5,
             help: '0 removes the limit.' },
           { name: 'com_maxfpsUnfocused', title: 'Unfocused Frame Rate Limit', type: 'range', min: 0, max: 250, step: 5 }
         ],

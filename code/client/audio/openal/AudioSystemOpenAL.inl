@@ -30,6 +30,7 @@ public:
 	X(alSourceQueueBuffers) \
 	X(alSourceUnqueueBuffers) \
 	X(alGetSourcei) \
+	X(alGetSourcef) \
 	X(alListenerf) \
 	X(alListener3f) \
 	X(alListenerfv) \

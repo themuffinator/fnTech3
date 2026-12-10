@@ -2129,6 +2129,24 @@ uint32_t VK_PushUniform( const vkUniform_t *uniformData ) {
 }
 
 
+/*
+ * Push the uniform for a draw that uses a generated shader but bypasses the
+ * stage iterators (the sky box): the image's texture intensity factor, as
+ * VK_SetTextureFactors() computes it for stages, plus optional RTCW sky fog.
+ */
+qboolean VK_PushImageUniform( const image_t *image, qboolean applyRtcwFog )
+{
+	vkUniform_t imageUniform;
+
+	Com_Memset( &imageUniform, 0, sizeof( imageUniform ) );
+	imageUniform.texFactors[0] = VK_ComputeTextureIntensityScale( image );
+	if ( applyRtcwFog ) {
+		VK_SetRTCWFogParams( &imageUniform, NULL );
+	}
+	return VK_PushUniform( &imageUniform ) != ~0U ? qtrue : qfalse;
+}
+
+
 #ifdef USE_PMLIGHT
 static void VK_CSMShadowFilterOffsets( float *inner, float *outer )
 {

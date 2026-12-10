@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "arena_script.hpp"
 #include "../qcommon/netchan_safety.hpp"
 
 #include <array>
@@ -386,6 +387,100 @@ static void SV_Map_f( void ) {
 
 
 /*
+==================
+SV_Arena_f
+
+Retail Quake Live `arena <name>` starts the training match described by
+scripts/<name>.sp_arena (quakelive_steam.exe 0x4de050): free-for-all on the
+script's map with its frag limit, time limit, bot skill and bot list, cheats
+off. arena_script.hpp holds the file contract. Retail leaves factory state
+alone; fnTech3 drops the active factory first, as its single-player map
+aliases do, so a previous factory's overrides cannot leak into the training
+match.
+==================
+*/
+static void SV_Arena_f( void ) {
+	namespace arena = fnql::server::arena;
+
+	const char *name = Cmd_Argv( 1 );
+	if ( !name || !name[0] ) {
+		Com_Printf( "No arena name passed\n" );
+		return;
+	}
+	if ( !arena::IsSafeName( name ) ) {
+		Com_Printf( "Invalid arena name: %s\n", name );
+		return;
+	}
+
+	std::array<char, MAX_QPATH> path{};
+	Com_sprintf( path.data(), SV_ArraySize(path), "scripts/%s.sp_arena", name );
+
+	void *contents = nullptr;
+	const int length = FS_ReadFile( path.data(), &contents );
+	if ( length <= 0 || !contents ) {
+		if ( contents ) {
+			FS_FreeFile( contents );
+		}
+		Com_Printf( S_COLOR_RED "file not found: %s\n", path.data() );
+		return;
+	}
+	if ( static_cast<std::size_t>( length ) >= arena::kScriptByteLimit ) {
+		FS_FreeFile( contents );
+		Com_Printf( S_COLOR_RED "file too large: %s is %i, max allowed is %i\n",
+			path.data(), length, static_cast<int>( arena::kScriptByteLimit ) );
+		return;
+	}
+
+	const arena::ParseResult parsed = arena::ParseScript( std::string_view(
+		static_cast<const char *>( contents ), static_cast<std::size_t>( length ) ) );
+	FS_FreeFile( contents );
+
+	for ( const std::string &notice : parsed.notices ) {
+		Com_Printf( "%s\n", notice.c_str() );
+	}
+	if ( !parsed.script ) {
+		Com_Printf( "%s: %s\n", path.data(), parsed.error.c_str() );
+		return;
+	}
+
+	const arena::Script &script = *parsed.script;
+	if ( !arena::IsSafeName( script.map ) ) {
+		Com_Printf( "%s: invalid map name\n", path.data() );
+		return;
+	}
+
+	std::array<char, MAX_QPATH> mapPath{};
+	Com_sprintf( mapPath.data(), SV_ArraySize(mapPath), "maps/%s.bsp", script.map.c_str() );
+	{
+		// bypass pure check so we can open a downloaded map, as SV_Map_f does
+		FS_BypassPure();
+		const auto restorePure = SV_MakeScopeExit( []() { FS_RestorePure(); } );
+		if ( FS_FOpenFileRead( mapPath.data(), nullptr, qfalse ) == -1 ) {
+			Com_Printf( "Can't find map %s!\n", mapPath.data() );
+			return;
+		}
+	}
+
+	const int botSkill = script.botSkill
+		? *script.botSkill : Cvar_VariableIntegerValue( "g_spSkill" );
+
+	// force latched values to get set
+	Cvar_Get( "g_gametype", "0", CVAR_SERVERINFO | CVAR_USERINFO | CVAR_LATCH );
+	SV_FactoryDeactivate();
+	Cvar_SetIntegerValue( "g_gametype", GT_FFA );
+	Cvar_SetIntegerValue( "g_spSkill", botSkill );
+	Cvar_SetIntegerValue( "fraglimit", script.fragLimit );
+	Cvar_SetIntegerValue( "timelimit", script.timeLimit );
+	if ( !script.bots.empty() ) {
+		Cvar_Set( "g_botSpawnList", script.bots.c_str() );
+	}
+
+	SV_SpawnServer( script.map.c_str(), qtrue );
+	Cvar_Set( "sv_cheats", "0" );
+}
+
+
+/*
 ================
 SV_MapRestart_f
 
@@ -714,9 +809,19 @@ static void SV_Kick_f( void ) {
 		return;
 	}
 
-	if ( Cmd_Argc() != 2 ) {
-		Com_Printf ("Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n");
+	if ( Com_GameIsQuakeLive() ? ( Cmd_Argc() < 2 ) : ( Cmd_Argc() != 2 ) ) {
+		Com_Printf( Com_GameIsQuakeLive()
+			? "Usage: kick <player name> [reason]\nkick all = kick everyone\nkick allbots = kick all bots\n"
+			: "Usage: kick <player name>\nkick all = kick everyone\nkick allbots = kick all bots\n" );
 		return;
+	}
+
+	// Retail Quake Live accepts an optional reason shorter than 128 characters
+	// and drops the player with "was kicked: <reason>" (quakelive_steam.exe 0x4dea7a).
+	char kickMessage[160];
+	const bool customKickReason = Com_GameIsQuakeLive() && Cmd_Argc() > 2 && strlen( Cmd_Argv( 2 ) ) < 128;
+	if ( customKickReason ) {
+		Com_sprintf( kickMessage, sizeof( kickMessage ), "was kicked: %s", Cmd_Argv( 2 ) );
 	}
 
 	cl = SV_GetPlayerByHandle();
@@ -752,7 +857,7 @@ static void SV_Kick_f( void ) {
 		return;
 	}
 
-	SV_DropClient( cl, SV_KickedReason() );
+	SV_DropClient( cl, customKickReason ? kickMessage : SV_KickedReason() );
 	cl->lastPacketTime = svs.time;	// in case there is a funny zombie
 }
 
@@ -1499,6 +1604,70 @@ static unsigned long long SV_StatusClientSteamId( int clientNum ) {
 
 /*
 ================
+SV_StatusRetail
+
+Retail's fixed-column `status` table (quakelive_steam.exe 0x4dec60), which
+tools read over rcon. Each occupied slot prints its number, score, ping (CNCT
+while connecting, ZMBI as a zombie, capped at 9999), the name padded to 16
+characters, milliseconds since its last packet, the address padded to 22, then
+qport, rate and SteamID.
+================
+*/
+static void SV_StatusRetail( void ) {
+	Com_Printf( "map: %s\n", sv_mapname->string );
+	Com_Printf( "num score ping name            lastmsg address               qport rate  steamid\n" );
+	Com_Printf( "--- ----- ---- --------------- ------- --------------------- ----- ----- -----------------\n" );
+
+	for ( SV_ClientSlot slot : SV_ClientSlots() ) {
+		const client_t *cl = &slot.client;
+		playerState_t ps;
+		if ( cl->state == CS_FREE ) {
+			continue;
+		}
+
+		Com_Printf( "%3i ", slot.index );
+		if ( !SV_ReadGameClient( slot.index, &ps ) ) {
+			Com_Error( ERR_DROP, "%s: invalid game client %i", __func__, slot.index );
+			return;
+		}
+		Com_Printf( "%5i ", SV_GameGetClientScore( slot.index, ps.persistant[PERS_SCORE] ) );
+
+		if ( cl->state == CS_CONNECTED ) {
+			Com_Printf( "CNCT " );
+		} else if ( cl->state == CS_ZOMBIE ) {
+			Com_Printf( "ZMBI " );
+		} else {
+			Com_Printf( "%4i ", cl->ping < 9999 ? cl->ping : 9999 );
+		}
+
+		const int nameLength = static_cast<int>( strlen( cl->name ) );
+		Com_Printf( "%s", cl->name );
+		Com_Printf( S_COLOR_WHITE );
+		if ( nameLength < 16 ) {
+			SV_PrintRepeatedChar( ' ', 16 - nameLength );
+		}
+
+		Com_Printf( "%7i ", svs.time - cl->lastPacketTime );
+
+		const char *address = NET_AdrToString( &cl->netchan.remoteAddress );
+		const int addressLength = static_cast<int>( strlen( address ) );
+		Com_Printf( "%s", address );
+		if ( addressLength < 22 ) {
+			SV_PrintRepeatedChar( ' ', 22 - addressLength );
+		}
+
+		Com_Printf( "%5i", cl->netchan.qport );
+		Com_Printf( " %5i", cl->rate );
+		Com_Printf( " %llu", SV_StatusClientSteamId( slot.index ) );
+		Com_Printf( "\n" );
+	}
+
+	Com_Printf( "\n" );
+}
+
+
+/*
+================
 SV_Status_f
 ================
 */
@@ -1522,6 +1691,13 @@ static void SV_Status_f( void ) {
 	// make sure server is running
 	if ( !com_sv_running->integer ) {
 		Com_Printf( "Server is not running.\n" );
+		return;
+	}
+
+	// A Quake Live native module gets retail's table; classic modules, QVMs
+	// and all other profiles keep the variable-width table below.
+	if ( SV_GameQueryExportsAvailable() ) {
+		SV_StatusRetail();
 		return;
 	}
 
@@ -1662,6 +1838,16 @@ static void SV_ConSay_f( void ) {
 		p++;
 	}
 
+	// Retail's chat command leads with the sender's client number, which
+	// cgame parses first; the console speaks as slot 63 under the name
+	// "Server" (quakelive_steam.exe 0x4def24: chat "%i Server: %s\n").
+	// A classic vmMain module, QVM, or non-QL profile keeps the Quake III form.
+	if ( SV_GameQueryExportsAvailable() ) {
+		Com_sprintf( text.data(), SV_ArraySize(text), "%i Server: %s", MAX_CLIENTS - 1, p );
+		SV_SendServerCommand( nullptr, "chat \"%s\n\"", text.data() );
+		return;
+	}
+
 	Com_sprintf( text.data(), SV_ArraySize(text), "console: %s", p );
 
 	SV_SendServerCommand( nullptr, "chat \"%s\"", text.data() );
@@ -1707,6 +1893,16 @@ static void SV_ConSvSay_f( void ) {
 	if ( *p == '"' ) {
 		p[len-1] = '\0';
 		p++;
+	}
+
+	// Retail Quake Live's chat command leads with the sender's client number,
+	// which cgame parses first; the console speaks as slot 63 under the name
+	// "Server" (quakelive_steam.exe 0x4def24: chat "%i Server: %s\n").
+	// Classic modules, QVMs, and all other profiles keep their own format.
+	if ( SV_GameQueryExportsAvailable() ) {
+		Com_sprintf( text.data(), SV_ArraySize(text), "%i Server: %s", MAX_CLIENTS - 1, p );
+		SV_SendServerCommand( nullptr, "chat \"%s\n\"", text.data() );
+		return;
 	}
 
 	Com_sprintf( text.data(), SV_ArraySize(text), "%s%s", Com_GameIsJKAMP() ? "Server: " : "console: ", p );
@@ -2087,7 +2283,8 @@ void SV_AddOperatorCommands( void ) {
 	static constexpr std::array<operatorCommand_t, 1> mapCommands = {{
 		{ "map", SV_Map_f },
 	}};
-	static constexpr std::array<operatorCommand_t, 4> qlFactoryCommands = {{
+	static constexpr std::array<operatorCommand_t, 5> qlFactoryCommands = {{
+		{ "arena", SV_Arena_f },
 		{ "reload_arenas", SV_ArenaReload_f },
 		{ "reload_factories", SV_FactoryReload_f },
 		{ "reload_mappool", SV_MapPoolReload_f },

@@ -1888,6 +1888,7 @@ static const void *RB_StretchPic( const void *data ) {
 #ifdef USE_VULKAN
 	if ( r_bloom->integer ) {
 		vk_bloom();
+		vk_invalidate_main_layout();
 	}
 #endif
 
@@ -4386,6 +4387,7 @@ static void RB_PreparePostProcessForHud3D( const trRefdef_t *refdef ) {
 
 	if ( r_bloom->integer && !backEnd.doneBloom ) {
 		vk_bloom();
+		vk_invalidate_main_layout();
 	}
 }
 #endif
@@ -4614,6 +4616,34 @@ static const void *RB_DrawBuffer( const void *data ) {
 
 	return (const void *)(cmd + 1);
 }
+
+
+#ifdef USE_VULKAN
+/*
+=============
+RB_EnsureFrame
+
+A command list can carry recording commands with no RC_DRAW_BUFFER ahead of
+them. A mid-frame drain (R_IssuePendingRenderCommands, or the one level of
+re-entrant SCR_UpdateScreen the client allows) submits the open frame, and the
+rest of that client frame then arrives without a new RE_BeginFrame. Recording
+into a command buffer that is not in the recording state is undefined and can
+fault the device inside the driver, so open a frame first, as RB_DrawBuffer
+would.
+=============
+*/
+static void RB_EnsureFrame( void ) {
+	drawBufferCommand_t cmd;
+
+	if ( vk.frame_count != 0 ) {
+		return;
+	}
+
+	cmd.commandId = RC_DRAW_BUFFER;
+	cmd.buffer = 0;
+	RB_DrawBuffer( &cmd );
+}
+#endif
 
 
 /*
@@ -4849,6 +4879,7 @@ static const void *RB_FinishBloom( const void *data )
 #ifdef USE_VULKAN
 	if ( r_bloom->integer ) {
 		vk_bloom();
+		vk_invalidate_main_layout();
 	}
 #endif
 
@@ -5173,6 +5204,33 @@ static void RB_ExecuteRenderCommandsInternal( const void *data, qboolean finishF
 	while ( 1 ) {
 		data = PADP(data, sizeof(void *));
 
+#ifdef USE_VULKAN
+		if ( finishFrame ) {
+			switch ( *(const int *)data ) {
+			case RC_DRAW_QUAD:
+			case RC_WOLFET_2D_POLYS:
+			case RC_STRETCH_PIC:
+			case RC_DRAW_SURFS:
+			case RC_FINISHBLOOM:
+			case RC_MENU_BLUR:
+			case RC_COLORMASK:
+			case RC_CLEARDEPTH:
+			case RC_CLEARCOLOR:
+			case RC_ALICE_DEBUG_LINES:
+				RB_EnsureFrame();
+				break;
+			case RC_SWAP_BUFFERS:
+				// geometry still batched from before a drain is drawn here
+				if ( tess.numIndexes ) {
+					RB_EnsureFrame();
+				}
+				break;
+			default:
+				break;
+			}
+		}
+#endif
+
 		switch ( *(const int *)data ) {
 		case RC_SET_COLOR:
 			data = RB_SetColor( data );
@@ -5224,8 +5282,17 @@ static void RB_ExecuteRenderCommandsInternal( const void *data, qboolean finishF
 			// stop rendering
 			if ( finishFrame ) RB_FrameGraph_EndLifecycle( qfalse );
 #ifdef USE_VULKAN
-			if ( finishFrame ) vk_end_frame();
-			else RB_EndSurface();
+			// A list that ends without RC_SWAP_BUFFERS is a mid-frame drain:
+			// submit what was recorded, but leave the acquired swapchain
+			// image for the RC_SWAP_BUFFERS that will present it.
+			if ( finishFrame ) {
+				if ( vk.frame_count != 0 ) {
+					RB_EndSurface();
+					vk_flush_frame();
+				}
+			} else {
+				RB_EndSurface();
+			}
 //			if (com_errorEntered && (begin_frame_called && !end_frame_called)) {
 //				vk_end_frame();
 //			}
