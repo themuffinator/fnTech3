@@ -313,6 +313,13 @@ int main() {
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             self.assertEqual(ran.stdout.strip(), 'globalservers ok')
 
+    def test_server_info_writes_holomatch_text_nettype(self):
+        client = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='utf-8')
+        info_fn = function(client, 'void CL_ServerInfoPacket( const netadr_t *from, msg_t *msg ) {')
+        self.assertIn('if ( Com_GameIsSTVEFMP() ) {', info_fn)
+        self.assertIn('Info_SetValueForKey( ping.info, "nettype", isUdp ? "udp" : "???" );', info_fn)
+        self.assertIn('Info_SetValueForKey( ping.info, "nettype", va( "%d", type ) );', info_fn)
+
 
 if __name__ == '__main__':
     unittest.main()

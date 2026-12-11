@@ -10,21 +10,29 @@
     "Unit",
     "Fixture",
     "Build",
-    "Live subset"
+    "Live",
+    "Interop"
   ],
-  "gatesClosed": [],
+  "gatesClosed": [
+    "Holomatch cgame / UI (PASS — Live)",
+    "Optional services (PASS — Live, Interop)"
+  ],
   "baseCommit": "8eb9b2b7e84be57b8aff45cc89d889332a6c34c1",
+  "followupBaseCommit": "cdf28466",
   "platform": "Windows x86 (MSVC 32-bit, /W4 /WX)",
   "installation": {
     "path": "E:\\Games\\Star Trek Voyager Elite Force",
     "readOnlyUnchanged": true
   },
   "runtime": {
-    "client": ".tmp/runtime/stvef-compat-after3/fntech3.exe",
-    "clientSha256": "74E761271314DC3C15F4CDE5D60EEA3CABD3F34701056E3B0CC04073E052693D",
+    "initialClient": ".tmp/runtime/stvef-compat-after3/fntech3.exe",
+    "initialClientSha256": "74E761271314DC3C15F4CDE5D60EEA3CABD3F34701056E3B0CC04073E052693D",
     "glxDllSha256": "F2C55C5B8CC362014868817A2338F2721D55ACAF851E8F65193111B44939502C",
     "vkDllSha256": "D46FB641FA0E32B52C60B8067C0A47E8F7EFF8EA3B841E5D661382544F8A3FAB",
-    "note": "Linked from freshly compiled meson/build/win32-dev object files into .tmp/runtime/stvef-compat-after3 while a parallel Alice test session held meson/build/win32-dev/fntech3.exe open."
+    "client": "meson/build/win32-dev/fntech3.exe",
+    "clientSha256": "f9e86b62c4911b4bcdd3582fc7ea763c12a45604e8d31abf359d64b39fb12a77",
+    "dedicatedServer": "meson/build/win32-dev/fntech3.ded.exe",
+    "dedicatedServerSha256": "0b2e9a4313f1beadcd90b2fabd7cdb0290cea1e8e5c43e960f2c16d9f438328a"
   },
   "fixes": [
     {
@@ -86,12 +94,24 @@
         "tests/stvef_sp_snapshot_tests.py",
         "tests/legacy_server_discovery_tests.py"
       ]
+    },
+    {
+      "id": "stvef-server-info-text-nettype",
+      "summary": "Write retail text nettype ('udp'/'???') in CL_ServerInfoPacket for stvef-mp so Holomatch's vm/ui.qvm displays 'UDP' instead of '???' under the server browser's PORT column.",
+      "retailEvidence": [
+        "stvoyHM.exe 1.20 CL_ServerInfoPacket 0x410041 ('nettype' at 0x4c2ba0, 'udp' at 0x4c2ba8)",
+        "BaseEF/pak2.pk3 vm/ui.qvm insns 60568..60628 (netnames[] at data addr 17392: {'???', 'UDP', 'IPX', NULL})"
+      ],
+      "files": [
+        "code/client/cl_main.cpp",
+        "tests/stvef_master_list_tests.py"
+      ]
     }
   ],
   "tests": {
     "stvefPythonDiscover": {
       "command": "python -m unittest discover -s tests -p '*stvef*tests.py' -v",
-      "passed": 167,
+      "passed": 168,
       "failed": 0
     },
     "mesonNative": {
@@ -146,6 +166,55 @@
       ],
       "usage0To4Printed": true
     },
+    "menuDrivenBrowser": {
+      "inputMethod": "+set in_synthetic 1 on unswitched private desktop (user-approved)",
+      "resolution": "1280x720 windowed (cl_menuAspect 1, vk)",
+      "mockMasters": {
+        "rc": 0,
+        "internet1Sent": [
+          "getservers 24 empty full"
+        ],
+        "internet2Sent": [
+          "getservers 24 empty full"
+        ],
+        "parsedCounts": [
+          1,
+          1
+        ],
+        "gameServerQueries": [
+          1,
+          1
+        ],
+        "displayedRows": [
+          "MOCKMASTER1 ARENA | HM_BORG1 | 3/8 | baseEF | UDP | 1 *",
+          "MOCKMASTER2 COMMUNITY | HM_VOY1 | 5/16 | baseEF | UDP | 1 *"
+        ]
+      },
+      "liveEfmaster": {
+        "rc": 0,
+        "stockDefaults": true,
+        "internet1Requested": "master.stef1.ravensoft.com:27953 (12.206.251.141:27953)",
+        "internet2Requested": "efmaster.tjps.eu (159.69.72.60:27953)",
+        "parsedCount": 26,
+        "displayedBanner": "26 of 26 Holomatch Servers.",
+        "portColumn": "UDP",
+        "observedPingRangeMs": [
+          21,
+          81
+        ]
+      }
+    },
+    "publicMasterListing": {
+      "master": "efmaster.tjps.eu (159.69.72.60:27953)",
+      "serverPort": 27965,
+      "rc": 0,
+      "beforeCount": 26,
+      "duringCount": 27,
+      "masterGetinfoObserved": true,
+      "hostPublicPort27965Added": true,
+      "cleanShutdownViaRconQuit": true,
+      "note": "Host public IPv4 redacted. Self-getinfo from the same LAN timed out under home-NAT hairpinning; listing confirmed by observed master getinfo poll plus immediate 26->27 appearance of <host public IPv4>:27965. Master retains entries briefly across its own expiry window after shutdown."
+    },
     "gameplay": [
       "stvef-sp voy2 (glx): exit 0",
       "stvef-sp voy2 (vk r_rt_mode 1 r_rt_backend 2): exit 0, compute BVH 42962 tris, 3094 lights",
@@ -156,8 +225,7 @@
   "remainingOpen": [
     "Physical keyboard, mouse, and joystick hardware checks",
     "Subjective audio codec and German language listening checks",
-    "Live Holomatch internet source selection driven through the menu UI",
-    "Verification of a public fnTech3 server listing on efmaster.tjps.eu",
-    "Additional retail Elite Force installations beyond the proof copy"
+    "Additional retail Elite Force installations beyond the proof copy",
+    "Full sign-off on release (.install/) artifacts"
   ]
 }

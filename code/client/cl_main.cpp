@@ -7685,23 +7685,34 @@ static void CL_ServerInfoPacket( const netadr_t *from, msg_t *msg ) {
 
 			// tack on the net type
 			// NOTE: make sure these types are in sync with the netnames strings in the UI
-			switch (from->type)
-			{
-				case NA_BROADCAST:
-				case NA_IP:
-					type = 1;
-					break;
+			if ( Com_GameIsSTVEFMP() ) {
+				// Retail stvoyHM.exe (0x410041) writes text nettype ("udp"/"ipx"/"???")
+				// and vm/ui.qvm matches it case-insensitively against {"???", "UDP", "IPX"}.
+				const bool isUdp = from->type == NA_BROADCAST || from->type == NA_IP
 #ifdef USE_IPV6
-				case NA_IP6:
-					type = 2;
-					break;
+					|| from->type == NA_IP6 || from->type == NA_MULTICAST6
 #endif
-				default:
-					type = 0;
-					break;
-			}
+				;
+				Info_SetValueForKey( ping.info, "nettype", isUdp ? "udp" : "???" );
+			} else {
+				switch (from->type)
+				{
+					case NA_BROADCAST:
+					case NA_IP:
+						type = 1;
+						break;
+#ifdef USE_IPV6
+					case NA_IP6:
+						type = 2;
+						break;
+#endif
+					default:
+						type = 0;
+						break;
+				}
 
-			Info_SetValueForKey( ping.info, "nettype", va( "%d", type ) );
+				Info_SetValueForKey( ping.info, "nettype", va( "%d", type ) );
+			}
 			CL_SetServerInfoByAddress( from, infoString, ping.time );
 			CL_WebHost_OnServerInfoResponse( from, infoString, ping.time );
 

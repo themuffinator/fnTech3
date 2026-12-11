@@ -1,17 +1,30 @@
 # Elite Force compatibility gaps follow-up, 2026-12-11
 
-This round resolves five remaining engine- and test-level compatibility gaps
+This round resolves six remaining engine- and test-level compatibility gaps
 for Star Trek: Voyager - Elite Force (`stvef-sp` and `stvef-mp`) discovered by
 auditing the open Elite Force gates, disassembling the retail modules in the
 read-only installation at `E:\Games\Star Trek Voyager Elite Force`, and running
-live windowed 1280x720 probes. The machine-readable companion is
-[2026-12-11-stvef-compat-gaps.json](2026-12-11-stvef-compat-gaps.json).
+live windowed 1280x720 client and dedicated-server probes. The machine-readable
+companion is [2026-12-11-stvef-compat-gaps.json](2026-12-11-stvef-compat-gaps.json).
 
-Evidence levels: Source, Unit, Fixture, Build, Live subset. No compatibility
-gate closes: the remaining partial gates still hold open for physical input
-devices, live menu-driven internet browser traversal, subjective audio and
-language listening checks, additional retail installations, and verifying a
-public fnTech3 server listing on `efmaster.tjps.eu`.
+Evidence levels: Source, Unit, Fixture, Build, Live, Interop. Two Elite Force
+compatibility gates close in this round:
+
+- **Holomatch cgame / UI** closes from `PARTIAL` to **PASS — Live** after
+  driving Holomatch's retail `vm/ui.qvm` server browser (`MULTI MATCH -> SEARCH
+  FOR SERVER`) through `INTERNET1` (`sv_master1`) and `INTERNET2`
+  (`sv_master2`) against both loopback mock masters and stock `efmaster.tjps.eu`
+  (26 live servers displayed with map previews, pings, and `UDP` under `PORT`).
+- **Optional services** closes from `PARTIAL` to **PASS — Live, Interop** after
+  a temporary public Holomatch dedicated server (`fntech3.ded.exe +set
+  dedicated 2`) sent `\heartbeat\27965\gamename\STEF1\` to
+  `efmaster.tjps.eu:27953`, answered the master's live `getinfo` poll, appeared
+  in `efmaster.tjps.eu`'s `getserversResponse`, and shut down cleanly.
+
+The four remaining partial gates still hold open for physical input devices,
+subjective audio and language listening checks, and additional retail
+installations; full compatibility also awaits full sign-off on release
+artifacts.
 
 ## Observed retail behavior vs. prior engine behavior
 
@@ -177,6 +190,30 @@ signatures and failed to compile:
   added `MAX_CLIENTS` and `SV_GameQueryExportsAvailable` stubs for
   `SV_ConSvSay_f`.
 
+### 6. Holomatch server browser `nettype` (`"udp"`) formatting
+
+Observed while visually inspecting live Holomatch server-browser screenshots:
+
+- Every server row initially displayed `???` under the `PORT` column instead of
+  `UDP`.
+- `BaseEF/pak2.pk3` `vm/ui.qvm` (instructions `60568..60628`, `netnames[]` table
+  at data address `17392`: `{"???", "UDP", "IPX", NULL}`) compares
+  `Info_ValueForKey(info, "nettype")` case-insensitively as text against
+  `netnames[]`, defaulting unmatched values to index `0` (`"???"`).
+- Retail `stvoyHM.exe` 1.20 `CL_ServerInfoPacket` (`0x410041`, string table
+  `0x4c2ba0` `"nettype"`, `0x4c2ba8` `"udp"`) writes `"udp"` / `"ipx"` / `"???"`
+  rather than Quake III 1.32's numeric `"1"` / `"2"` / `"0"`.
+
+Resolution:
+
+- Scoped `Com_GameIsSTVEFMP()` in `CL_ServerInfoPacket`
+  (`code/client/cl_main.cpp`) to write `"udp"` for IPv4/IPv6/broadcast replies
+  and `"???"` otherwise, leaving all other profiles on numeric `nettype`.
+- Added regression coverage in `tests/stvef_master_list_tests.py`
+  (`test_server_info_writes_holomatch_text_nettype`) and verified live in both
+  loopback mock and live `efmaster.tjps.eu` browser screenshots (`PORT` column
+  shows `UDP` on every row).
+
 ## FnQ3/FnQL feature adoption (invariant 11)
 
 Both Elite Force modes continue to present through fnTech3's shared systems:
@@ -195,16 +232,24 @@ Both Elite Force modes continue to present through fnTech3's shared systems:
 
 ## Verification summary
 
-- **Base commit:** `8eb9b2b7e84be57b8aff45cc89d889332a6c34c1`
-- **Build:** Win32 x86 MSVC (`/W4 /WX`, zero warnings/errors). Because a
-  parallel Alice probe was actively holding `meson/build/win32-dev/fntech3.exe`
-  open, the freshly compiled `meson/build/win32-dev` object files were linked
-  into `.tmp/runtime/stvef-compat-after3/fntech3.exe` (SHA-256
-  `74E761271314DC3C15F4CDE5D60EEA3CABD3F34701056E3B0CC04073E052693D`) alongside
-  `fnql_glx_x86.dll` (`F2C55C5B...`) and `fnql_vk_x86.dll` (`D46FB641...`);
-  `fntech3.ded.exe` compiled and linked cleanly in `meson/build/win32-dev`.
+- **Base commits:** `8eb9b2b7e84be57b8aff45cc89d889332a6c34c1` (initial five
+  fixes, committed as `a3cf024c4b9c29eb3cf3bdb9598a53aef0ffb8f2`) and
+  `cdf28466` (follow-up `nettype` fix and live browser / public master gate
+  closure).
+- **Builds:** Win32 x86 MSVC (`/W4 /WX`, zero warnings/errors):
+  - Initial five-fix verification binary (linked from `meson/build/win32-dev`
+    object files while a parallel session held `meson/build/win32-dev/fntech3.exe`
+    open): `.tmp/runtime/stvef-compat-after3/fntech3.exe` (SHA-256
+    `74E761271314DC3C15F4CDE5D60EEA3CABD3F34701056E3B0CC04073E052693D`) alongside
+    `fnql_glx_x86.dll` (`F2C55C5B...`) and `fnql_vk_x86.dll` (`D46FB641...`).
+  - Final stable preset binaries including the Holomatch `nettype` fix:
+    `meson/build/win32-dev/fntech3.exe` (SHA-256
+    `f9e86b62c4911b4bcdd3582fc7ea763c12a45604e8d31abf359d64b39fb12a77`) and
+    `meson/build/win32-dev/fntech3.ded.exe` (SHA-256
+    `0b2e9a4313f1beadcd90b2fabd7cdb0290cea1e8e5c43e960f2c16d9f438328a`).
 - **Automated suites:**
-  - All 43 `tests/*stvef*tests.py`: 167/167 OK.
+  - All 43 `tests/*stvef*tests.py`: 168/168 OK (including the new
+    `test_server_info_writes_holomatch_text_nettype`).
   - 11 native Meson tests (`fntech3_game_profiles`, `fntech3_stvef_*`,
     `fnql_input_compat`, `fntech3_rtx_mdr_geometry`, `fntech3_runtime_mdr`,
     `fntech3_demo_wire_profile`): 11/11 OK.
@@ -214,13 +259,52 @@ Both Elite Force modes continue to present through fnTech3's shared systems:
     `jka_render_host_tests`, `render_record_adapter_tests`,
     `jk2_ui_render_tests`, `launch_and_transition_source_tests`: all OK.
 - **Live windowed probes (`1280x720`, `r_fullscreen 0`, isolated homes under
-  `.agents/temp/stvef-after/`):**
+  `.agents/temp/`):**
   - `stvef-sp` and `stvef-mp` main menus verified visually at `cl_menuAspect 0`
     (full 16:9, zero edge clipping) and `cl_menuAspect 1` (centered 4:3 with
     160 px pillarboxes) on Vulkan and GLx.
   - Live loopback `globalservers 0/1/5` against two local mock masters verified
     `sv_master1` (1 server parsed), `sv_master2` (2 servers parsed), and `0-4`
     usage rejection.
+  - **Menu-driven Holomatch server browser (`Holomatch cgame / UI` gate):**
+    driven via user-approved `+set in_synthetic 1` on an unswitched private
+    desktop through `Main Menu -> MULTI MATCH -> SEARCH FOR SERVER -> SERVERS`
+    in `meson/build/win32-dev/fntech3.exe` (`1280x720`, `cl_menuAspect 1`,
+    Vulkan):
+    - Loopback mock masters (`sv_master1` and `sv_master2` pointed at distinct
+      local mock masters + mock game servers): `INTERNET1` sent
+      `getservers 24 empty full` to `sv_master1`, parsed 1 server, queried
+      `getinfo`, and displayed `MOCKMASTER1 ARENA | HM_BORG1 | 3/ 8 | baseEF |
+      UDP | 1 *` with map levelshot; `INTERNET2` sent `getservers 24 empty full`
+      to `sv_master2`, parsed 1 server, queried `getinfo`, and displayed
+      `MOCKMASTER2 COMMUNITY | HM_VOY1 | 5/ 16 | baseEF | UDP | 1 *` with map
+      levelshot (`rc = 0`).
+    - Stock live defaults (no `sv_master*` override): `INTERNET1` queried
+      `master.stef1.ravensoft.com:27953` (`12.206.251.141:27953`), and
+      `INTERNET2` queried `efmaster.tjps.eu` (`159.69.72.60:27953`), parsed 26
+      live servers, pinged them, and displayed `26 of 26 Holomatch Servers.`
+      with map previews, player counts, game types, `UDP` under `PORT`, and live
+      pings (`21..81 ms`, `rc = 0`).
+  - **Public dedicated server listing (`Optional services` gate):**
+    user-approved temporary `meson/build/win32-dev/fntech3.ded.exe` run (`+set
+    com_gameProfile stvef-mp +set dedicated 2 +set net_enabled 1 +set net_port
+    27965 +set sv_master 1 +set sv_master1 "" +set sv_master2 efmaster.tjps.eu
+    +set sv_hostname "fnTech3 STVEF probe" +map hm_borg1`):
+    - Baseline `getservers 24 full empty` query to `efmaster.tjps.eu`
+      (`159.69.72.60:27953`) returned 26 servers.
+    - Observed in `qconsole.log`: `efmaster.tjps.eu resolved to
+      159.69.72.60:27953`, `Sending heartbeat to efmaster.tjps.eu`, followed
+      immediately by `SV packet 159.69.72.60 : getinfo` from the live master.
+    - Re-querying `efmaster.tjps.eu:27953` returned 27 servers, with the single
+      added entry being `<host public IPv4>:27965` (redacted; a self-`getinfo`
+      from the same LAN to its own WAN IP timed out as expected under home-NAT
+      hairpinning, so listing identity rests on the master's observed `getinfo`
+      poll plus the immediate `26 -> 27` appearance of the host's public IPv4
+      and chosen port `27965`).
+    - Immediately stopped cleanly via loopback `rcon quit` (`rc = 0`, invoking
+      `SV_MasterShutdown` which emits `\heartbeat\` and `\heartstop\`).
+      Observed that `efmaster.tjps.eu` retains entries briefly across its own
+      expiry window after shutdown (count remained 27 at +3.5 s and +45 s).
   - `stvef-sp` `voy2` and `stvef-mp` `hm_borg1` verified visually on GLx and
     Vulkan RT compute (`r_rt_mode 1`, `r_rt_backend 2`, exit 0).
   - Read-only retail installation `E:\Games\Star Trek Voyager Elite Force`
