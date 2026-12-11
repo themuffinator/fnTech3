@@ -30,15 +30,59 @@ EXPECTED.update({
     'QUAKE3': (27960, 'master.quake3arena.com', 27950) + QUAKE,
     'RTCW_MP': (27960, 'wolfmaster.idsoftware.com', 27950, 'Wolfenstein-1', 'WolfFlatline-1', 1),
     'WOLFET': (27960, 'etmaster.idsoftware.com', 27950, 'EnemyTerritory-1', 'ETFlatline-1', 1),
-    'STVEF_MP': (27960, 'master.stef1.ravensoft.com:27953', 27953, 'STEF1', 'STEF1', 2),
-    'JKA_MP': (29070, 'masterjk3.ravensoft.com', 29060) + QUAKE,
-    'JK2_MP': (28070, 'masterjk2.ravensoft.com', 28060) + QUAKE,
+    'STVEF_MP': (27960, 'efmaster.tjps.eu', 27953, 'STEF1', 'STEF1', 2),
+    'JKA_MP': (29070, 'master.jkhub.org', 29060) + QUAKE,
+    'JK2_MP': (28070, 'master.jkhub.org', 28060) + QUAKE,
     'MOHAA': (12203, None, 27950) + QUAKE,
 })
-# sv_master2's default where the retail master has gone: Raven's Elite Force
-# master no longer answers, and Lilium Voyager's community one does
-# (docs/fntech3/2026-10-24-stvef-playability.md).
-COMMUNITY = {'STVEF_MP': 'efmaster.tjps.eu'}
+# Confirmed-live master servers per profile (2026-12-11 live UDP IPv4/IPv6 audit,
+# deduplicated by IP; dead retail and community masters dropped).
+MASTERS = {
+    'QUAKE3': [
+        'master.quake3arena.com',
+        'master.ioquake3.org',
+        'master.maverickservers.com',
+        'master0.excessiveplus.net',
+        'dpmaster.deathmask.net',
+    ],
+    'RTCW_MP': [
+        'wolfmaster.idsoftware.com',
+        'master.iortcw.org',
+        'dpmaster.deathmask.net',
+    ],
+    'WOLFET': [
+        'etmaster.idsoftware.com',
+        'master.etlegacy.com',
+        'etmaster.net',
+    ],
+    'STVEF_MP': [
+        'efmaster.tjps.eu',
+        'master.stvef.org',
+    ],
+    'JKA_MP': [
+        'master.jkhub.org',
+        'master.ouned.de',
+        'master.moviebattles.org',
+    ],
+    'JK2_MP': [
+        'master.jkhub.org',
+        'master.ouned.de',
+    ],
+}
+QUERY_NAMES = {
+    'RTCW_MP': 'wolfmp',
+    'WOLFET': 'EnemyTerritory',
+    'STVEF_MP': 'EliteForce',
+    'JKA_MP': 'JediAcademy',
+    'JK2_MP': 'JediOutcast',
+}
+RETIRED = {
+    'QUAKE3': ['master3.idsoftware.com', 'master.quakeservers.net:27950'],
+    'RTCW_MP': ['wolfmaster.s4ndmod.com', 'master.rtcwmp.com:27950'],
+    'STVEF_MP': ['master.stef1.ravensoft.com:27953', 'MASTER.GAMESPY.COM:27900', 'master.ioef.org'],
+    'JKA_MP': ['masterjk3.ravensoft.com', 'master.openjk.org:29060'],
+    'JK2_MP': ['masterjk2.ravensoft.com:28060', 'master.jk2files.com'],
+}
 
 # The keys each retail SVC_Info adds beyond Quake III's, in its order, for
 # the cvar values given in VALUES below.
@@ -110,37 +154,65 @@ class LegacyServerDiscoveryTests(unittest.TestCase):
     def test_ports_masters_and_heartbeat_names(self):
         profile = (ROOT / 'code/qcommon/game_profile.cpp').read_text(encoding='utf-8')
         functions = '\n'.join(function(profile, signature) for signature in (
-            'int Com_GameDefaultServerPort( void )', 'const char *Com_GameDefaultMasterServer( void )',
+            'int Com_GameDefaultServerPort( void )',
+            'const char *Com_GameMasterServer( int index )',
+            'const char *Com_GameDefaultMasterServer( void )',
             'const char *Com_GameCommunityMasterServer( void )',
-            'int Com_GameMasterPort( void )', 'const char *Com_GameHeartbeatName( void )',
+            'static int Com_HostEqualsIgnoreCase( const char *start, size_t len, const char *candidate )',
+            'int Com_GameMasterServerIsRetired( const char *address )',
+            'int Com_GameMasterPort( void )',
+            'const char *Com_GameMasterQueryName( void )',
+            'const char *Com_GameHeartbeatName( void )',
             'const char *Com_GameFlatlineName( void )'))
         header = (ROOT / 'code/qcommon/game_profile.h').read_text(encoding='utf-8')
+        self.assertIn('Com_GameMasterServer( int index );', header)
+        self.assertIn('Com_GameMasterServerIsRetired( const char *address );', header)
         for name in ('Com_GameDefaultMasterServer', 'Com_GameCommunityMasterServer', 'Com_GameMasterPort',
-                     'Com_GameHeartbeatName', 'Com_GameFlatlineName'):
+                     'Com_GameMasterQueryName', 'Com_GameHeartbeatName', 'Com_GameFlatlineName'):
             self.assertIn(name + '( void );', header)
-        source = '#include <cstdio>\n#include <cstddef>\n' + PREDICATES + 'extern "C" {\n' + functions + r'''
+        retired_checks = []
+        for pname, addrs in RETIRED.items():
+            for addr in addrs:
+                retired_checks.append(f'id = ID_{pname}; assert(Com_GameMasterServerIsRetired("{addr}") == 1);')
+            for live in MASTERS.get(pname, ()):
+                retired_checks.append(f'id = ID_{pname}; assert(Com_GameMasterServerIsRetired("{live}") == 0);')
+            retired_checks.append(f'id = ID_{pname}; assert(Com_GameMasterServerIsRetired("custom.example:27950") == 0);')
+            retired_checks.append(f'id = ID_{pname}; assert(Com_GameMasterServerIsRetired("[2001:db8::1]:27953") == 0);')
+            retired_checks.append(f'id = ID_{pname}; assert(Com_GameMasterServerIsRetired("") == 0);')
+        source = '#include <cassert>\n#include <cstdio>\n#include <cstddef>\n' + PREDICATES + 'extern "C" {\n' + functions + r'''
 }
 int main() {
     for (id = 0; id <= ID_Q3TEST; ++id) {
-        const char *master = Com_GameDefaultMasterServer();
-        const char *community = Com_GameCommunityMasterServer();
-        std::printf("%d %d %s %d %s %s %s\n", id, Com_GameDefaultServerPort(), master ? master : "-",
-            Com_GameMasterPort(), Com_GameHeartbeatName(), Com_GameFlatlineName(), community ? community : "-");
+        const char *m0 = Com_GameDefaultMasterServer();
+        const char *m1 = Com_GameCommunityMasterServer();
+        assert(m0 == Com_GameMasterServer(0));
+        assert(m1 == Com_GameMasterServer(1));
+        assert(Com_GameMasterServer(-1) == nullptr);
+        assert(Com_GameMasterServer(5) == nullptr);
+        std::printf("%d %d %s %d %s %s %s %s %s %s %s %s\n", id, Com_GameDefaultServerPort(),
+            m0 ? m0 : "-", Com_GameMasterPort(), Com_GameHeartbeatName(), Com_GameFlatlineName(),
+            Com_GameMasterQueryName(),
+            Com_GameMasterServer(0) ? Com_GameMasterServer(0) : "-",
+            Com_GameMasterServer(1) ? Com_GameMasterServer(1) : "-",
+            Com_GameMasterServer(2) ? Com_GameMasterServer(2) : "-",
+            Com_GameMasterServer(3) ? Com_GameMasterServer(3) : "-",
+            Com_GameMasterServer(4) ? Com_GameMasterServer(4) : "-");
     }
-}
-'''
+''' + '\n'.join(retired_checks) + '\n    return 0;\n}\n'
         rows = [line.split() for line in self.compile_run(source).splitlines()]
         self.assertEqual(len(rows), len(PROFILE_IDS))
         for row in rows:
             name = PROFILE_IDS[int(row[0])]
             port, master, master_port, heartbeat, flatline, _ = EXPECTED[name]
+            expected_slots = (MASTERS.get(name, []) + ['-'] * 5)[:5]
             with self.subTest(profile=name):
                 self.assertEqual(int(row[1]), port)
                 self.assertEqual(row[2], master or '-')
                 self.assertEqual(int(row[3]), master_port)
                 self.assertEqual(row[4], heartbeat)
                 self.assertEqual(row[5], flatline)
-                self.assertEqual(row[6], COMMUNITY.get(name, '-'))
+                self.assertEqual(row[6], QUERY_NAMES.get(name, 'Quake3Arena'))
+                self.assertEqual(row[7:12], expected_slots)
 
     def test_info_keys_and_shutdown(self):
         main = (ROOT / 'code/server/sv_main.cpp').read_text(encoding='utf-8')
@@ -256,9 +328,10 @@ int main() {
         self.assertIn('const char *kind = stopping ? "heartstop" : "heartbeat";', beat)
         self.assertEqual(beat.count('kind, Cvar_VariableIntegerValue( "net_port'), 2)
         self.assertNotIn('STVEF_HEARTBEAT_GAME', main)
-        init = (ROOT / 'code/server/sv_init.cpp').read_text(encoding='utf-8')
-        self.assertIn('index == 0 && defaultMaster ? defaultMaster :\n\t\t\tindex == 1 && communityMaster ? communityMaster : ""',
-                      init.replace('\r\n', '\n'))
+        init = (ROOT / 'code/server/sv_init.cpp').read_text(encoding='utf-8').replace('\r\n', '\n')
+        self.assertIn('const char *masterDefault = Com_GameMasterServer( index );', init)
+        self.assertIn('Com_GameMasterServerIsRetired( current )', init)
+        self.assertIn('Com_StartupVariable( sv_master[ index ]->name );', init)
         client = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='utf-8')
         browse = function(client, 'static void CL_GlobalServers_f( void ) {')
         self.assertIn('BigShort( static_cast<short>( Com_GameMasterPort() ) )', browse)

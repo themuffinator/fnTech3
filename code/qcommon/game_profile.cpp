@@ -1780,32 +1780,152 @@ int Com_GameDefaultServerPort( void )
 	return 27960;
 }
 
+const char *Com_GameMasterServer( int index )
+{
+	/* Live-verified master servers per profile (2026-12-11 UDP IPv4/IPv6 audit,
+	 * deduplicated by IP; retired/unresponsive retail and community hosts dropped
+	 * per invariant 12). Quake Live lists through Steam, Medal of Honor through
+	 * retired GameSpy, and single-player / 1999 test profiles publish nowhere. */
+	if ( index < 0 ) return NULL;
+	if ( Com_GameIsQuake3() ) {
+		static const char *const kMasters[] = {
+			"master.quake3arena.com",
+			"master.ioquake3.org",
+			"master.maverickservers.com",
+			"master0.excessiveplus.net",
+			"dpmaster.deathmask.net",
+		};
+		return index < static_cast<int>( sizeof( kMasters ) / sizeof( kMasters[0] ) )
+			? kMasters[index] : NULL;
+	}
+	if ( Com_GameIsRTCWMP() ) {
+		static const char *const kMasters[] = {
+			"wolfmaster.idsoftware.com",
+			"master.iortcw.org",
+			"dpmaster.deathmask.net",
+		};
+		return index < static_cast<int>( sizeof( kMasters ) / sizeof( kMasters[0] ) )
+			? kMasters[index] : NULL;
+	}
+	if ( Com_GameIsWolfET() ) {
+		static const char *const kMasters[] = {
+			"etmaster.idsoftware.com",
+			"master.etlegacy.com",
+			"etmaster.net",
+		};
+		return index < static_cast<int>( sizeof( kMasters ) / sizeof( kMasters[0] ) )
+			? kMasters[index] : NULL;
+	}
+	if ( Com_GameIsSTVEFMP() ) {
+		static const char *const kMasters[] = {
+			"efmaster.tjps.eu",
+			"master.stvef.org",
+		};
+		return index < static_cast<int>( sizeof( kMasters ) / sizeof( kMasters[0] ) )
+			? kMasters[index] : NULL;
+	}
+	if ( Com_GameIsJKAMP() ) {
+		/* master.ouned.de shares IPv4 78.47.50.174 with master.jk2mv.org but
+		 * omits master.jk2mv.org's unresponsive AAAA record on 29060. */
+		static const char *const kMasters[] = {
+			"master.jkhub.org",
+			"master.ouned.de",
+			"master.moviebattles.org",
+		};
+		return index < static_cast<int>( sizeof( kMasters ) / sizeof( kMasters[0] ) )
+			? kMasters[index] : NULL;
+	}
+	if ( Com_GameIsJK2MP() ) {
+		static const char *const kMasters[] = {
+			"master.jkhub.org",
+			"master.ouned.de",
+		};
+		return index < static_cast<int>( sizeof( kMasters ) / sizeof( kMasters[0] ) )
+			? kMasters[index] : NULL;
+	}
+	return NULL;
+}
+
 const char *Com_GameDefaultMasterServer( void )
 {
-	/* sv_master1's default in each retail engine's SV_Init, which its client
-	 * also asks for servers: quake3.exe 1.32 0x439345, WolfMP.exe 1.4
-	 * 0x439a53, etded.exe 2.60b 0x42c856, stvoyHM.exe 1.20 0x434091 (with
-	 * the port written in), jamp.exe 1.01 0x45f1b0, jk2mp.exe 1.02a 0x44dff3.
-	 * Quake Live lists servers through Steam, Medal of Honor through GameSpy,
-	 * and the single-player and test profiles publish nowhere. */
-	if ( Com_GameIsQuake3() ) return "master.quake3arena.com";
-	if ( Com_GameIsRTCWMP() ) return "wolfmaster.idsoftware.com";
-	if ( Com_GameIsWolfET() ) return "etmaster.idsoftware.com";
-	if ( Com_GameIsSTVEFMP() ) return "master.stef1.ravensoft.com:27953";
-	if ( Com_GameIsJKAMP() ) return "masterjk3.ravensoft.com";
-	if ( Com_GameIsJK2MP() ) return "masterjk2.ravensoft.com";
-	return NULL;
+	return Com_GameMasterServer( 0 );
 }
 
 const char *Com_GameCommunityMasterServer( void )
 {
-	/* sv_master2's default, where the retail master has gone and players
-	 * have moved to a community one. Raven's Elite Force master answered none
-	 * of three getservers queries on 2026-10-24; efmaster.tjps.eu, which
-	 * Lilium Voyager 1.40 lists as its sv_master2, answered in Holomatch's
-	 * own text format on Raven's port (docs/fntech3/2026-10-24-stvef-playability.md). */
-	if ( Com_GameIsSTVEFMP() ) return "efmaster.tjps.eu";
-	return NULL;
+	return Com_GameMasterServer( 1 );
+}
+
+static int Com_HostEqualsIgnoreCase( const char *start, size_t len, const char *candidate )
+{
+	size_t i;
+	if ( !candidate ) return 0;
+	for ( i = 0; i < len; ++i ) {
+		unsigned char a = static_cast<unsigned char>( start[i] );
+		unsigned char b = static_cast<unsigned char>( candidate[i] );
+		if ( !b ) return 0;
+		if ( a >= 'A' && a <= 'Z' ) a = static_cast<unsigned char>( a - 'A' + 'a' );
+		if ( b >= 'A' && b <= 'Z' ) b = static_cast<unsigned char>( b - 'A' + 'a' );
+		if ( a != b ) return 0;
+	}
+	return candidate[len] == '\0' ? 1 : 0;
+}
+
+int Com_GameMasterServerIsRetired( const char *address )
+{
+	if ( !address ) return 0;
+	while ( *address == ' ' || *address == '\t' ) ++address;
+	if ( !*address || *address == '[' ) return 0;
+	const char *end = address;
+	while ( *end && *end != ':' && *end != ' ' && *end != '\t' && *end != '/' ) ++end;
+	const size_t len = static_cast<size_t>( end - address );
+	if ( len == 0 ) return 0;
+
+	const char *const *retired = NULL;
+	size_t count = 0;
+	if ( Com_GameIsQuake3() ) {
+		static const char *const kRetired[] = {
+			"master3.idsoftware.com",
+			"master.quakeservers.net",
+		};
+		retired = kRetired;
+		count = sizeof( kRetired ) / sizeof( kRetired[0] );
+	} else if ( Com_GameIsRTCWMP() ) {
+		static const char *const kRetired[] = {
+			"wolfmaster.s4ndmod.com",
+			"master.rtcwmp.com",
+		};
+		retired = kRetired;
+		count = sizeof( kRetired ) / sizeof( kRetired[0] );
+	} else if ( Com_GameIsSTVEFMP() ) {
+		static const char *const kRetired[] = {
+			"master.stef1.ravensoft.com",
+			"master.gamespy.com",
+			"master.ioef.org",
+		};
+		retired = kRetired;
+		count = sizeof( kRetired ) / sizeof( kRetired[0] );
+	} else if ( Com_GameIsJKAMP() ) {
+		static const char *const kRetired[] = {
+			"masterjk3.ravensoft.com",
+			"master.openjk.org",
+		};
+		retired = kRetired;
+		count = sizeof( kRetired ) / sizeof( kRetired[0] );
+	} else if ( Com_GameIsJK2MP() ) {
+		static const char *const kRetired[] = {
+			"masterjk2.ravensoft.com",
+			"master.jk2files.com",
+		};
+		retired = kRetired;
+		count = sizeof( kRetired ) / sizeof( kRetired[0] );
+	}
+	for ( size_t i = 0; i < count; ++i ) {
+		if ( Com_HostEqualsIgnoreCase( address, len, retired[i] ) ) {
+			return 1;
+		}
+	}
+	return 0;
 }
 
 int Com_GameMasterPort( void )
@@ -1818,6 +1938,18 @@ int Com_GameMasterPort( void )
 	if ( Com_GameIsJKAMP() ) return 29060;
 	if ( Com_GameIsJK2MP() ) return 28060;
 	return 27950;
+}
+
+const char *Com_GameMasterQueryName( void )
+{
+	/* Game token sent in IPv6 getserversExt queries (verified live against
+	 * dpmaster.deathmask.net, master.iortcw.org, and efmaster.tjps.eu). */
+	if ( Com_GameIsRTCWMP() ) return "wolfmp";
+	if ( Com_GameIsWolfET() ) return "EnemyTerritory";
+	if ( Com_GameIsSTVEFMP() ) return "EliteForce";
+	if ( Com_GameIsJKAMP() ) return "JediAcademy";
+	if ( Com_GameIsJK2MP() ) return "JediOutcast";
+	return "Quake3Arena";
 }
 
 const char *Com_GameHeartbeatName( void )

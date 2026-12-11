@@ -169,7 +169,7 @@ static bool isQ3Test = false;
 static int Com_GameIsQ3Test( void ) { return isQ3Test ? 1 : 0; }
 static int Com_GameIsSTVEFMP( void ) { return isSTVEFMP ? 1 : 0; }
 static int Com_GameMasterPort( void ) { return isSTVEFMP ? 27953 : 27950; }
-static const char *Com_GameHeartbeatName( void ) { return isSTVEFMP ? "STEF1" : "QuakeArena-1"; }
+static const char *Com_GameMasterQueryName( void ) { return isSTVEFMP ? "EliteForce" : "Quake3Arena"; }
 static void CL_Q3TestGlobalServers_f( void ) { assert( false ); }
 static int Cmd_Argc( void ) { return static_cast<int>( cmdArgs.size() ); }
 static const char *Cmd_Argv( int i ) { return ( i >= 0 && i < static_cast<int>( cmdArgs.size() ) ) ? cmdArgs[i].c_str() : ""; }
@@ -271,13 +271,13 @@ int main() {
     assert( sent.size() == 1 && sent[0].second == "getservers 24 full demo" );
     cvarFloats["fs_restrict"] = 0.0f;
 
-    // IPv6 getserversExt names STEF1 rather than Quake3Arena.
+    // IPv6 getserversExt names EliteForce rather than Quake3Arena (verified live on efmaster.tjps.eu).
     cvarInts["net_enabled"] = NET_ENABLEV4;
     Run( { "globalservers", "3", "24", "full" } );
-    assert( sent.size() == 1 && sent[0].second == "getserversExt STEF1 24 full" );
+    assert( sent.size() == 1 && sent[0].second == "getserversExt EliteForce 24 full" );
     cvarInts["net_enabled"] = 0;
     Run( { "globalservers", "3", "24", "full" } );
-    assert( sent.size() == 1 && sent[0].second == "getserversExt STEF1 24 ipv6 full" );
+    assert( sent.size() == 1 && sent[0].second == "getserversExt EliteForce 24 ipv6 full" );
 
     // Other profiles keep ioquake3's 0 = all and 1-5 = sv_master1..sv_master5.
     isSTVEFMP = false;
@@ -319,6 +319,48 @@ int main() {
         self.assertIn('if ( Com_GameIsSTVEFMP() ) {', info_fn)
         self.assertIn('Info_SetValueForKey( ping.info, "nettype", isUdp ? "udp" : "???" );', info_fn)
         self.assertIn('Info_SetValueForKey( ping.info, "nettype", va( "%d", type ) );', info_fn)
+
+    def test_extended_response_parses_mixed_ipv6_and_holomatch_hex_ipv4(self):
+        compiler = shutil.which('clang++') or shutil.which('g++')
+        if not compiler:
+            self.skipTest('C++17 compiler unavailable')
+        client = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='utf-8')
+        packet = function(client, 'static void CL_ServersResponsePacket( const netadr_t* from, msg_t *msg, qboolean extended ) {')
+        self.assertIn('CL_STVEFParseMasterEntry( buffptr, buffend, extended != qfalse, entry )', packet)
+        harness = r'''
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include "code/client/client_stvef_masters.hpp"
+
+int main() {
+    // Mixed getserversExtResponse body as returned by efmaster.tjps.eu:
+    // '\' followed by 12 ASCII hex digits can be terminated by '/' (next IPv6 entry)
+    // when allowSlash=true, and rejected when allowSlash=false.
+    const char *mixed = "5D836B606D39/next";
+    STVEFMasterEntry entry{};
+    assert(!CL_STVEFParseMasterEntry(reinterpret_cast<const std::uint8_t *>(mixed),
+        reinterpret_cast<const std::uint8_t *>(mixed + std::strlen(mixed)), false, entry));
+    assert(CL_STVEFParseMasterEntry(reinterpret_cast<const std::uint8_t *>(mixed),
+        reinterpret_cast<const std::uint8_t *>(mixed + std::strlen(mixed)), true, entry));
+    assert(entry.ip[0] == 0x5D && entry.ip[1] == 0x83 && entry.ip[2] == 0x6B && entry.ip[3] == 0x60);
+    assert(entry.port == 0x6D39);
+    std::puts("mixed ext ok");
+    return 0;
+}
+'''
+        (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='stvef-ext-masters-', dir=ROOT / '.tmp') as folder:
+            cpp, exe = Path(folder) / 'probe.cpp', Path(folder) / 'probe.exe'
+            cpp.write_text(harness, encoding='utf-8')
+            sanitizer = [] if os.name == 'nt' else ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+            built = subprocess.run([compiler, *compiler_target_args(compiler), '-std=c++17', '-O1', '-Wall',
+                                    '-Werror', '-D_CRT_SECURE_NO_WARNINGS', *sanitizer, '-I', str(ROOT),
+                                    str(cpp), '-o', str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertEqual(ran.stdout.strip(), 'mixed ext ok')
 
 
 if __name__ == '__main__':

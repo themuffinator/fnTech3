@@ -454,14 +454,20 @@ int Com_GamePreferredProtocol( void );
 int Com_GamePreferredDemoProtocol( void );
 /* The server port a profile listens on when net_port is not set. */
 int Com_GameDefaultServerPort( void );
-/* The master a profile's retail server publishes to and its browser asks
- * (sv_master1's default), or NULL where the profile has none of this kind. */
+/* The live master server for sv_master<index + 1> (index 0..MAX_MASTER_SERVERS-1),
+ * or NULL when that slot has no default master for the active profile. */
+const char *Com_GameMasterServer( int index );
+/* The primary master (sv_master1's default), or NULL where the profile has none. */
 const char *Com_GameDefaultMasterServer( void );
-/* The community master that sv_master2 defaults to where the retail one has
- * gone, or NULL. */
+/* The secondary master (sv_master2's default), or NULL. */
 const char *Com_GameCommunityMasterServer( void );
+/* True when `address` names a confirmed-retired legacy master for the active
+ * profile (so inherited retail configs do not override live defaults). */
+int Com_GameMasterServerIsRetired( const char *address );
 /* The port a master address is sent to when it names none. */
 int Com_GameMasterPort( void );
+/* The game name sent in IPv6 getserversExt master queries. */
+const char *Com_GameMasterQueryName( void );
 /* The game a "heartbeat" names, and the one it names at shutdown. */
 const char *Com_GameHeartbeatName( void );
 const char *Com_GameFlatlineName( void );

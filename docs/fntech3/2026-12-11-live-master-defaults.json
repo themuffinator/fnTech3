@@ -1,0 +1,133 @@
+{
+  "record": "2026-12-11-live-master-defaults.md",
+  "date": "2026-12-11",
+  "profiles": [
+    "q3",
+    "rtcw-mp",
+    "wolfet",
+    "stvef-mp",
+    "jka-mp",
+    "jk2-mp"
+  ],
+  "evidence": [
+    "Source",
+    "Unit",
+    "Build",
+    "Live"
+  ],
+  "gatesClosed": [],
+  "baseCommit": "fa26912a358172f7fade4524f6c80005b726ed06",
+  "platform": "Windows x86 (MSVC 32-bit, /W4 /WX)",
+  "runtime": {
+    "client": "meson/build/win32-dev/fntech3.exe",
+    "clientSha256": "af1e5a168de502b833a4a2cce4e560c3da1396d00b1115b7b385e76aa845baba"
+  },
+  "defaults": {
+    "q3": {
+      "port": 27950,
+      "queryName": "Quake3Arena",
+      "masters": [
+        "master.quake3arena.com",
+        "master.ioquake3.org",
+        "master.maverickservers.com",
+        "master0.excessiveplus.net",
+        "dpmaster.deathmask.net"
+      ],
+      "dropped": [
+        "master3.idsoftware.com (NXDOMAIN)",
+        "master.quakeservers.net (timeout)",
+        "directory.ioquake3.org (duplicate IPv4 138.68.50.7)"
+      ],
+      "liveClientMaxTotal": 1505
+    },
+    "rtcw-mp": {
+      "port": 27950,
+      "queryName": "wolfmp",
+      "masters": [
+        "wolfmaster.idsoftware.com",
+        "master.iortcw.org",
+        "dpmaster.deathmask.net"
+      ],
+      "dropped": [
+        "wolfmaster.s4ndmod.com (timeout)",
+        "master.rtcwmp.com (timeout)"
+      ],
+      "liveClientMaxTotal": 103,
+      "liveIpv6ExtParsed": [
+        31,
+        57
+      ]
+    },
+    "wolfet": {
+      "port": 27950,
+      "queryName": "EnemyTerritory",
+      "masters": [
+        "etmaster.idsoftware.com",
+        "master.etlegacy.com",
+        "etmaster.net"
+      ],
+      "dropped": [
+        "master0.etmaster.net (duplicate IPv4 91.220.53.121)"
+      ],
+      "liveClientMaxTotal": 557
+    },
+    "stvef-mp": {
+      "port": 27953,
+      "queryName": "EliteForce",
+      "masters": [
+        "efmaster.tjps.eu",
+        "master.stvef.org"
+      ],
+      "dropped": [
+        "master.stef1.ravensoft.com:27953 (timeout)",
+        "master.gamespy.com:27900 (NXDOMAIN)",
+        "master.ioef.org (timeout)"
+      ],
+      "liveClientIpv4Parsed": [
+        26,
+        25
+      ],
+      "liveClientIpv6ExtParsed": 34,
+      "retailConfigMigratedFromGamespy": true,
+      "cliEmptyOverridePreserved": true
+    },
+    "jka-mp": {
+      "port": 29060,
+      "queryName": "JediAcademy",
+      "masters": [
+        "master.jkhub.org",
+        "master.ouned.de",
+        "master.moviebattles.org"
+      ],
+      "dropped": [
+        "masterjk3.ravensoft.com (timeout)",
+        "master.openjk.org (NXDOMAIN)",
+        "master.jk2mv.org (duplicate IPv4 78.47.50.174 + unresponsive IPv6 AAAA)"
+      ],
+      "liveClientMaxTotal": 261
+    },
+    "jk2-mp": {
+      "port": 28060,
+      "queryName": "JediOutcast",
+      "masters": [
+        "master.jkhub.org",
+        "master.ouned.de"
+      ],
+      "dropped": [
+        "masterjk2.ravensoft.com (timeout)",
+        "master.jk2files.com (timeout)",
+        "master.jk2mv.org (duplicate IPv4 78.47.50.174 + unresponsive IPv6 AAAA)"
+      ],
+      "liveClientMaxTotal": 33
+    }
+  },
+  "files": [
+    "code/qcommon/game_profile.h",
+    "code/qcommon/game_profile.cpp",
+    "code/server/sv_init.cpp",
+    "code/client/client_stvef_masters.hpp",
+    "code/client/cl_main.cpp",
+    "tests/legacy_server_discovery_tests.py",
+    "tests/stvef_master_list_tests.py"
+  ]
+}
