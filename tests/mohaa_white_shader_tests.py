@@ -36,13 +36,16 @@ class MohaaWhiteShaderTests(unittest.TestCase):
         branch = main[main.index("// Medal of Honor ships Quake III's character sheet"):]
         branch = branch[:branch.index('} else {')]
         self.assertIn('cls.whiteShader = CL_MOHAAWhite();', branch)
+        self.assertIn('cls.additiveWhiteShader = CL_MOHAAWhiteAdditive();', branch)
 
     def test_fades_and_letterbox_draw_with_the_registered_picture(self):
         text = (ROOT / 'code/client/cl_mohaa.cpp').read_text(encoding='utf-8', errors='replace')
         fades = function(text, 'void CL_MOHAADrawFades( void ) {')
         self.assertNotIn('CL_MOHAAWhite', fades)
         self.assertNotIn('RegisterShaderFromRGBA', fades)
-        self.assertEqual(fades.count('cls.whiteShader'), 3)
+        self.assertNotIn('RegisterShaderNoMip', fades)
+        self.assertIn('cls.additiveWhiteShader', fades)
+        self.assertEqual(fades.count('cls.whiteShader'), 4)
 
 
 if __name__ == '__main__':

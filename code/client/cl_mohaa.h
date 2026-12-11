@@ -109,6 +109,7 @@ vm_t *CL_MOHAALoadUI( void );
 /* The engine's own white picture for fills: the game's "white" is an
  * additive sprite. */
 qhandle_t CL_MOHAAWhite( void );
+qhandle_t CL_MOHAAWhiteAdditive( void );
 /* The in-game HUD menus, drawn after the client game's 2D and the prints. */
 void CL_MOHAAUIDrawHud( void );
 /* True while `saveshot` draws its frame of the view alone: nothing 2D --
@@ -124,6 +125,7 @@ bool CL_MOHAAUIModel( const char *name, qhandle_t *renderer, void **tiki );
  * 159). */
 void CL_MOHAAUIShowMenu( const char *name, bool force );
 void CL_MOHAAUIHideMenu( const char *name, bool force );
+void CL_MOHAAUIForceMenuOff( bool force );
 void CL_MOHAAUIShowScoreboard( const char *menuName );
 void CL_MOHAAUIHideScoreboard( void );
 void CL_MOHAAUISetScoreboardItem( int item, const char *const data[8], const float *textColor,

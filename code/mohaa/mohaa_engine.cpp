@@ -5,11 +5,15 @@
 
 #include "qcommon/q_shared.h"
 #include "qcommon/qcommon.h"
+#include "compat/mohaa_localization.hpp"
 #include "mohaa_tiki.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -120,6 +124,89 @@ void FS_CanonicalFilename( char *filename ) {
 		}
 	}
 	*dest = 0;
+}
+
+} // extern "C"
+
+namespace {
+
+fntech3::mohaa::LocalizationTable localizationTable;
+bool localizationLoaded = false;
+
+bool StartsWithCaseInsensitive( const char *text, const char *prefix ) {
+	if ( !text || !prefix ) {
+		return false;
+	}
+	while ( *prefix ) {
+		if ( std::tolower( static_cast<unsigned char>( *text ) )
+			!= std::tolower( static_cast<unsigned char>( *prefix ) ) ) {
+			return false;
+		}
+		text++;
+		prefix++;
+	}
+	return true;
+}
+
+} // namespace
+
+extern "C" {
+
+void MOHAA_LocalizationInit( void ) {
+	localizationTable.Clear();
+	localizationLoaded = true;
+
+	int count = 0;
+	char **files = FS_ListFiles( "global", ".txt", &count );
+	if ( !files || count <= 0 ) {
+		if ( files ) {
+			FS_FreeFileList( files );
+		}
+		return;
+	}
+
+	std::vector<std::string> names;
+	names.reserve( static_cast<std::size_t>( count ) );
+	for ( int i = 0; i < count; i++ ) {
+		if ( files[i] && StartsWithCaseInsensitive( files[i], "localization" ) ) {
+			names.emplace_back( files[i] );
+		}
+	}
+	FS_FreeFileList( files );
+
+	std::sort( names.begin(), names.end(), []( const std::string &a, const std::string &b ) {
+		return Q_stricmp( a.c_str(), b.c_str() ) < 0;
+	} );
+
+	for ( const std::string &name : names ) {
+		char path[MAX_QPATH];
+		Com_sprintf( path, sizeof( path ), "global/%s", name.c_str() );
+		void *buf = nullptr;
+		const int len = FS_ReadFile( path, &buf );
+		if ( len > 0 && buf ) {
+			localizationTable.Parse( std::string_view( static_cast<const char *>( buf ), static_cast<std::size_t>( len ) ) );
+		}
+		if ( buf ) {
+			FS_FreeFile( buf );
+		}
+	}
+	Com_DPrintf( "Medal of Honor: loaded %zu localization entries from %zu file(s)\n",
+		localizationTable.EntryCount(), names.size() );
+}
+
+void MOHAA_LocalizationShutdown( void ) {
+	localizationTable.Clear();
+	localizationLoaded = false;
+}
+
+const char *MOHAA_ConvertString( const char *text ) {
+	if ( !text || !text[0] ) {
+		return text;
+	}
+	if ( !localizationLoaded ) {
+		MOHAA_LocalizationInit();
+	}
+	return localizationTable.ConvertString( text );
 }
 
 /* What the model cache holds, for its status command. */

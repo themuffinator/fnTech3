@@ -2104,6 +2104,22 @@ static void Cvar_Trim( qboolean verbose )
 
 /*
 ============
+Cvar_Next
+============
+*/
+cvar_t *Cvar_Next( cvar_t *var )
+{
+	cvar_t *cur = var ? var->next : cvar_vars;
+
+	while ( cur && ( cur->flags & CVAR_PRIVATE ) ) {
+		cur = cur->next;
+	}
+	return cur;
+}
+
+
+/*
+============
 Cvar_Restart_f
 
 Resets all cvars to their hardcoded values

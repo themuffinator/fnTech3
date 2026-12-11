@@ -5999,6 +5999,7 @@ static void CL_InitRenderer( void ) {
 		cls.charSetShader = re.RegisterShader( "gfx/2d/bigchars" );
 		cls.recordShader = 0;
 		cls.whiteShader = CL_MOHAAWhite();
+		cls.additiveWhiteShader = CL_MOHAAWhiteAdditive();
 		cls.consoleShader = cls.whiteShader;
 		cls.cursorShader = 0;
 	} else {

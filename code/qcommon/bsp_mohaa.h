@@ -250,6 +250,7 @@ typedef struct {
 	/* Everything below lives inside data, past the last lump, and is freed
 	 * with it. Each is in the map's own order and little-endian as stored. */
 	const int32_t				*shaderSubdivisions;	/* numShaders */
+	const char					*shaderFenceMasks;		/* numShaders * MAX_QPATH, NUL-terminated */
 	int							numShaders;
 	const int32_t				*leafTerrain;			/* numLeafs pairs: first, count */
 	int							numLeafs;
@@ -391,7 +392,7 @@ static qboolean MOHAA_TranslateToV46(
 	int				shaderCount, surfaceCount, leafCount, sideCount;
 	int				equationCount, terrainCount, terrainIndexCount;
 	int				outputLength;
-	int				subdivisionsOffset, leafTerrainOffset, sideEquationOffset;
+	int				subdivisionsOffset, fenceMasksOffset, leafTerrainOffset, sideEquationOffset;
 	int				equationsOffset, terrainOffset, terrainIndexesOffset;
 	int				staticCount, staticIndexCount, staticDataLength;
 	int				leafStaticOffset, staticOffset, staticIndexesOffset, staticDataOffset;
@@ -468,6 +469,7 @@ static qboolean MOHAA_TranslateToV46(
 	 * length over a record at least as large as what is written per entry,
 	 * so no product here can overflow. */
 	if ( !MOHAA_AppendLump( &outputLength, shaderCount * (int)sizeof( int32_t ), &subdivisionsOffset )
+		|| !MOHAA_AppendLump( &outputLength, shaderCount * MAX_QPATH, &fenceMasksOffset )
 		|| !MOHAA_AppendLump( &outputLength, leafCount * 2 * (int)sizeof( int32_t ), &leafTerrainOffset )
 		|| !MOHAA_AppendLump( &outputLength, sideCount * (int)sizeof( int32_t ), &sideEquationOffset )
 		|| !MOHAA_AppendLump( &outputLength, equationCount * (int)sizeof( dsideEquationMOHAA_t ), &equationsOffset )
@@ -513,14 +515,19 @@ static qboolean MOHAA_TranslateToV46(
 		const dshaderMOHAA_t *in = (const dshaderMOHAA_t *)( input + LittleLong( lumps[LUMP_MOHAA_SHADERS].fileofs ) );
 		dshader_t *out = (dshader_t *)( output + offsets[LUMP_SHADERS] );
 		int32_t *subdivisions = (int32_t *)( output + subdivisionsOffset );
+		char *fenceMasks = (char *)( output + fenceMasksOffset );
 
 		for ( i = 0; i < shaderCount; i++ ) {
+			char *dstMask = fenceMasks + i * MAX_QPATH;
 			memcpy( out[i].shader, in[i].shader, sizeof( out[i].shader ) );
 			out[i].surfaceFlags = in[i].surfaceFlags;
 			out[i].contentFlags = in[i].contentFlags;
 			subdivisions[i] = LittleLong( in[i].subdivisions );
+			memcpy( dstMask, in[i].fenceMaskImage, MAX_QPATH );
+			dstMask[MAX_QPATH - 1] = '\0';
 		}
 		translation->shaderSubdivisions = subdivisions;
+		translation->shaderFenceMasks = fenceMasks;
 		translation->numShaders = shaderCount;
 	}
 

@@ -208,7 +208,7 @@ int QDECL Milliseconds() {
 /* Slot 8: the localisation table is not loaded yet, so English passes as it
  * is, as the game's slot does. */
 const char *QDECL LV_ConvertString( const char *string ) {
-	return string;
+	return MOHAA_ConvertString( string );
 }
 
 /* Slots 4 and 5, and the file buffers of slot 18: the installation's own
@@ -455,10 +455,10 @@ int QDECL TransformedPointContents( const vec3_t point, clipHandle_t model, cons
 }
 
 /* The engine's trace, in 2015's record: its hit shader follows the surface
- * flags, and a hit location and the entity pointer follow the entity. The
- * collision model does not name the shader it hit, so it is the map's first;
- * nothing on this side resolves a hit to a body location. */
-void ToModuleTrace( const trace_t &in, mohaa::Trace &out ) {
+ * flags (tracked beside the trace in cm_trace.c), and a hit location and the
+ * entity pointer follow the entity. Nothing on the client resolves a hit to
+ * a body location. */
+void ToModuleTrace( const trace_t &in, mohaa::Trace &out, int shaderNum ) {
 	out = mohaa::Trace{};
 	out.allsolid = in.allsolid;
 	out.startsolid = in.startsolid;
@@ -469,36 +469,35 @@ void ToModuleTrace( const trace_t &in, mohaa::Trace &out ) {
 	out.plane.type = in.plane.type;
 	out.plane.signbits = in.plane.signbits;
 	out.surfaceFlags = in.surfaceFlags;
-	out.shaderNum = 0;
+	out.shaderNum = shaderNum;
 	out.contents = in.contents;
 	out.entityNum = in.entityNum;
 	out.location = -1;
 	out.ent = 0;
 }
 
-/* 2015's `cylinder` traces a vertical cylinder rather than a box; the
- * collision model here traces the box that bounds it. */
+/* 2015's `cylinder` sweeps a vertical capsule matching CM_Trace's capsule
+ * representation (matching the server adapter in server_mohaa_world.hpp). */
 void QDECL BoxTrace( mohaa::Trace *results, const vec3_t start, const vec3_t end, const vec3_t mins,
 	const vec3_t maxs, int headnode, int brushmask, qboolean cylinder ) {
-	(void)cylinder;
 	if ( !results ) {
 		return;
 	}
 	trace_t trace;
-	CM_BoxTrace( &trace, start, end, mins, maxs, headnode, brushmask, qfalse );
-	ToModuleTrace( trace, *results );
+	CM_BoxTrace( &trace, start, end, mins, maxs, headnode, brushmask, cylinder ? qtrue : qfalse );
+	ToModuleTrace( trace, *results, CM_LastTraceShaderNum() );
 }
 
 void QDECL TransformedBoxTrace( mohaa::Trace *results, const vec3_t start, const vec3_t end,
 	const vec3_t mins, const vec3_t maxs, int headnode, int brushmask, const vec3_t origin,
 	const vec3_t angles, qboolean cylinder ) {
-	(void)cylinder;
 	if ( !results ) {
 		return;
 	}
 	trace_t trace;
-	CM_TransformedBoxTrace( &trace, start, end, mins, maxs, headnode, brushmask, origin, angles, qfalse );
-	ToModuleTrace( trace, *results );
+	CM_TransformedBoxTrace( &trace, start, end, mins, maxs, headnode, brushmask, origin, angles,
+		cylinder ? qtrue : qfalse );
+	ToModuleTrace( trace, *results, CM_LastTraceShaderNum() );
 }
 
 clipHandle_t QDECL TempBoxModel( const vec3_t mins, const vec3_t maxs, int contents ) {
@@ -1528,13 +1527,18 @@ void QDECL DebugLine( const vec3_t start, const vec3_t end, float r, float g, fl
 	(void)start; (void)end; (void)r; (void)g; (void)b; (void)alpha;
 }
 
-/* Slot 102: a map shader's name and flags by number. The collision model's
- * traces name none (see ToModuleTrace), so the first is all there is. */
+/* Slot 102: a map shader's name and flags by number (used by getchshader /
+ * CG_GetShaderUnderCrosshair). */
 mohaa::BaseShader shaderRecord;
 
 mohaa::BaseShader *QDECL GetShader( int shaderNum ) {
-	(void)shaderNum;
+	const dshader_t *shader = CM_GetShaderInfo( shaderNum );
 	shaderRecord = mohaa::BaseShader{};
+	if ( shader ) {
+		Q_strncpyz( shaderRecord.shader, shader->shader, sizeof( shaderRecord.shader ) );
+		shaderRecord.surfaceFlags = shader->surfaceFlags;
+		shaderRecord.contentFlags = shader->contentFlags;
+	}
 	return &shaderRecord;
 }
 

@@ -292,8 +292,9 @@ int QDECL Milliseconds() {
 /* Slot 6. Retail 1.00 converts game strings through the engine's
  * localisation table (global/localization.txt) before they reach a player;
  * the table is not loaded yet, so the English text passes unchanged. */
+/* Slot 6: look up a string in global/localization*.txt. */
 const char *QDECL LV_ConvertString( const char *string ) {
-	return string;
+	return MOHAA_ConvertString( string );
 }
 
 /* Slots 7 and 8, and the file buffers of slot 17: the installation's own
@@ -315,10 +316,11 @@ void QDECL Free( void *block ) {
 
 /* ---- console variables and commands (slots 9..16) ------------------------ */
 
-/* 2015's cvar flags are Quake III's up to 0x400; above that its engine keeps
- * its own (0x1000 sound latch, 0x2000 terrain latch, 0x4000 saved with the
- * game), which are not fnTech3's bits of the same value. Those are dropped
- * here, and the saved-game ones remembered for the savegame. */
+/* 2015's cvar flags are Quake III's up to 0x400; above that 0x1000 is sound
+ * latch and 0x2000 is terrain latch, which are dropped here. 0x4000 is
+ * CVAR_SAVEGAME: gamex86.dll's WriteLevel walks NextCvar(NULL) and tests
+ * (var->flags & 0x4000) directly (0x310d7203), so 0x4000 is kept on var->flags
+ * under MOHAA (CVAR_QL_PMOVE_SETTINGS is only ever set under QL). */
 constexpr int MOHAA_CVAR_SAVEGAME = 0x4000;
 constexpr int kSharedCvarFlags = CVAR_ARCHIVE | CVAR_USERINFO | CVAR_SERVERINFO | CVAR_SYSTEMINFO
 	| CVAR_INIT | CVAR_LATCH | CVAR_ROM | CVAR_TEMP | CVAR_CHEAT | CVAR_NORESTART;
@@ -330,7 +332,10 @@ cvar_t *QDECL CvarGet( const char *name, const char *value, int flags ) {
 		Com_Error( ERR_DROP, "Medal of Honor game module asked for a cvar with no name" );
 		return nullptr;
 	}
-	if ( flags & MOHAA_CVAR_SAVEGAME ) {
+	int mappedFlags = flags & ( kSharedCvarFlags | MOHAA_CVAR_SAVEGAME );
+	if ( mappedFlags & MOHAA_CVAR_SAVEGAME ) {
+		/* Savegame cvars live in .sav archives, never q3config.cfg. */
+		mappedFlags &= ~CVAR_ARCHIVE;
 		bool known = false;
 		for ( const std::string &saved : savegameCvars ) {
 			known = known || !Q_stricmp( saved.c_str(), name );
@@ -339,7 +344,11 @@ cvar_t *QDECL CvarGet( const char *name, const char *value, int flags ) {
 			savegameCvars.emplace_back( name );
 		}
 	}
-	return Cvar_Get( name, value, flags & kSharedCvarFlags );
+	cvar_t *var = Cvar_Get( name, value, mappedFlags );
+	if ( var && ( mappedFlags & MOHAA_CVAR_SAVEGAME ) ) {
+		var->flags = ( var->flags | MOHAA_CVAR_SAVEGAME ) & ~CVAR_ARCHIVE;
+	}
+	return var;
 }
 
 void QDECL CvarSet( const char *name, const char *value ) {
@@ -356,7 +365,21 @@ cvar_t *QDECL CvarSet2( const char *name, const char *value, qboolean force ) {
 }
 
 cvar_t *QDECL NextCvar( cvar_t *var ) {
-	return var ? var->next : nullptr;
+	return Cvar_Next( var );
+}
+
+void ResetSaveGameCvars() {
+	for ( cvar_t *var = Cvar_Next( nullptr ); var; var = Cvar_Next( var ) ) {
+		if ( !( var->flags & MOHAA_CVAR_SAVEGAME ) ) {
+			continue;
+		}
+		if ( var->flags & ( CVAR_ROM | CVAR_INIT | CVAR_NORESTART ) ) {
+			continue;
+		}
+		if ( var->resetString ) {
+			Cvar_Set2( var->name, var->resetString, qtrue );
+		}
+	}
 }
 
 int QDECL Argc() {
@@ -472,12 +495,9 @@ void QDECL FSFlush( fileHandle_t file ) {
 }
 
 /* Slot 29: whether `source` is newer than `destination`, which the game asks
- * of a script and its compiled form. Neither exists outside a pak in a
- * retail installation, so the answer is no. */
+ * when checking prebuilt .pth pathnode freshness against its .bsp. */
 int QDECL FileNewer( const char *source, const char *destination ) {
-	(void)source;
-	(void)destination;
-	return 0;
+	return FS_FileNewer( source, destination );
 }
 
 char **QDECL ListFiles( const char *path, const char *extension, int *numFiles ) {
@@ -862,11 +882,10 @@ void QDECL ModelBoundsFromName( const char *name, float *mins, float *maxs ) {
 	}
 }
 
-/* Slot 65: a map shader's record by number. The retail game never calls it,
- * and fnTech3's collision keeps no record in 2015's shape to hand out. */
+/* Slot 65: a map shader's 72-byte record (dshader_t == BaseShader) by index. */
 void *QDECL GetShader( int shaderNum ) {
-	(void)shaderNum;
-	return nullptr;
+	static_assert( sizeof( dshader_t ) == 72 );
+	return const_cast<dshader_t *>( CM_GetShaderInfo( shaderNum ) );
 }
 
 /* Slot 35: a value for the engine's debug graph, which has no display on a
@@ -1258,10 +1277,10 @@ void QDECL ShowMouseCursor( int client ) {
 	SendServerCommand( client, "stufftext \"ui_showmouse\"\n" );
 }
 
-/* Slot 150: when the map's BSP was built, which the game prints with its
- * version. fnTech3's loader does not keep it. */
+/* Slot 150: worldspawn's "map_time" stamp, compared against precompiled .pth
+ * pathnode files before loading them (gamex86.dll PathSearch::ArchiveLoadNodes). */
 const char *QDECL MapTime() {
-	return "";
+	return CM_MapTime();
 }
 
 /* Slots 151 and 152: the loading screen's progress. The game reports each
@@ -2093,6 +2112,12 @@ void SpawnLevel( const char *mapname ) {
 	Export<Void_t>( GE_Precache )();
 	CheckErrorMessage();
 
+	/* Reset savegame-scoped cvars and any stale time fixups before either
+	 * restoring a .sav archive or spawning fresh entities (OpenMoHAA
+	 * Cvar_SaveGameRestart_f [O]). */
+	ResetSaveGameCvars();
+	svsTimeFixups.clear();
+
 	if ( !save::ReadSavedLevel() ) {
 		// The level's text: a .ent override's when the server loaded one.
 		entityText = SV_EntityText();
@@ -2207,6 +2232,20 @@ void SV_MOHAASpawnDone( void ) {
 /* The local client's first snapshot of a level. */
 void SV_MOHAAServerLoaded( void ) {
 	mohaa_game::ServerLoaded();
+}
+
+/* Export 21 (GE_AllowPaused): the game module forbids pausing during death,
+ * intermission, or exit-intermission (gamex86.dll 0x310d8ce0). */
+bool SV_MOHAAAllowPaused( void ) {
+	using namespace mohaa_game;
+	typedef qboolean ( QDECL *AllowPaused_t )( void );
+	const auto allow = Export<AllowPaused_t>( GE_AllowPaused );
+	if ( !allow ) {
+		return true;
+	}
+	const qboolean allowed = allow();
+	CheckErrorMessage();
+	return allowed != qfalse;
 }
 
 /* The local client started a sound the game waits on, on `channel` (OpenMoHAA

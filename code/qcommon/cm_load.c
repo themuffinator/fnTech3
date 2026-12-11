@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "bsp_fakk.h"
 #include "cm_mohaa_terrain.h"
 #include "cm_mohaa_lights.h"
+#include "cm_mohaa_fence.h"
 #include "bsp_v43.h"
 #include "bsp_q3test.h"
 #include "ql_bsp.h"
@@ -551,11 +552,51 @@ static comGameId_t CMod_ActiveGameId( void ) {
 #endif
 }
 
+static void CMod_ParseMapTime( void ) {
+	const char *p = cm.entityString;
+	char key[MAX_TOKEN_CHARS];
+	qboolean inWorld = qfalse;
+
+	cm.mapTime[0] = '\0';
+	if ( !p ) {
+		return;
+	}
+	for ( ;; ) {
+		const char *token = COM_ParseExt( &p, qtrue );
+		if ( !token[0] ) {
+			break;
+		}
+		if ( token[0] == '{' ) {
+			if ( inWorld ) {
+				break;
+			}
+			inWorld = qtrue;
+			continue;
+		}
+		if ( token[0] == '}' ) {
+			break;
+		}
+		if ( !inWorld ) {
+			break;
+		}
+		Q_strncpyz( key, token, sizeof( key ) );
+		token = COM_ParseExt( &p, qtrue );
+		if ( !token[0] || token[0] == '}' ) {
+			break;
+		}
+		if ( !strcmp( key, "map_time" ) ) {
+			Q_strncpyz( cm.mapTime, token, sizeof( cm.mapTime ) );
+			break;
+		}
+	}
+}
+
 static void CMod_LoadEntityString( const lump_t *l ) {
 	cm.entityString = Hunk_Alloc( l->filelen + 1, h_high );
 	cm.numEntityChars = CM_CopyEntityStringForGame( CMod_ActiveGameId(),
 		(const char *)( cmod_base + l->fileofs ), l->filelen,
 		cm.entityString );
+	CMod_ParseMapTime();
 }
 
 
@@ -704,6 +745,7 @@ static void CMod_LoadPatches( const lump_t *surfs, const lump_t *verts,
 
 		patch->contents = cm.shaders[shaderNum].contentFlags;
 		patch->surfaceFlags = cm.shaders[shaderNum].surfaceFlags;
+		patch->shaderNum = shaderNum;
 
 		subdivisions = SUBDIVIDE_DISTANCE;
 		if ( shaderSubdivisions ) {
@@ -1088,6 +1130,7 @@ static void CMod_LoadPatchesStreamed( void *stream, const lump_t *surfs, const l
 
 		patch->contents = cm.shaders[shaderNum].contentFlags;
 		patch->surfaceFlags = cm.shaders[shaderNum].surfaceFlags;
+		patch->shaderNum = shaderNum;
 		patch->pc = CM_GeneratePatchCollide( width, height, points, (float)SUBDIVIDE_DISTANCE );
 	}
 
@@ -1475,6 +1518,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 			mohaaTranslated.shaderSubdivisions, mohaaTranslated.numShaders );
 		CMod_LoadMOHAATerrain( &mohaaTranslated );
 		CMod_LoadMOHAALights( &mohaaTranslated );
+		CMod_LoadMOHAAFence( &mohaaTranslated );
 	} else {
 		CMod_LoadPatches( &header.lumps[LUMP_SURFACES], &header.lumps[LUMP_DRAWVERTS], NULL, 0 );
 	}
@@ -1615,6 +1659,19 @@ int CM_NumLeafs( void ) {
 
 char *CM_EntityString( void ) {
 	return cm.entityString;
+}
+
+
+const char *CM_MapTime( void ) {
+	return cm.mapTime;
+}
+
+
+const dshader_t *CM_GetShaderInfo( int shaderNum ) {
+	if ( !cm.shaders || shaderNum < 0 || shaderNum >= cm.numShaders ) {
+		return NULL;
+	}
+	return &cm.shaders[shaderNum];
 }
 
 

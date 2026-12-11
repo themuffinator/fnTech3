@@ -119,6 +119,8 @@ struct ClientState {
 	byte cgmTypes[kCgmDatatypesSize];
 	int cgmSize;
 	int cgmTypesUsed;
+	int cgmStartSize;
+	int cgmStartTypesUsed;
 	bool cgmReceive;
 	int cgmOverflowReport;
 };
@@ -234,10 +236,20 @@ void WriteCGMBits( ClientState &state, int clientNum, int value, int bits ) {
 	}
 	if ( kCgmDataSize - state.cgmSize < 4 ) {
 		ReportCGMOverflow( state, clientNum, false );
+		if ( state.cgmReceive ) {
+			state.cgmSize = state.cgmStartSize;
+			state.cgmTypesUsed = state.cgmStartTypesUsed;
+			state.cgmReceive = false;
+		}
 		return;
 	}
 	if ( kCgmDatatypesSize - state.cgmTypesUsed < 1 ) {
 		ReportCGMOverflow( state, clientNum, true );
+		if ( state.cgmReceive ) {
+			state.cgmSize = state.cgmStartSize;
+			state.cgmTypesUsed = state.cgmStartTypesUsed;
+			state.cgmReceive = false;
+		}
 		return;
 	}
 	if ( bits < 0 ) {
@@ -275,12 +287,16 @@ void CGMStart( int type ) {
 		if ( !state.cgmReceive ) {
 			continue;
 		}
+		state.cgmStartSize = state.cgmSize;
+		state.cgmStartTypesUsed = state.cgmTypesUsed;
 		if ( state.cgmSize <= 0 ) {
 			WriteCGMBits( state, i, kSvcCgameMessage, 8 );
 		} else {
 			WriteCGMBits( state, i, 1, 1 );
 		}
-		WriteCGMBits( state, i, type, 6 );
+		if ( state.cgmReceive ) {
+			WriteCGMBits( state, i, type, 6 );
+		}
 	}
 }
 
@@ -294,6 +310,8 @@ void CGMSetClient( int clientNum ) {
 	CGMEnd();
 	ClientState *state = State( clientNum );
 	if ( state && state->cgmSize <= kCgmFull - 1 ) {
+		state->cgmStartSize = state->cgmSize;
+		state->cgmStartTypesUsed = state->cgmTypesUsed;
 		state->cgmReceive = true;
 	}
 }
@@ -318,6 +336,8 @@ void CGMBroadcastAll() {
 	for ( int i = 0; i < (int)clients.size() && i < sv.maxclients; i++ ) {
 		ClientState &state = clients[(std::size_t)i];
 		if ( ClientCanReceive( i, state ) ) {
+			state.cgmStartSize = state.cgmSize;
+			state.cgmStartTypesUsed = state.cgmTypesUsed;
 			state.cgmReceive = true;
 		}
 	}
@@ -366,6 +386,8 @@ void CGMBroadcastVisible( const float *pos, const float *posB ) {
 			ReportCGMOverflow( state, i, false );
 			continue;
 		}
+		state.cgmStartSize = state.cgmSize;
+		state.cgmStartTypesUsed = state.cgmTypesUsed;
 		state.cgmReceive = true;
 	}
 }
@@ -540,7 +562,7 @@ void AddEntitiesVisibleFromPoint( const vec3_t origin, Frame &frame, EntityNumbe
 		}
 
 		// check individual leafs
-		if ( !svEnt->numClusters ) {
+		if ( !svCheckEnt->numClusters ) {
 			continue;
 		}
 

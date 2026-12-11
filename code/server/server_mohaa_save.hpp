@@ -488,8 +488,21 @@ void LoadGame( const char *name ) {
 		Com_Printf( "Bad savedir.\n" );
 		return;
 	}
-	if ( FS_ReadFile( Archive( name, ssv::LevelExtension ), nullptr ) <= 0 ) {
+	void *savData = nullptr;
+	const int savLength = FS_ReadFile( Archive( name, ssv::LevelExtension ), &savData );
+	if ( savLength <= 0 || !savData ) {
+		if ( savData ) {
+			FS_FreeFile( savData );
+		}
 		Com_Printf( "Savegame not found.\n" );
+		return;
+	}
+	const byte *savBytes = static_cast<const byte *>( savData );
+	const bool savHeaderOk = savLength >= 12
+		&& ( !std::memcmp( savBytes, "CSVG", 4 ) || !std::memcmp( savBytes + 4, "MHAA", 4 ) );
+	FS_FreeFile( savData );
+	if ( !savHeaderOk ) {
+		Com_Printf( "Savegame '%s' is invalid or corrupt.\n", name );
 		return;
 	}
 	ssv::Header header;
@@ -499,6 +512,24 @@ void LoadGame( const char *name ) {
 	}
 	if ( FS_ReadFile( va( "maps/%s.bsp", header.mapName ), nullptr ) <= 0 ) {
 		Com_Printf( "Can't find map %s\n", header.mapName );
+		return;
+	}
+	/* Validate the .sav level archive through gamex86.dll export 26 before
+	 * tearing down any running game (OpenMoHAA SV_Loadgame_f [O]). */
+	const bool startedGame = ( exports == nullptr );
+	if ( startedGame ) {
+		SV_InitGameProgs();
+	}
+	bool archiveValid = true;
+	if ( const auto checkValid = Export<LevelArchiveValid_t>( GE_LevelArchiveValid ) ) {
+		archiveValid = checkValid( Archive( name, ssv::LevelExtension ) ) != qfalse;
+		CheckErrorMessage();
+	}
+	if ( !archiveValid ) {
+		Com_Printf( "Savegame '%s' is invalid or corrupt.\n", name );
+		if ( startedGame ) {
+			SV_ShutdownGameProgs();
+		}
 		return;
 	}
 	Cvar_Set( "g_gametype", "0" );

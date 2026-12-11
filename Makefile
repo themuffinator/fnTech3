@@ -1257,6 +1257,7 @@ Q3OBJ = \
   $(B)/client/cm_load.o \
   $(B)/client/cm_mohaa_terrain.o \
   $(B)/client/cm_mohaa_lights.o \
+  $(B)/client/cm_mohaa_fence.o \
   $(B)/client/cm_patch.o \
   $(B)/client/cm_polylib.o \
   $(B)/client/cm_test.o \
@@ -1550,6 +1551,7 @@ Q3DOBJ = \
   $(B)/ded/cm_load.o \
   $(B)/ded/cm_mohaa_terrain.o \
   $(B)/ded/cm_mohaa_lights.o \
+  $(B)/ded/cm_mohaa_fence.o \
   $(B)/ded/cm_patch.o \
   $(B)/ded/cm_polylib.o \
   $(B)/ded/cm_test.o \

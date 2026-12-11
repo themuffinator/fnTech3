@@ -165,6 +165,14 @@ void MOHAA_SetLoadResourceHook( void ( *hook )( const char *name ) );
  * this load will not report it (OpenMoHAA UI_IsResourceLoaded). */
 qboolean MOHAA_ResourceCached( const char *name );
 
+/* ---- localization (mohaa_engine.cpp) ----------------------------------- */
+
+/* Load global/localization*.txt once and look up translated strings for the
+ * game, client game, view prints, and engine menus. */
+void MOHAA_LocalizationInit( void );
+void MOHAA_LocalizationShutdown( void );
+const char *MOHAA_ConvertString( const char *text );
+
 #ifdef __cplusplus
 }
 #endif

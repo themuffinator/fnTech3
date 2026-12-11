@@ -39,6 +39,9 @@ int			CM_NumLeafs( void );
 /* Raven SP asks which contents kinds occur anywhere in the current map. */
 int			CM_TotalMapContents( void );
 char		*CM_EntityString (void);
+const char	*CM_MapTime( void );
+int			CM_LastTraceShaderNum( void );
+const dshader_t *CM_GetShaderInfo( int shaderNum );
 
 // returns an ORed contents mask
 int			CM_PointContents( const vec3_t p, clipHandle_t model );

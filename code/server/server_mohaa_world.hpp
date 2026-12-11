@@ -513,6 +513,7 @@ const char *GetHitLocationInfoSecondary( int iLocation, float *fRadius, float *v
 struct DeepTrace {
 	trace_t trace;
 	int location = -1;
+	int shaderNum = 0;
 };
 
 bool LineSegmentToSphereIntersect( trace_t *pTrace, float fRadius, const vec3_t vCntr,
@@ -770,11 +771,13 @@ void ClipMoveToEntities( MoveClip *clip ) {
 		if ( clip->traceDeep && tiki && MOHAA_TIKI_IsCharacter( tiki ) ) {
 			// an extended trace with an output location
 			TraceDeep( &trace, clip->start, clip->end, clip->contentmask, touch );
+			trace.shaderNum = 0;
 		} else {
 			// might intersect, so do an exact clip
 			const clipHandle_t clipHandle = ClipHandleForEntity( touch );
 			CM_TransformedBoxTrace( &trace.trace, clip->start, clip->end, clip->mins, clip->maxs, clipHandle,
 				clip->contentmask, touch->s.origin, touch->r.currentAngles, clip->cylinder );
+			trace.shaderNum = CM_LastTraceShaderNum();
 			RestoreBoxContents();
 		}
 
@@ -819,6 +822,7 @@ void Trace( DeepTrace *results, const vec3_t start, const vec3_t mins, const vec
 
 	// clip to world
 	CM_BoxTrace( &clip.trace.trace, start, end, mins, maxs, 0, contentmask, cylinder );
+	clip.trace.shaderNum = CM_LastTraceShaderNum();
 	clip.trace.trace.entityNum = clip.trace.trace.fraction != 1.0f ? ENTITYNUM_WORLD : ENTITYNUM_NONE;
 	if ( clip.trace.trace.fraction == 0 ) {
 		*results = clip.trace;
@@ -968,7 +972,7 @@ void ToModuleTrace( const DeepTrace &in, fntech3::mohaa::Trace *out ) {
 	out->plane.type = in.trace.plane.type;
 	out->plane.signbits = in.trace.plane.signbits;
 	out->surfaceFlags = in.trace.surfaceFlags;
-	out->shaderNum = 0;
+	out->shaderNum = in.shaderNum;
 	out->contents = in.trace.contents;
 	out->entityNum = in.trace.entityNum;
 	out->location = in.location;
