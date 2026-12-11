@@ -558,6 +558,7 @@ void CL_AliceUpdateScreenField( stereoFrame_t stereo );
 vm_t *CL_AliceLoadUI( void );
 void CL_AliceToggleMenu_f( void );
 qboolean CL_AliceUIMenuUp( void );
+void CL_AliceUIUpdateMenus( void );
 // Escape when no menu holds the keys (retail CL_KeyEvent 0x00429d9d).
 void CL_AliceEscape( void );
 // The intro's state (retail 0x005315f8): the cinematic player's end of an

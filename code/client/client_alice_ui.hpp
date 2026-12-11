@@ -48,9 +48,13 @@ int CL_AliceFontLineHeight( int font );
  * name until the renderer restarts), and the engine's own white. */
 qhandle_t CL_AliceShader( const char *name );
 qhandle_t CL_AliceWhite( void );
+qhandle_t CL_AliceWhiteAdditive( void );
 /* A filled box in real pixels with alpha blending (retail DrawBox, renderer
  * +0x68), leaving the colour unset afterwards. */
 void CL_AliceFill( float x, float y, float w, float h, const float *rgba );
+/* A filled box in real pixels with additive blending (retail DrawAddBox,
+ * renderer +0x6c, GL state ONE/ONE), leaving the colour unset afterwards. */
+void CL_AliceFillAdditive( float x, float y, float w, float h, const float *rgba );
 void CL_AliceDrawPic( float x, float y, float w, float h, const float *rgba, qhandle_t shader );
 /* The renderer's DrawStretchPic, cut to the clip while one is set. */
 void CL_RitualStretchPic( float x, float y, float w, float h, float s0, float t0, float s1, float t1,

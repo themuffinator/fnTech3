@@ -1091,7 +1091,12 @@ static int RT_EntityClass( const trRefEntity_t *ent )
 	case MOD_MDS:
 	case MOD_MDC:
 	case MOD_WOLFET_MESH:
+		break;
 	case MOD_ALICE_TIKI:
+		// sky/portal-only and multi-pass entities stay with raster (R_AliceTraceable)
+		if ( !R_AliceTraceable( ent, model ) ) {
+			return -1;
+		}
 		break;
 	case MOD_MOHAA_TIKI:
 		// one shader a surface, and never a sky entity (R_MOHAATraceable)
@@ -1463,6 +1468,7 @@ static void RT_MotionRecord( const trRefEntity_t *ent, int cls, uint32_t first, 
 	if ( ri.gameId == COM_GAME_RTCW_SP || ri.gameId == COM_GAME_RTCW_MP ) identity = ent->e.rtcw.entityNum;
 	else if ( ri.gameId == COM_GAME_WOLFET ) identity = ent->e.wolfet.entityNum;
 	else if ( ri.gameId == COM_GAME_MOHAA ) identity = ent->e.mohaa.pose.entityNumber;
+	else if ( COM_GAME_ID_IS_RITUAL( ri.gameId ) ) identity = ent->e.alice.entityNumber;
 	record->identity = identity >= 0 && identity < 1022 ? identity : -1;
 	// the topology below holds the global material indices, which keep their
 	// meaning while the table only grows; a new table renumbers them.
@@ -1532,6 +1538,7 @@ static void RT_MotionRecordHashed( const trRefEntity_t *ent, int cls, uint32_t f
 	if ( ri.gameId == COM_GAME_RTCW_SP || ri.gameId == COM_GAME_RTCW_MP ) identity = ent->e.rtcw.entityNum;
 	else if ( ri.gameId == COM_GAME_WOLFET ) identity = ent->e.wolfet.entityNum;
 	else if ( ri.gameId == COM_GAME_MOHAA ) identity = ent->e.mohaa.pose.entityNumber;
+	else if ( COM_GAME_ID_IS_RITUAL( ri.gameId ) ) identity = ent->e.alice.entityNumber;
 	record->identity = identity >= 0 && identity < 1022 ? identity : -1;
 	record->materialGeneration = s_rtMaterialTables;
 	record->topology = topology;

@@ -17,8 +17,7 @@
  * freeze under menus, while loading and in clean screenshots, as retail's do.
  *
  * Divergences, each named where it happens: the frame counter's second and
- * third lines (renderer counters this engine's renderers do not keep), the
- * additive fade (no additive untextured box in this engine's renderer API),
+ * third lines (renderer counters this engine's renderers do not keep),
  * the debug and time graphs, and the development console, which is this
  * engine's own rather than retail's floating "Alice Console" window. */
 
@@ -112,20 +111,11 @@ void DrawFade() {
 	case screen::Fade::Blend:
 		CL_AliceFill( 0, 0, W, H, blend );
 		break;
-	case screen::Fade::Additive: {
-		/* Retail adds the colour with an untextured additive box (renderer
-		 * +0x6c, GL state ONE/ONE). This engine's 2D path blends by alpha
-		 * only, so the colour is laid over at the alpha that keeps its
-		 * brightest channel: over black this is exact, over a lit scene
-		 * slightly darker than retail. */
-		const float peak = std::max( blend[0], std::max( blend[1], blend[2] ) );
-		if ( peak > 0.0f ) {
-			const float a = std::min( peak, 1.0f );
-			const float rgba[4] = { blend[0] / peak, blend[1] / peak, blend[2] / peak, a };
-			CL_AliceFill( 0, 0, W, H, rgba );
-		}
+	case screen::Fade::Additive:
+		/* Retail draws an untextured additive box (DrawAddBox, renderer +0x6c,
+		 * alice.exe 0x00499250, GL state ONE / ONE) with blend's RGB directly. */
+		CL_AliceFillAdditive( 0, 0, W, H, blend );
 		break;
-	}
 	case screen::Fade::Drug:
 		CL_AliceDrawPic( 0, 0, W, H, blend, CL_AliceShader( "textures/special/drugfade" ) );
 		break;

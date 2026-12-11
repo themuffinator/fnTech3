@@ -28,6 +28,7 @@ ALICE_FUNCTIONS = (
     'static void R_AliceTikiLod(',
     'static qboolean R_AliceTikiLightOrigin(',
     'qboolean R_AliceEntityInView(',
+    'qboolean R_AlicePolyInView(',
     'void R_AliceRegisterCvars(',
     'static void R_AliceLoadLensFlare(',
     'void R_AliceInitLensFlares(',
@@ -62,6 +63,12 @@ class AliceRendererParityTests(unittest.TestCase):
             with self.subTest(renderer=renderer, function='RE_AddAliceLightToScene'):
                 self.assertEqual(function(read(renderer, 'tr_scene.c'), 'void RE_AddAliceLightToScene('),
                                  function(gl_scene, 'void RE_AddAliceLightToScene('))
+            with self.subTest(renderer=renderer, function='RE_AddAlicePolyToScene'):
+                self.assertEqual(function(read(renderer, 'tr_scene.c'), 'void RE_AddAlicePolyToScene('),
+                                 function(gl_scene, 'void RE_AddAlicePolyToScene('))
+            with self.subTest(renderer=renderer, function='R_AddPolygonSurfaces'):
+                self.assertEqual(function(read(renderer, 'tr_scene.c'), 'void R_AddPolygonSurfaces('),
+                                 function(gl_scene, 'void R_AddPolygonSurfaces('))
 
     def test_tiki_surfaces_use_lod_lighting_and_shadows(self):
         gl_alice = read('renderer', 'tr_alice.c')
@@ -83,9 +90,11 @@ class AliceRendererParityTests(unittest.TestCase):
 
     def test_tiki_animation_state_is_checked_before_anything_reads_it(self):
         # retail corrects a bad animation or frame to 0 before it culls
-        # (alice.exe 0x004a63a0..0x004a64e3); every renderer asks the shared
-        # TIKI code to, first, with the same words
-        check = ('\tRA_TikiCheckAnimation( mod->aliceModel, &ent->e.alice, mod->name, ri.Printf );\n')
+        # (alice.exe 0x004a63a0..0x004a64e3), and stops drawing when a required
+        # animation file is missing (0x004a63f1, 0x004a6499, 0x004a1fbf)
+        check = ('\tif ( !RA_TikiCheckAnimation( mod->aliceModel, &ent->e.alice, mod->name, ri.Printf ) ) {\n'
+                 '\t\treturn;\n'
+                 '\t}\n')
         for renderer in ('renderer',) + VULKAN:
             with self.subTest(renderer=renderer):
                 add = function(read(renderer, 'tr_alice.c'), 'void R_AddAliceTikiSurfaces(')
@@ -94,6 +103,8 @@ class AliceRendererParityTests(unittest.TestCase):
                 self.assertLess(add.index(check), add.index('RA_TikiPose('))
                 self.assertLess(add.index(check), add.index('R_AliceTikiLod( ent, mod );'))
         shared = (ROOT / 'code/renderercommon/tr_alice_tiki.cpp').read_text(encoding='latin-1')
+        self.assertIn("R_AddSkelSurfaces: couldn't get anim %d in '%s'\\n", shared)
+        self.assertIn("R_AddTikiSurfaces: couldn't get anim %d in '%s'\\n", shared)
         # frames are corrected to 0, not clamped to the last frame
         self.assertNotIn('- 1 : e->frame', shared)
         self.assertNotIn('- 1 : e->oldframe', shared)
@@ -197,6 +208,34 @@ class AliceRendererParityTests(unittest.TestCase):
                 # since fixtures (bsp_profile_loader_tests) slice this alone
                 self.assertLess(calls[0].start(), body.index('if ( tr.worldMapLoaded )'))
                 self.assertEqual(body[calls[1].end():].strip(), '}')
+
+    def test_additive_fade_poly_filter_menu_refresh_and_vk_rt_alice_hooks(self):
+        # True additive 2D white shader in both renderers (DrawAddBox 0x00499250)
+        for renderer in ('renderer',) + VULKAN:
+            with self.subTest(renderer=renderer):
+                shader = read(renderer, 'tr_shader.c')
+                self.assertIn('InitShader( "<aliceAdditiveWhite>", LIGHTMAP_NONE );', shader)
+                self.assertIn('GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE', shader)
+                self.assertIn('re.AddAlicePolyToScene = RE_AddAlicePolyToScene;', read(renderer, 'tr_init.c'))
+                scene = read(renderer, 'tr_scene.c')
+                self.assertIn('if ( ritual && !R_AlicePolyInView( poly ) ) {', scene)
+        screen = (ROOT / 'code/client/cl_alice_screen.cpp').read_text(encoding='latin-1')
+        self.assertIn('CL_AliceFillAdditive( 0, 0, W, H, blend );', screen)
+        cgame = (ROOT / 'code/client/client_alice_cgame.hpp').read_text(encoding='latin-1')
+        self.assertIn('re.AddAlicePolyToScene( shader, numVerts, reinterpret_cast<const polyVert_t *>( verts ), renderfx );', cgame)
+        self.assertIn('CL_AliceUIUpdateMenus();', cgame)
+        self.assertIn('to.alice.entityNumber = from.entityNumber;', cgame)
+        cl_main = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='latin-1')
+        self.assertIn('Cvar_Get( "s_loadas8bit", "1", CVAR_ARCHIVE_ND | CVAR_LATCH )', cl_main)
+        # Vulkan RT Alice TIKI traceability, on-demand trace posing, and motion identity
+        vk_alice = read('renderervk', 'tr_alice.c')
+        self.assertIn('qboolean R_AliceTraceable(', vk_alice)
+        self.assertIn('qboolean R_AliceTracePose(', vk_alice)
+        rt_backend = read('renderervk', 'rt/rt_backend.c')
+        self.assertIn('if ( !R_AliceTraceable( ent, model ) ) {', rt_backend)
+        self.assertEqual(rt_backend.count('COM_GAME_ID_IS_RITUAL( ri.gameId ) ) identity = ent->e.alice.entityNumber;'), 2)
+        rt_vk = read('renderervk', 'rt/rt_vulkan.c')
+        self.assertIn('if ( !R_AliceTracePose( ent, model, &posed.e.alice ) ) {', rt_vk)
 
 
 if __name__ == '__main__':

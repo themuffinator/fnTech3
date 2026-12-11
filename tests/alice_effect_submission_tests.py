@@ -64,7 +64,7 @@ int main() {
     e.shaderRGBA[0]=180; e.shaderRGBA[1]=90; e.shaderRGBA[2]=60; e.shaderRGBA[3]=37;
     e.shaderTime=4.5f; e.frame=7; e.anim=3; e.scale=.05f;
     e.shader_data[0]=123; e.surfaces[1]=4;
-    for (int flags : {0, 0x10, 0x80, 0x90, 0x94, 0x20090}) {
+    for (int flags : {0, 0x10, 0x80, 0x90, 0x94, 0x800, 0x20090, 0x20890}) {
         e.renderfx=flags;
         for (int sprite=0; sprite<2; ++sprite) {
             drawn.clear(); aliceNumSceneEntities=0;
@@ -81,6 +81,7 @@ int main() {
             assert(out.shaderTime.f==4.5f && out.frame==7 && out.alice.scale==float(.05f));
             assert(!(out.renderfx & RF_LIGHTING_ORIGIN)); // 0x80 is not Q3's flag
             assert(bool(out.renderfx & RF_DEPTHHACK)==bool(flags & 4));
+            assert(bool(out.renderfx & RF_NOSHADOW)==!(flags & FNTECH3_ALICE_RF_SHADOW));
             if (!sprite) {
                 assert(out.alice.anim==3 && out.alice.shaderData[0]==123 && out.alice.surfaces[1]==4);
                 assert(aliceNumSceneEntities==1 && aliceSceneEntities[0].entityNumber==7);

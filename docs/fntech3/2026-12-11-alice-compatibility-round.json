@@ -1,0 +1,171 @@
+{
+  "record": "docs/fntech3/2026-12-11-alice-compatibility-round.md",
+  "date": "2026-12-11",
+  "profiles": [
+    "alice",
+    "fakk2"
+  ],
+  "build": {
+    "baseCommit": "a4e73fb02a2c2476996c8373e9034fbb60ffcdd0",
+    "preset": "meson/build/win32-dev",
+    "platform": "Windows x86, MSVC Visual Studio 2022 amd64_x86",
+    "fntech3.exe": "ea39122144f60a454bf90d1af764e01947322bb051563c2d76846b3f6902f7bd",
+    "fnql_glx_x86.dll": "f2c55c5b8cc362014868817a2338f2721d55acaf851e8f65193111b44939502c",
+    "fnql_vk_x86.dll": "d46fb641fa0e32b52c60b8067c0a47e8f7eff8ea3b841e5d661382544f8a3fab"
+  },
+  "retail": {
+    "alice.exe": {
+      "sha256": "8aa22917b7707f0e1a7c4dbe9a3c38332b1873ae2059174ac5329de26921fc18",
+      "run": false,
+      "why": "SafeDisc copy protection prevents execution on this host"
+    }
+  },
+  "automatedSuites": {
+    "mesonNative": {
+      "command": "meson test -C meson/build/win32-dev --print-errorlogs *alice* *fakk*",
+      "passed": 25,
+      "failed": 0
+    },
+    "pythonPytest": {
+      "files": 46,
+      "passed": 285,
+      "failed": 0,
+      "skipped": 3
+    }
+  },
+  "visualRuns": {
+    "garden1_vkrt": {
+      "map": "garden1",
+      "renderer": "vk",
+      "exitCode": 0,
+      "vulkanValidationErrors": 0,
+      "installationUnchanged": true,
+      "beforeRtL2Mean": 21.77,
+      "afterRtL2Mean": 31.01,
+      "rasterMean": 26.49,
+      "beforeAliceRegionMean": 11.81,
+      "afterAliceRegionMean": 17.45,
+      "rasterAliceRegionMean": 18.18
+    },
+    "funhouse_vkrt": {
+      "map": "funhouse",
+      "renderer": "vk",
+      "exitCode": 0,
+      "vulkanValidationErrors": 0,
+      "installationUnchanged": true,
+      "beforeNoShadowFixRtMean": 9.23,
+      "beforeNoShadowFixPitMean": 2.73,
+      "afterRtL0Mean": 27.46,
+      "afterRtL0PitMean": 73.61,
+      "afterRtL2Mean": 28.14,
+      "afterRtL2PitMean": 73.05,
+      "rasterMean": 22.02,
+      "rasterPitMean": 59.83
+    },
+    "wchess1_vkrt": {
+      "map": "wchess1",
+      "renderer": "vk",
+      "exitCode": 0,
+      "vulkanValidationErrors": 0,
+      "installationUnchanged": true
+    },
+    "additiveFadeGlx": {
+      "map": "garden1",
+      "renderer": "glx",
+      "exitCode": 0,
+      "installationUnchanged": true,
+      "preMean": 23.31,
+      "addMean": 111.37,
+      "medianChannelDelta": 88,
+      "darkerChannels": 0
+    },
+    "additiveFadeVk": {
+      "map": "garden1",
+      "renderer": "vk",
+      "exitCode": 0,
+      "installationUnchanged": true,
+      "preMean": 23.71,
+      "addMean": 114.76,
+      "medianChannelDelta": 91,
+      "darkerChannels": 2
+    },
+    "controlsAudio": {
+      "renderer": "glx",
+      "exitCode": 0,
+      "installationUnchanged": true,
+      "s_loadas8bit": "1"
+    }
+  },
+  "faultProbes": {
+    "demo": {
+      "script": "scripts/probe_demo_faults.py",
+      "seed": 20261211,
+      "total": 23,
+      "completed": 3,
+      "rejected": 20,
+      "stalled": 0,
+      "crashed": 0,
+      "hung": 0
+    },
+    "savegames": {
+      "script": "scripts/probe_alice_save_faults.py",
+      "map": "garden1",
+      "seed": 20261211,
+      "total": 32,
+      "loaded": 4,
+      "rejected": 28,
+      "crashed": 0,
+      "faulted": 0,
+      "hung": 0
+    },
+    "bspFakk42": {
+      "script": "scripts/probe_bsp_faults.py",
+      "map": "garden1",
+      "seed": 20261211,
+      "total": 100,
+      "loaded": 12,
+      "rejected": 88,
+      "faulted": 0,
+      "crashed": 0,
+      "hung": 0
+    }
+  },
+  "audioRuns": {
+    "openal": {
+      "backend": "openal",
+      "maps": ["garden1", "gvillage"],
+      "efxEnabled": true,
+      "hrtfAvailableOnHost": false,
+      "sndRestartOk": true,
+      "exitCode": 0,
+      "installationUnchanged": true
+    },
+    "legacy": {
+      "backend": "legacy",
+      "maps": ["garden1", "gvillage"],
+      "sdlDriver": "directsound",
+      "channels": 2,
+      "samplebits": 16,
+      "speed": 22050,
+      "sndRestartOk": true,
+      "exitCode": 0,
+      "installationUnchanged": true
+    }
+  },
+  "campaignWalk": {
+    "uniqueMaps": 36,
+    "transitions": 39,
+    "hubReturns": [
+      "fortress1$fortress1_start2",
+      "skool1$skool1_start2",
+      "wforest$wforest_start2"
+    ],
+    "walkPassed": 39,
+    "walkErrors": 0,
+    "freshProcessReloadsPassed": 39,
+    "freshProcessReloadsTotal": 39,
+    "installationUnchanged": true
+  },
+  "gatesClosed": [],
+  "remainingBlocker": "Retail alice.exe is SafeDisc-encrypted and cannot run on this host; retail peer, save, demo, and live retail frame comparison remain unestablished."
+}

@@ -62,6 +62,7 @@ static std::array<portable_samplepair_t,PAINTBUFFER_SIZE> paintbuffer;
 static portable_samplepair_t s_rawsamples[MAX_RAW_SAMPLES];
 static int s_rawend=0,s_paintedtime=0,snd_vol=0;
 static bool gw_active=true,gw_minimized=false,gw_offscreen=false;
+static bool S_MutedByWindowState(){return false;}
 static byte hardware[256],secondary[256];static byte *dma_buffer2=secondary;
 static struct {byte *buffer=hardware;int samples=64,samplebits=16,speed=22050;} dma;
 struct sndBuffer {short sndChunk[SND_CHUNK_SIZE]{};sndBuffer *next=nullptr;};

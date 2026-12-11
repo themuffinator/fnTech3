@@ -1841,15 +1841,20 @@ static qboolean RT_AliceScratch( uint32_t verts, uint32_t indexes )
 static qboolean vk_rt_append_alice_entity_geometry( vkRtCpuGeometry_t *geometry, const trRefEntity_t *ent )
 {
 	const model_t *model = R_GetModelByHandle( ent->e.hModel );
+	trRefEntity_t posed;
 	int i;
 
 	if ( !model || model->type != MOD_ALICE_TIKI || !model->aliceModel || !model->aliceSurfaces ) {
 		return qtrue;
 	}
+	posed = *ent;
+	if ( !R_AliceTracePose( ent, model, &posed.e.alice ) ) {
+		return qtrue;
+	}
 
 	for ( i = 0; i < model->numAliceSurfaces; ++i ) {
 		const aliceSurface_t *surface = &model->aliceSurfaces[i];
-		const shader_t *shader = R_AliceSurfaceShader( ent, surface, i );
+		const shader_t *shader = R_AliceSurfaceShader( &posed, surface, i );
 		uint32_t material, base, valid = 0;
 		int verts = 0, indexCount = 0, v, t;
 
@@ -1859,7 +1864,7 @@ static qboolean vk_rt_append_alice_entity_geometry( vkRtCpuGeometry_t *geometry,
 		if ( !RT_AliceScratch( (uint32_t)surface->numVerts, (uint32_t)surface->numIndexes ) ) {
 			return qfalse;
 		}
-		if ( !R_AliceTikiTessellateTraceSurface( ent, surface, s_rtAliceXyz, s_rtAliceNormal, s_rtAliceSt,
+		if ( !R_AliceTikiTessellateTraceSurface( &posed, surface, s_rtAliceXyz, s_rtAliceNormal, s_rtAliceSt,
 			s_rtAliceIndexes, (int)s_rtAliceScratchVerts, (int)s_rtAliceScratchIndexes, &verts, &indexCount ) ||
 			verts <= 0 || indexCount < 3 ) {
 			continue;

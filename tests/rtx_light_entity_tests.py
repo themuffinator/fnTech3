@@ -735,15 +735,32 @@ int main() {
     assert( Type( 11 ) == RT_LIGHT_SPOT && Skip( 11 ) == RT_LIGHT_NO_MODELS );
     assert( Type( 12 ) == RT_LIGHT_POINT );
 
-    /* no other profile reads these keys */
+    /* no other profile reads 2015's spot_angle/no_entity_light keys; Alice has
+       its own 30000 pointScale (alice.exe 0x005004a0, r_mapOverBrightBits 0),
+       angles spotlights (wchess1.bsp lump 17), and spawnflags 2 (no model light) */
     Load( "{ \"classname\" \"worldspawn\" } "
           "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"100\" \"angles\" \"90 0 0\" \"spot_angle\" \"60\" } "
           "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"40\" \"spawnflags\" \"2\" \"no_entity_light\" \"1\" } ",
           COM_GAME_QUAKE3 );
     assert( s_rtLights.numLights == 2 && Type( 0 ) == RT_LIGHT_POINT && Skip( 0 ) == 0 && Skip( 1 ) == 0 );
+    assert( Near( Photons( 0 ), 100 * 7500.0f ) );
     Load( "{ \"classname\" \"worldspawn\" } "
-          "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"100\" \"angles\" \"90 0 0\" } ", COM_GAME_ALICE );
-    assert( s_rtLights.numLights == 1 && Type( 0 ) == RT_LIGHT_POINT );
+          "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"100\" \"angles\" \"90 0 0\" } "
+          "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"40\" \"spawnflags\" \"2\" } ",
+          COM_GAME_FAKK2 );
+    assert( s_rtLights.numLights == 2 && Type( 0 ) == RT_LIGHT_POINT && Skip( 1 ) == 0 );
+    assert( Near( Photons( 0 ), 100 * 7500.0f ) );
+    Load( "{ \"classname\" \"worldspawn\" } "
+          "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"100\" } "
+          "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"500\" \"angles\" \"22.5 -180.0 0\" } "
+          "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"40\" \"spawnflags\" \"2\" } "
+          "{ \"classname\" \"light\" \"origin\" \"0 0 0\" \"light\" \"160\" \"spawnflags\" \"1\" } ",
+          COM_GAME_ALICE );
+    assert( s_rtLights.numLights == 4 );
+    assert( Type( 0 ) == RT_LIGHT_POINT && Skip( 0 ) == 0 && Near( Photons( 0 ), 100 * 30000.0f ) );
+    assert( Type( 1 ) == RT_LIGHT_SPOT && Near( Photons( 1 ), 500 * 30000.0f ) && Near( s_rtLights.lights[1].dir[3], 1.25f ) );
+    assert( Type( 2 ) == RT_LIGHT_POINT && Skip( 2 ) == RT_LIGHT_NO_MODELS && Near( Photons( 2 ), 40 * 30000.0f ) );
+    assert( Type( 3 ) == RT_LIGHT_POINT_LINEAR && Near( s_rtLights.lights[3].extra[1], 160 * 30000.0f / 8000.0f ) );
     printf( "ok\n" );
     return 0;
 }

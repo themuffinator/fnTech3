@@ -501,6 +501,7 @@ qboolean QDECL CL_AliceGetServerCommand( int serverCommandNumber ) {
 		return qfalse;
 	}
 	if ( !strcmp( cmd, "updatemenus" ) ) {
+		CL_AliceUIUpdateMenus();
 		return qfalse;
 	}
 	if ( !strcmp( cmd, "clientLevelShot" ) ) {
@@ -522,8 +523,15 @@ int aliceNumSceneEntities;
 
 /* Alice's render flags, at its own bit positions, onto this engine's. The
  * ones with no counterpart here -- the lens flares, the sky entity, the
- * shadows -- are not mapped; the entity carries Alice's own flags too, and
- * the renderer reads those for them. */
+ * precise shadow toggle -- are not mapped; the entity carries Alice's own
+ * flags too, and the renderer reads those for them.
+ *
+ * Ritual's Entity constructor sets RF_SHADOW (0x800) by default (Alice
+ * fgamex86.dll 0x10138b36), and Entity::NoShadow (0x1013f670) clears it for
+ * light fixtures and props whose .tik specifies `noshadow` (e.g.
+ * obj_chandelier.tik, candle.tik). Mapping an unset RF_SHADOW to RF_NOSHADOW
+ * lets dynamic-light shadow maps and Vulkan RT pass through light-fixture
+ * meshes while actors, characters and doors keep casting shadows. */
 int CL_AliceRenderFx( int aliceFx ) {
 	int fx = 0;
 	if ( aliceFx & FNTECH3_ALICE_RF_THIRD_PERSON ) fx |= RF_THIRD_PERSON;
@@ -532,6 +540,7 @@ int CL_AliceRenderFx( int aliceFx ) {
 	if ( aliceFx & FNTECH3_ALICE_RF_MINLIGHT ) fx |= RF_MINLIGHT;
 	if ( aliceFx & FNTECH3_ALICE_RF_LIGHTING_ORIGIN ) fx |= RF_LIGHTING_ORIGIN;
 	if ( aliceFx & FNTECH3_ALICE_RF_SHADOW_PLANE ) fx |= RF_SHADOW_PLANE;
+	if ( !( aliceFx & FNTECH3_ALICE_RF_SHADOW ) ) fx |= RF_NOSHADOW;
 	return fx;
 }
 
@@ -540,6 +549,7 @@ void CL_AliceBaseEntity( const fntech3_alice_refEntity_t &from, refEntity_t &to 
 	to = {};
 	to.renderfx = CL_AliceRenderFx( from.renderfx );
 	to.alice.renderfx = from.renderfx;
+	to.alice.entityNumber = from.entityNumber;
 	to.hModel = from.hModel;
 	VectorCopy( from.lightingOrigin, to.lightingOrigin );
 	to.shadowPlane = from.shadowPlane;
@@ -699,13 +709,17 @@ void QDECL CL_AliceAddLightToScene( const float *origin, float intensity, float 
 }
 
 /* Slot 60. Alice's polygon vertex is Quake III's 24 bytes, so the vertices
- * go across as they are. */
+ * go across as they are, together with retail's renderfx word for view
+ * filtering (alice.exe 0x0049149b, 0x00491387..0x004913c2). */
 void QDECL CL_AliceAddPolyToScene( qhandle_t shader, int numVerts,
 	const fntech3_alice_polyVert_t *verts, int renderfx ) {
-	(void)renderfx;
 	static_assert( sizeof( fntech3_alice_polyVert_t ) == sizeof( polyVert_t ),
 		"Alice's polygon vertex is this engine's" );
 	if ( !verts || numVerts < 3 || !shader ) {
+		return;
+	}
+	if ( re.AddAlicePolyToScene ) {
+		re.AddAlicePolyToScene( shader, numVerts, reinterpret_cast<const polyVert_t *>( verts ), renderfx );
 		return;
 	}
 	re.AddPolyToScene( shader, numVerts, reinterpret_cast<const polyVert_t *>( verts ), 1 );

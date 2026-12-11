@@ -1691,6 +1691,7 @@ typedef struct srfPoly_s {
 	int				fogIndex;
 	int				numVerts;
 	polyVert_t		*verts;
+	int				aliceRenderfx;
 } srfPoly_t;
 
 
@@ -2394,6 +2395,7 @@ typedef struct {
 
 	shader_t				*defaultShader;
 	shader_t				*whiteShader;
+	shader_t				*aliceAdditiveWhiteShader;
 	shader_t				*ihvParticleShader;
 	shader_t *ihvBeamShader;
 	shader_t				*cinematicShader;
@@ -2832,6 +2834,8 @@ void R_AddAliceTikiSurfaces( trRefEntity_t *ent, dlightShadowCasterContext_t *ca
 void RB_SurfaceAliceTiki( void *data );
 #ifdef USE_VULKAN_RT
 const shader_t *R_AliceSurfaceShader( const trRefEntity_t *ent, const aliceSurface_t *surface, int surfaceIndex );
+qboolean R_AliceTraceable( const trRefEntity_t *ent, const model_t *mod );
+qboolean R_AliceTracePose( const trRefEntity_t *ent, const model_t *mod, aliceRenderEntity_t *outState );
 qboolean R_AliceTikiTessellateTraceSurface( const trRefEntity_t *ent, const aliceSurface_t *surface,
 	vec4_t *xyz, vec4_t *normal, vec2_t *st, glIndex_t *indexes, int maxVerts, int maxIndexes,
 	int *outVerts, int *outIndexes );
@@ -2865,6 +2869,7 @@ qboolean RB_AliceSkipStage( const shaderStage_t *stage );
 void RA_TikiBeginFrame( void );
 // Alice's view filter, lens flares, dynamic-light types and lighting (tr_alice.c)
 qboolean R_AliceEntityInView( const trRefEntity_t *ent );
+qboolean R_AlicePolyInView( const srfPoly_t *poly );
 qboolean R_MOHAAEntityInView( const trRefEntity_t *ent );
 void R_AliceRegisterCvars( void );
 void R_AliceInitLensFlares( void );
@@ -2878,6 +2883,7 @@ void R_MOHAAEndSunKeys( void );
 qboolean R_MOHAAWorldSun( vec3_t light, vec3_t towardSun );
 void R_MOHAARegisterLensFlareCvars( void );
 void RE_AddAliceLightToScene( const vec3_t org, float intensity, float r, float g, float b, int type );
+void RE_AddAlicePolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int renderfx );
 void R_SetupAliceEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent, const vec3_t lightOrigin,
 	const float *localPoint, float reach );
 void R_AddNullModelSurfaces( trRefEntity_t *e );

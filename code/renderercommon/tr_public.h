@@ -38,7 +38,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 /* Version 33 appends engine-owned mutable MDR registration and pose updates. */
 /* Version 34 appends the renderer-owned Academy world distance query. */
 /* Version 35 appends optional engine frame pacing/profiling events. */
-#define	REF_API_VERSION		35
+/* Version 36 appends Alice's renderfx-tagged polygon submission. */
+#define	REF_API_VERSION		36
 
 typedef enum {
 	REF_FRAME_PREPARE_INPUT,
@@ -279,6 +280,9 @@ typedef struct {
 	 * next frame, before input polling and the engine's frame clock sample.
 	 * Other events are read-only instrumentation using the monotonic clock. */
 	void (*FrameEvent)( refFrameEvent_t event, int64_t microseconds );
+	/* Alice and F.A.K.K.2 polygons carry Ritual's renderfx word (sky portal,
+	 * mirror portal, dual-view, and third-person view filtering). */
+	void (*AddAlicePolyToScene)( qhandle_t hShader, int numVerts, const polyVert_t *verts, int renderfx );
 
 } refexport_t;
 

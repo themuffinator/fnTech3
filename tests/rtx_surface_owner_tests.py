@@ -59,6 +59,11 @@ static const model_t *R_GetModelByHandle( qhandle_t handle ) {
 }
 static uint32_t RT_MaterialIndexForShader( const shader_t *shader ) { return shader->material; }
 static rtOwner_t RT_MaterialOwner( uint32_t material ) { return materialOwners[material]; }
+/* Ritual's rule: one shader a surface, never a sky or portal-only entity (tr_alice.c) */
+static qboolean aliceTraceable = qtrue;
+static qboolean R_AliceTraceable( const trRefEntity_t *ent, const model_t *model ) {
+    (void)ent; assert( model->type == MOD_ALICE_TIKI ); return aliceTraceable;
+}
 /* Medal of Honor's rule: one shader a surface, never a sky entity (tr_mohaa.c) */
 static qboolean mohaaTraceable = qtrue;
 static qboolean R_MOHAATraceable( const trRefEntity_t *ent, const model_t *model ) {
@@ -149,6 +154,17 @@ int main() {
         assert( RT_EntityClass( &entities[0] ) < 0 );
         assert( vk_rt_surface_owner( 0, &tracedShader, 0, SF_MD3 ) == RT_SURFACE_RASTER );
     }
+    /* An Alice entity that is sky-only, portal-only, or layers a second shader
+     * stays with raster, every pass of it. */
+    aliceTraceable = qfalse;
+    Model( MOD_ALICE_TIKI );
+    assert( RT_EntityClass( &entities[0] ) < 0 );
+    assert( vk_rt_surface_owner( 0, &tracedShader, 0, SF_ALICE_TIKI ) == RT_SURFACE_RASTER );
+    assert( vk_rt_surface_owner( 0, &tracedShader, 2, SF_ALICE_TIKI ) == RT_SURFACE_RASTER );
+    aliceTraceable = qtrue;
+    Model( MOD_ALICE_TIKI );
+    assert( RT_EntityClass( &entities[0] ) == 0 );
+    assert( vk_rt_surface_owner( 0, &tracedShader, 0, SF_ALICE_TIKI ) == RT_SURFACE_TRACED );
     /* A Medal of Honor entity that layers a second shader over a surface, or
      * a sky entity, stays with raster, every pass of it; its first-person
      * and third-person models take their classes. */

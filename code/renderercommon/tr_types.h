@@ -201,6 +201,7 @@ typedef struct {
 	qboolean customShaderPass;	// draw the skins, not the custom shader (RF 0x10000)
 	int renderfx;				// Alice's own render flags, at its own bit positions
 								// (code/compat/alice_render_abi.h FNTECH3_ALICE_RF_*)
+	int entityNumber;			// module entity number for temporal motion tracking, -1 if unset
 	float scale;
 	byte surfaces[32];			// per-surface state: skin offset and hidden bit
 	short shaderData[2];

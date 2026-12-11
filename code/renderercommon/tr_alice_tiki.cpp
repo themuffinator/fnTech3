@@ -160,7 +160,7 @@ int AnimFrames( const Model *m, int anim ) {
 
 /* A skeletal model's animation and frame, as 0x004a1f60 checks them (and
  * 0x004a2110 for a version 2 skeleton, which reads the frame count where
- * version 2 keeps it). False when the animation's file is missing. */
+ * version 2 keeps it). False when the animation's file is missing (0x004a1fbf). */
 bool CheckSkelPair( const Model *m, int &anim, int &frame, const char *name, Report report ) {
 	if ( !AnimInRange( m, anim ) ) {
 		report( PRINT_DEVELOPER, "R_AddSkelSurfaces: no such anim %d for '%s'\n", anim, name );
@@ -168,7 +168,10 @@ bool CheckSkelPair( const Model *m, int &anim, int &frame, const char *name, Rep
 		frame = 0;
 	}
 	const int frames = AnimFrames( m, anim );
-	if ( frames < 0 ) return false;
+	if ( frames < 0 ) {
+		report( PRINT_DEVELOPER, "R_AddSkelSurfaces: couldn't get anim %d in '%s'\n", anim, name );
+		return false;
+	}
 	if ( frame < 0 || frame >= frames ) {
 		report( PRINT_DEVELOPER, "R_AddSkelSurfaces: no such frame %d in anim %d for '%s'\n", frame, anim, name );
 		frame = 0;
@@ -279,10 +282,10 @@ qboolean RA_TikiIsSkeletal( const void *model ) {
 	return m && m->skeleton ? qtrue : qfalse;
 }
 
-void RA_TikiCheckAnimation( const void *model, aliceRenderEntity_t *e, const char *name,
+qboolean RA_TikiCheckAnimation( const void *model, aliceRenderEntity_t *e, const char *name,
 	void ( QDECL *print )( printParm_t level, const char *fmt, ... ) ) {
 	const Model *m = AsModel( model );
-	if ( !m || !e ) return;
+	if ( !m || !e ) return qfalse;
 	const Report report = print ? print : SilentReport;
 	if ( !name ) name = "";
 
@@ -294,31 +297,36 @@ void RA_TikiCheckAnimation( const void *model, aliceRenderEntity_t *e, const cha
 		 * legs' frames between the first two groups and before the last;
 		 * this renderer culls on the model's bounds, so it checks them all
 		 * first, and only a culled entity's messages can differ. A missing
-		 * legs or torso file ends the checks, as it ends retail's draw. */
+		 * legs or torso file ends the checks and aborts the draw, as in retail. */
 		if ( e->useLegs ) {
-			if ( !CheckSkelPair( m, e->anim, e->frame, name, report ) ) return;
+			if ( !CheckSkelPair( m, e->anim, e->frame, name, report ) ) return qfalse;
 			CheckSkelPair( m, e->oldanim, e->oldframe, name, report );
 		}
 		if ( e->useTorso ) {
-			if ( !CheckSkelPair( m, e->torsoAnim, e->torsoFrame, name, report ) ) return;
+			if ( !CheckSkelPair( m, e->torsoAnim, e->torsoFrame, name, report ) ) return qfalse;
 			CheckSkelPair( m, e->torsoOldanim, e->torsoOldframe, name, report );
 			CheckSkelPair( m, e->torsoCrossblendAnim, e->torsoCrossblendFrame, name, report );
 		}
 		if ( e->useLegs && e->crossblendLerp >= 0.0f ) {
 			CheckSkelPair( m, e->crossblendAnim, e->crossblendFrame, name, report );
 		}
-		return;
+		return qtrue;
 	}
 
 	/* R_AddTikiSurfaces (0x004a63a0..0x004a64e3). Its message for a bad old
-	 * animation prints the current animation's number, as retail's does. */
+	 * animation prints the current animation's number, as retail's does. A
+	 * missing current or old animation file prints "couldn't get anim" and
+	 * aborts drawing the entity (0x004a63f1, 0x004a6499). */
 	if ( !AnimInRange( m, e->anim ) ) {
 		report( PRINT_DEVELOPER, "R_AddTikiSurfaces: no such anim %d for '%s'\n", e->anim, name );
 		e->anim = 0;
 		e->frame = 0;
 	}
 	const int frames = AnimFrames( m, e->anim );
-	if ( frames < 0 ) return;
+	if ( frames < 0 ) {
+		report( PRINT_DEVELOPER, "R_AddTikiSurfaces: couldn't get anim %d in '%s'\n", e->anim, name );
+		return qfalse;
+	}
 	if ( e->frame < 0 || e->frame >= frames ) {
 		report( PRINT_DEVELOPER, "R_AddTikiSurfaces: no such frame %d in anim %d for '%s'\n", e->frame, e->anim, name );
 		e->frame = 0;
@@ -329,12 +337,16 @@ void RA_TikiCheckAnimation( const void *model, aliceRenderEntity_t *e, const cha
 		e->oldframe = 0;
 	}
 	const int oldFrames = AnimFrames( m, e->oldanim );
-	if ( oldFrames < 0 ) return;
+	if ( oldFrames < 0 ) {
+		report( PRINT_DEVELOPER, "R_AddTikiSurfaces: couldn't get anim %d in '%s'\n", e->oldanim, name );
+		return qfalse;
+	}
 	if ( e->oldframe < 0 || e->oldframe >= oldFrames ) {
 		report( PRINT_DEVELOPER, "R_AddTikiSurfaces: no such oldframe %d in anim %d for '%s'\n", e->oldframe,
 			e->oldanim, name );
 		e->oldframe = 0;
 	}
+	return qtrue;
 }
 
 qboolean RA_TikiLodSphere( const void *model, const aliceRenderEntity_t *e, float center[3], float *radius ) {

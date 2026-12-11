@@ -4442,6 +4442,7 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.AliceSwipePoint = RE_AliceSwipePoint;
 	re.GetAliceModelRadius = RE_GetAliceModelRadius;
 	re.AddAliceLightToScene = RE_AddAliceLightToScene;
+	re.AddAlicePolyToScene = RE_AddAlicePolyToScene;
 	re.AddWolfET2DPolys = RE_AddWolfET2DPolys;
 	re.LoadWolfETDynamicShader = RE_LoadWolfETDynamicShader;
 	re.GetWolfETTextureId = RE_GetWolfETTextureId;
