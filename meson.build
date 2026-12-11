@@ -2620,6 +2620,9 @@ test('fnql_vulkan_descriptor_lifetime_source', python,
 test('fnql_vulkan_robustness_source', python,
   args: files('tests/vulkan_robustness_source_tests.py'),
 )
+test('fntech3_vulkan_memory_fallback', python,
+  args: files('tests/vulkan_memory_fallback_tests.py'),
+)
 test('fnql_rtx_runtime_smoke_source', python,
   args: files('tests/rtx_runtime_smoke_tests.py'),
 )
