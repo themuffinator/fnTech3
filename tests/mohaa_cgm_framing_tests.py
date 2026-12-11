@@ -158,6 +158,126 @@ int main(){
                     self.assertNotEqual(ran.returncode, 0, 'queue capacity failure was not detected')
                     self.assertIn('CGM closing bit missing', ran.stderr)
 
+    def test_mid_message_overflow_rolls_back_without_partial_payload(self):
+        compiler = shutil.which('clang++') or shutil.which('g++')
+        if not compiler:
+            self.skipTest('C++17 compiler required')
+        source = (ROOT / 'code/server/server_mohaa_net.hpp').read_text(encoding='utf-8')
+        constants = '\n'.join(re.findall(r'^constexpr int kCgm\w+ = [^;]+;', source, re.M))
+        svc_const = 'constexpr int kSvcCgameMessage = 10;\n'
+        start = source.index('\tbyte cgmData[kCgmDataSize];')
+        fields = source[start:source.index('\n};', start)]
+        queue = function(source, 'void WriteCGMBits(')
+        replay = function(source, 'void WriteCGMToClient(')
+        cgm_write = function(source, 'void CGMWrite(')
+        cgm_start = function(source, 'void CGMStart(')
+        cgm_end = function(source, 'void CGMEnd(')
+        harness = r'''
+#include "code/server/server.h"
+#include <array>
+#include <cassert>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+void QDECL Com_Error(errorParm_t,const char*,...){std::exit(2);}
+void QDECL Com_Printf(const char*,...){}
+void QDECL Com_DPrintf(const char*,...){}
+static int overflowReports;
+''' + svc_const + constants + '\nstruct ClientState {\n' + fields + '\n};\n' + r'''
+std::vector<ClientState> clients(1);
+void ReportCGMOverflow(ClientState &,int,bool){++overflowReports;}
+''' + queue + cgm_write + cgm_start + cgm_end + replay + r'''
+int main(){
+ // Case 1: accepted message #1 followed by message #2 that overflows kCgmDataSize.
+ // Message #2 must roll back completely so #1 replays cleanly with closing 0 bit.
+ clients[0] = ClientState{};
+ overflowReports = 0;
+ clients[0].cgmReceive = true;
+ CGMStart(7);
+ CGMWrite(0x1234, 16);
+ CGMEnd();
+ const int sizeAfterFirst = clients[0].cgmSize;
+ const int typesAfterFirst = clients[0].cgmTypesUsed;
+ assert(sizeAfterFirst > 0 && typesAfterFirst == 3 && !overflowReports);
+
+ clients[0].cgmReceive = true;
+ CGMStart(9);
+ for (int i = 0; i < 1100; ++i) { CGMWrite(i, 32); }
+ CGMEnd();
+ assert(overflowReports == 1);
+ assert(clients[0].cgmSize == sizeAfterFirst);
+ assert(clients[0].cgmTypesUsed == typesAfterFirst);
+ assert(!clients[0].cgmReceive);
+
+ std::array<byte, 16384> buf{};
+ msg_t msg; MSG_Init(&msg, buf.data(), int(buf.size()));
+ WriteCGMToClient(clients[0], 0, &msg);
+ MSG_BeginReading(&msg);
+ assert(MSG_ReadBitsExternal(&msg, 8) == kSvcCgameMessage);
+ assert(MSG_ReadBitsExternal(&msg, 6) == 7);
+ assert(MSG_ReadBitsExternal(&msg, 16) == 0x1234);
+ assert(MSG_ReadBitsExternal(&msg, 1) == 0);
+
+ // Case 2: very first message overflows kCgmDataSize -> buffer stays completely empty.
+ clients[0] = ClientState{};
+ overflowReports = 0;
+ clients[0].cgmReceive = true;
+ CGMStart(12);
+ for (int i = 0; i < 1100; ++i) { CGMWrite(i, 32); }
+ CGMEnd();
+ assert(overflowReports == 1 && clients[0].cgmSize == 0 && clients[0].cgmTypesUsed == 0);
+
+ // Case 3: datatype table overflow (kCgmDatatypesSize) mid-message rolls back cleanly.
+ clients[0] = ClientState{};
+ overflowReports = 0;
+ clients[0].cgmReceive = true;
+ CGMStart(3);
+ CGMWrite(0x55, 8);
+ CGMEnd();
+ const int s3 = clients[0].cgmSize, t3 = clients[0].cgmTypesUsed;
+ clients[0].cgmTypesUsed = kCgmDatatypesSize - 2;
+ clients[0].cgmReceive = true;
+ CGMStart(4); // writes continuation bit + type (hits exact limit)
+ CGMWrite(1, 8); // overflows kCgmDatatypesSize -> rolls back
+ CGMEnd();
+ assert(overflowReports == 1 && clients[0].cgmSize == s3 && clients[0].cgmTypesUsed == kCgmDatatypesSize - 2);
+ // Restore clean queue check
+ clients[0] = ClientState{};
+ clients[0].cgmReceive = true;
+ CGMStart(3);
+ CGMWrite(0x55, 8);
+ CGMEnd();
+ assert(clients[0].cgmSize == s3 && clients[0].cgmTypesUsed == t3);
+ puts("MOHAA CGM rollback passed");
+}
+'''
+        scratch = ROOT / '.tmp' / 'ubertools-round-2026-10-02' / 'mohaa-cgm-tests'
+        scratch.mkdir(parents=True, exist_ok=True)
+        target = compiler_target_args(compiler)
+        if os.name == 'nt' and not target:
+            target = ['-DFNTECH3_Q3_ONLY']
+        common = [*target, '-D_CRT_SECURE_NO_WARNINGS', '-I', str(ROOT)]
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+            folder = Path(directory)
+            objects = []
+            for name, path, language in (
+                    ('msg', 'code/qcommon/msg.cpp', ['-std=c++17', '-DDEDICATED']),
+                    ('huffman', 'code/qcommon/huffman_static.c', ['-x', 'c', '-DDEDICATED'])):
+                obj = folder / f'{name}.o'
+                built = subprocess.run([compiler, *common, *language, '-c', str(ROOT / path), '-o', str(obj)],
+                                       cwd=ROOT, capture_output=True, text=True, timeout=120)
+                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                objects.append(str(obj))
+            cpp, exe = folder / 'rollback.cpp', folder / 'rollback.exe'
+            cpp.write_text(harness, encoding='utf-8')
+            built = subprocess.run([compiler, *common, '-std=c++17', str(cpp), *objects, '-o', str(exe)],
+                                   cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertIn('MOHAA CGM rollback passed', ran.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -34,6 +34,7 @@ extern "C" {
 #include "../compat/stvef_key_names.hpp"
 #include "../compat/wolfet_key_adapter.h"
 #include "client_rtcw_camera_input.hpp"
+#include "cl_mohaa.h"
 
 #include <algorithm>
 #include <array>
@@ -1364,6 +1365,11 @@ static void CL_KeyDownEvent( int key, unsigned time )
 			Console_Key( key );
 		}
 	} else {
+		// Medal of Honor's client game captures in-game quick-radio keys (1..9
+		// while instamsg_main is open) before normal bindings run.
+		if ( Com_GameIsMOHAA() && cgvm && CL_MOHAACGameCheckCaptureKey( key, qtrue ) ) {
+			return;
+		}
 		// send the bound action
 		CL_KeyDownBinding( key, time );
 	}

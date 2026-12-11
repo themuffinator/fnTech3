@@ -252,6 +252,7 @@ qcommon_src = [
   'code/qcommon/com_alice_ui.cpp',
   'code/qcommon/cm_mohaa_terrain.c',
   'code/qcommon/cm_mohaa_lights.c',
+  'code/qcommon/cm_mohaa_fence.c',
   'code/qcommon/mohaa_msg.cpp',
   'code/qcommon/cm_patch.c',
   'code/qcommon/cm_polylib.c',

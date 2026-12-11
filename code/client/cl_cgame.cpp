@@ -1965,6 +1965,17 @@ static qboolean CL_GetServerCommand( int serverCommandNumber ) {
 	tokenizeCurrentCommand();
 
 	if ( !strcmp( cmd, "disconnect" ) ) {
+		// Medal of Honor calls GetServerCommand from inside cgamex86.dll;
+		// deferring the disconnect avoids longjmp-unloading the C++ DLL
+		// mid-call and opens its disconnected menu (OpenMoHAA cl_cgame.cpp [O]).
+		if ( Com_GameIsMOHAA() ) {
+			if ( argc >= 2 ) {
+				Com_Printf( "Server disconnected - %s\n", Cmd_Argv( 1 ) );
+			}
+			CL_MOHAAUIForceMenuOff( true );
+			Cbuf_InsertText( "disconnect;pushmenu disconnected\n" );
+			return qfalse;
+		}
 		// Elite Force shows the command's own text after the word, as sent
 		// (stvoyHM.exe CL_GetServerCommand 0x402b80).
 		if ( Com_GameIsSTVEFMP() && !Q_strncmp( s, "disconnect", 10 ) )

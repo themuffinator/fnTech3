@@ -645,9 +645,13 @@ void CL_MOHAADrawFades( void ) {
 		for ( int i = 0; i < 4; i++ ) {
 			color[i] = std::clamp( ps->blend[i], 0.0f, 1.0f );
 		}
-		/* 2015's own "white" is additive (scripts/sprites.shader). */
+		/* 2015's STAT_ADDFADE draws an untextured additive box (GL_ONE, GL_ONE)
+		 * using pre-scaled blend[0..2] (OpenMoHAA View3D::DrawFades / AddBox).
+		 * Retail 1.00's scripts/sprites.shader "white" names a missing texture,
+		 * so use the renderer's internal additive white registered once at init. */
 		const qhandle_t shader = ps->stats[fntech3::mohaa::kStatAddFade]
-			? re.RegisterShaderNoMip( "white" ) : cls.whiteShader;
+			? ( cls.additiveWhiteShader ? cls.additiveWhiteShader : cls.whiteShader )
+			: cls.whiteShader;
 		re.SetColor( color );
 		re.DrawStretchPic( 0.0f, 0.0f, width, height, 0.0f, 0.0f, 1.0f, 1.0f, shader );
 	}

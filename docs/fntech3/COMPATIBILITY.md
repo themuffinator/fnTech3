@@ -4103,6 +4103,33 @@ dialogue requests a voice, the changed build all 57 of its own (Live). The
 game's channel rule, which ends a character's line when it starts another
 sound, is kept. No gate closes.
 
+The [2026-12-11 compatibility gaps record](2026-12-11-mohaa-compatibility-gaps.md)
+resolves a sweep of remaining engine-side `mohaa` gaps without closing any
+retail-interop gate (no retail `MOHAA.exe` peer can run). Per-pixel
+fence-mask collision (`CONTENTS_FENCE` `0x2000`, `SURF_BACKSIDE` `0x10000000`,
+`fenceMaskImage` `.fcm`/`.ftx`/`.tga` decoders and side equations) now runs on
+`mohaa` point traces (`tests/mohaa_fence_mask_tests.py`, all 94 retail 32-bit
+fence TGAs decoded cleanly); client `BoxTrace`/`TransformedBoxTrace` forward
+`cylinder` to capsule traces; `CM_MapTime()` and `FS_FileNewer()` let
+`gamex86.dll` validate and reuse prebuilt `.pth` pathnode files (0 rebuilds on
+`m1l1` and `m3l1a`); `Trace.shaderNum` and `GetShader()` are tracked and served
+(`getchshader` returns `textures/algiers/grndset_2af_noshd` on `m1l1`);
+`CG_CheckCaptureKey` (export 27) is wired in `CL_KeyDownEvent`; `SV_CheckPaused`
+honors `ge->AllowPaused()` (export 21); `NextCvar(NULL)` and `CVAR_SAVEGAME`
+(`0x4000`) preservation/reset plus `.sav` header and `LevelArchiveValid`
+(export 26) pre-checks protect running sessions from corrupt saves (verified
+live on `m1l1`); server `disconnect` commands inside `cgamex86.dll` defer via
+`Cbuf_InsertText` without `longjmp`-unloading the DLL (verified live on a
+dedicated `DM/mohdm1` loopback `kick`); client-game messages roll back
+atomically on mid-message buffer/datatype overflow (`tests/mohaa_cgm_framing_tests.py`,
+closing the 2026-10-02 rollback gap) and attached entities inherit their
+parent's cluster count; `global/localization*.txt` (`LV_ConvertString`, 500
+retail entries, `dontlocalize` on menus) is loaded (`tests/mohaa_localization_tests.py`);
+additive `STAT_ADDFADE` screen flashes use the internal `<aliceAdditiveWhite>`
+shader registered once per renderer start; and `R_MOHAAEntityInView` enforces
+`MOHAA_RF_SHADOW_PLANE`/`MOHAA_RF_WRAP_FRAMES` in both GLx and Vulkan
+(`tests/mohaa_compat_gaps_tests.py`). No gate closes.
+
 Medal of Honor: Allied Assault is the tenth title and the fifteenth profile,
 `mohaa`, over one `main/` installation. It runs 2015's engine, a descendant of
 Ritual's and of Quake III's, and fnTech3 serves it through adapters of its own

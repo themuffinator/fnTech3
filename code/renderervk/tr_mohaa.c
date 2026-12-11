@@ -40,6 +40,8 @@ definition marks `nodraw`, or whose byte has bit 2 set, is hidden.
 #define MOHAA_RF_CUSTOMSHADERPASS	( 1 << 16 )
 /* ... and for an entity seen only through the sky portal. */
 #define MOHAA_RF_SKYENTITY			( 1 << 14 )
+#define MOHAA_RF_SHADOW_PLANE		( 1 << 20 )
+#define MOHAA_RF_WRAP_FRAMES		( 1 << 21 )
 
 /* Poses computed this frame. A view drawing an entity again uses the one
  * its first view computed; a new frame starts the pool over. */
@@ -130,14 +132,27 @@ qhandle_t RE_RegisterMOHAATiki( const char *name, const void *tiki ) {
 R_MOHAAEntityInView
 
 A sky entity is drawn only in the sky portal's view, and no other entity
-there (OpenMoHAA's R_AddEntitySurfaces and R_AddSpriteSurfaces). The flags
-are the client game's own, which the engine keeps beside its own mapping.
+there; in a non-sky portal pass only entities flagged for the portal
+(MOHAA_RF_SHADOW_PLANE or MOHAA_RF_WRAP_FRAMES) draw, while portal-only
+entities (MOHAA_RF_SHADOW_PLANE) are hidden in the main view (OpenMoHAA's
+R_AddEntitySurfaces, reference only).
 ==================
 */
 qboolean R_MOHAAEntityInView( const trRefEntity_t *ent ) {
 	const qboolean skyPass = ( tr.viewParms.passFlags & VPF_ALICE_SKY_PORTAL ) ? qtrue : qfalse;
 	const qboolean skyEntity = ( ent->e.mohaa.renderfx & MOHAA_RF_SKYENTITY ) ? qtrue : qfalse;
-	return skyPass == skyEntity ? qtrue : qfalse;
+	const qboolean portalPass = ( !skyPass && R_ViewPassIsPortal( &tr.viewParms ) ) ? qtrue : qfalse;
+
+	if ( skyPass != skyEntity ) {
+		return qfalse;
+	}
+	if ( skyPass ) {
+		return qtrue;
+	}
+	if ( portalPass ) {
+		return ( ent->e.mohaa.renderfx & ( MOHAA_RF_WRAP_FRAMES | MOHAA_RF_SHADOW_PLANE ) ) ? qtrue : qfalse;
+	}
+	return ( ent->e.mohaa.renderfx & MOHAA_RF_SHADOW_PLANE ) ? qfalse : qtrue;
 }
 
 void R_MOHAAModelBounds( const model_t *mod, vec3_t mins, vec3_t maxs ) {
@@ -267,7 +282,7 @@ qboolean R_MOHAATraceable( const trRefEntity_t *ent, const model_t *mod ) {
 	shader_t *second, *pass;
 	int i;
 
-	if ( ent->e.mohaa.renderfx & MOHAA_RF_SKYENTITY ) {
+	if ( ent->e.mohaa.renderfx & ( MOHAA_RF_SKYENTITY | MOHAA_RF_SHADOW_PLANE ) ) {
 		return qfalse;
 	}
 	for ( i = 0; i < mod->numMohaaSurfaces; i++ ) {

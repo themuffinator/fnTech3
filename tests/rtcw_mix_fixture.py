@@ -23,6 +23,7 @@ static int s_rawend=0,s_rtcwMusicRawEnd=0,s_paintedtime=0,s_soundtime=0,snd_vol=
 static bool s_soundStarted=true,s_soundMuted=false,gw_active=true,gw_minimized=false,gw_offscreen=false;
 static struct {int integer=0;} mute;
 static auto *s_muteWhenUnfocused=&mute,*s_muteWhenMinimized=&mute;
+static qboolean S_MutedByWindowState(){return (gw_minimized&&s_muteWhenMinimized->integer)||(!gw_active&&s_muteWhenUnfocused->integer);}
 static byte hardware[128],secondary[128];static byte *dma_buffer2=secondary;
 static struct {byte *buffer=hardware;int samples=64,samplebits=16,speed=48000;} dma;
 struct sndBuffer {short sndChunk[SND_CHUNK_SIZE]{};sndBuffer *next=nullptr;};

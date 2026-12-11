@@ -1803,6 +1803,13 @@ static bool SV_CheckPaused( void ) {
 		return false;
 	}
 
+	if ( Com_GameIsMOHAA() && !SV_MOHAAAllowPaused() ) {
+		if ( sv_paused->integer ) {
+			Cvar_Set( "sv_paused", "0" );
+		}
+		return false;
+	}
+
 	if (!sv_paused->integer)
 		Cvar_Set("sv_paused", "1");
 

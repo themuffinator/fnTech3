@@ -601,6 +601,7 @@ void SV_MOHAASettle( void );
 void SV_MOHAACreateBaselines( void );
 void SV_MOHAASpawnDone( void );
 void SV_MOHAAServerLoaded( void );
+bool SV_MOHAAAllowPaused( void );
 /* Its single-player level flow: gamemap, restart and the savegame commands
  * (server_mohaa_save.hpp). */
 void SV_MOHAAAddCommands( void );

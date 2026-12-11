@@ -1,0 +1,135 @@
+{
+  "date": "2026-12-11",
+  "profile": "mohaa",
+  "record": "docs/fntech3/2026-12-11-mohaa-compatibility-gaps.md",
+  "baseline_commit": "0e007eda",
+  "platform": "windows-x86-msvc-19.44",
+  "gates_closed": [],
+  "binaries": {
+    "client": {
+      "path": "meson/build/win32-dev/fntech3.exe",
+      "bytes": 15787520,
+      "sha256": "679c51f0b30b0bc813676c4a70ebf49f42407252df9733b695d793a12e38244f"
+    },
+    "dedicated": {
+      "path": "meson/build/win32-dev/fntech3.ded.exe",
+      "bytes": 6006272,
+      "sha256": "b021dbc75067a56a934f08c528ca05ffd9c5b0b9212f2d37b40f707294f02b78"
+    },
+    "renderer_glx": {
+      "path": "meson/build/win32-dev/fnql_glx_x86.dll",
+      "bytes": 2779136,
+      "sha256": "f2c55c5b8cc362014868817a2338f2721d55acaf851e8f65193111b44939502c"
+    },
+    "renderer_vk": {
+      "path": "meson/build/win32-dev/fnql_vk_x86.dll",
+      "bytes": 4227072,
+      "sha256": "117267c87397cd86ece68dc3b9f16e78e16e7450cf97173dcbba25b28bc9ead9"
+    }
+  },
+  "retail_installation": {
+    "path": "E:\\Games\\Medal of Honor Allied Assault",
+    "edition": "1.00 US",
+    "read_only_verified": true,
+    "retail_engine_runnable": false,
+    "retail_engine_blocker": "SafeDisc-encrypted MOHAA.exe"
+  },
+  "gaps_resolved": [
+    "fence_mask_collision_contents_fence_surf_backside",
+    "client_cylinder_trace_parity",
+    "cm_maptime_fs_filenewer_pth_reuse",
+    "trace_shadernum_and_getshader",
+    "cgame_check_capture_key_quick_radio",
+    "server_allow_paused_export21",
+    "savegame_cvar_archiving_nextcvar_levelarchivevalid",
+    "deferred_server_disconnect_without_dll_longjmp",
+    "cgm_mid_message_overflow_rollback",
+    "snapshot_attached_entity_cluster_walk",
+    "localization_table_lv_convertstring_dontlocalize",
+    "additive_screen_fade_internal_white_shader",
+    "renderer_portal_visibility_flags_glx_vk_rt",
+    "audio_test_fixture_repair"
+  ],
+  "automated_tests": {
+    "mohaa_and_rtcw_music_passed": 32,
+    "mohaa_and_rtcw_music_total": 32,
+    "cross_profile_non_regression_passed": 10,
+    "cross_profile_non_regression_total": 10,
+    "new_test_suites": [
+      "tests/mohaa_fence_mask_tests.py",
+      "tests/mohaa_localization_tests.py",
+      "tests/mohaa_compat_gaps_tests.py"
+    ],
+    "retail_fence_masks_decoded": 94,
+    "retail_localization_entries_loaded": 500
+  },
+  "live_probes": [
+    {
+      "name": "glx_m1l1_savegame",
+      "renderer": "glx",
+      "map": "m1l1",
+      "resolution": "1280x720",
+      "windowed": true,
+      "exit_code": 0,
+      "pathnodes_rebuilt": 0,
+      "missing_white_tga_warnings": 0,
+      "getchshader": "textures/algiers/grndset_2af_noshd",
+      "save_bytes": 169054
+    },
+    {
+      "name": "glx_m1l1_corrupt_refusal_and_loadgame",
+      "renderer": "glx",
+      "map": "m1l1",
+      "resolution": "1280x720",
+      "windowed": true,
+      "exit_code": 0,
+      "corrupt_refused_without_drop": true,
+      "valid_save_restored": true,
+      "pathnodes_rebuilt": 0
+    },
+    {
+      "name": "vk_raster_mohdm1",
+      "renderer": "vk",
+      "map": "DM/mohdm1",
+      "resolution": "1280x720",
+      "windowed": true,
+      "exit_code": 0
+    },
+    {
+      "name": "vk_rt_compute_m1l1",
+      "renderer": "vk",
+      "rt_mode": 1,
+      "map": "m1l1",
+      "resolution": "1280x720",
+      "windowed": true,
+      "exit_code": 0,
+      "bvh_nodes": 334340,
+      "bvh_triangles": 549248,
+      "pathnodes_rebuilt": 0
+    },
+    {
+      "name": "glx_m3l1a_autosave",
+      "renderer": "glx",
+      "map": "m3l1a",
+      "resolution": "1280x720",
+      "windowed": true,
+      "exit_code": 0,
+      "pathnodes_rebuilt": 0,
+      "missing_white_tga_warnings": 0,
+      "max_drawimages_errors": 0
+    },
+    {
+      "name": "dedicated_loopback_kick_disconnect",
+      "renderer": "glx",
+      "map": "DM/mohdm1",
+      "windowed": true,
+      "exit_code": 0,
+      "client_joined": true,
+      "rcon_kick_deferred_disconnect": true,
+      "unknown_cgame_cmd_warnings": 0
+    }
+  ],
+  "unrelated_issues_observed": [
+    "GLx DM/mohdm1 renders certain wood plank floor and ceiling surfaces black while Vulkan raster renders them textured."
+  ]
+}

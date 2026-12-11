@@ -18,6 +18,7 @@ COMMON = r'''
 #include "code/client/audio/shared/STVEFLipSync.h"
 #include "code/client/audio/shared/AudioMix.h"
 #include "code/client/audio/shared/AudioSpeakerLayout.h"
+#include "code/client/audio/shared/AudioVoiceQueue.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -188,7 +189,7 @@ int main() {
     system.StartRTCWBackgroundTrack("intro","loop",0);system.Update(16);
     assert(system.device_.gain==1 && system.musicPlayer_.gain==1);
     system.FadeRTCWAllSounds(0.25f,0);system.Update(16);
-    assert(system.device_.gain==1 && system.musicPlayer_.gain==0.25f && system.rawPlayer_.gain==0.25f && system.voicePlayer_.gain==0.25f);
+    assert(system.device_.gain==1 && system.musicPlayer_.gain==0.25f && system.rawPlayer_.gain==0.25f && system.voicePlayer_.gain==fnql_audio_voice::VoiceSourceGain(1.0f,1.0f)*0.25f);
     softMuted=true;system.Update(16);assert(system.musicPlayer_.gain==0 && system.rawPlayer_.gain==0);
     softMuted=false;
     system.FadeRTCWAllSounds(2,0);system.Update(16);

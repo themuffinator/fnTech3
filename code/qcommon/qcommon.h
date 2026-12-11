@@ -851,6 +851,7 @@ int		Cvar_CheckGroup( cvarGroup_t group );
 void	Cvar_ResetGroup( cvarGroup_t group, qboolean resetModifiedFlags );
 
 void	Cvar_Restart( qboolean unsetVM );
+cvar_t	*Cvar_Next( cvar_t *var );
 
 void	Cvar_CompleteCvarName( const char *args, int argNum );
 
@@ -1071,6 +1072,7 @@ int		FS_Seek( fileHandle_t f, long offset, fsOrigin_t origin );
 // seek on a file
 
 qboolean FS_FilenameCompare( const char *s1, const char *s2 );
+int		FS_FileNewer( const char *source, const char *destination );
 
 const char *FS_LoadedPakNames( void );
 const char *FS_LoadedPakPureNames( qboolean *overflowed );

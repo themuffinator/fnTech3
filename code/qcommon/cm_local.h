@@ -117,6 +117,7 @@ typedef struct {
 	int			checkcount;				// to avoid repeated testings
 	int			surfaceFlags;
 	int			contents;
+	int			shaderNum;
 	struct patchCollide_s	*pc;
 } cPatch_t;
 
@@ -182,6 +183,15 @@ typedef struct {
 	 * (cm_mohaa_lights.c). NULL on every other title's map. */
 	struct cmMOHAALights_s	*mohaaLights;
 
+	/* Medal of Honor's fence masks and brush-side ST equations
+	 * (cm_mohaa_fence.c). NULL / qfalse on every other title's map. */
+	struct cmMOHAAFence_s	*mohaaFence;
+	qboolean				mohaaFenceCollision;
+
+	/* Worldspawn's "map_time" key (Medal of Honor's .pth pathnode freshness
+	 * check); empty string when absent. */
+	char					mapTime[128];
+
 	int			floodvalid;
 	int			checkcount;					// incremented on each trace
 
@@ -238,6 +248,7 @@ typedef struct {
 	int			contents;	// ored contents of the model tracing through
 	qboolean	isPoint;	// optimized case
 	trace_t		trace;		// returned from trace call
+	int			shaderNum;	// BSP shader index of winning hit (for MOHAA)
 	sphere_t	sphere;		// sphere for oriendted capsule collision
 } traceWork_t;
 

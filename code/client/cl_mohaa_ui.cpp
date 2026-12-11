@@ -506,6 +506,7 @@ struct Widget {
 	float motionTime = 0.0f;
 	int align = 0;
 	bool virtualRes = false, screenPlaced = false, stretchVertical = false, stretchHorizontal = false;
+	bool dontLocalize = false;
 	int order = 0;
 
 	/* UILabel */
@@ -735,7 +736,8 @@ void ApplyProperty( Widget &w, const std::string &name, const std::vector<std::s
 		if ( Is( style, "NONE" ) ) w.borderStyle = BorderNone;
 		else if ( Is( style, "3D_BORDER" ) ) w.borderStyle = Border3D;
 		else if ( Is( style, "INDENT_BORDER" ) ) w.borderStyle = BorderIndent;
-	} else if ( Is( name, "shader" ) ) {
+	} else if ( Is( name, "dontlocalize" ) ) w.dontLocalize = args.empty() || Arg( args, 0 ) != 0.0f;
+	else if ( Is( name, "shader" ) ) {
 		w.currentShader = StringArg( args, 0 );
 		w.material.Set( w.currentShader );
 		w.tile = false;
@@ -1665,12 +1667,20 @@ void DrawBar( Widget &w, float frac, float widgetAlpha ) {
 
 /* ---- each widget's own drawing ---------------------------------------------- */
 
+std::string LocalizeWidgetText( const Widget &w, const std::string &text ) {
+	if ( w.dontLocalize || text.empty() ) {
+		return text;
+	}
+	const char *converted = MOHAA_ConvertString( text.c_str() );
+	return converted ? std::string( converted ) : text;
+}
+
 void PrintWidgetText( Widget &w, const std::string &text, float alpha ) {
 	if ( text.empty() ) {
 		return;
 	}
 	SetColor( w.foreground, alpha );
-	PrintJustified( w.font.Get(), w.frame, w.horizontal, w.vertical, text, w.scale );
+	PrintJustified( w.font.Get(), w.frame, w.horizontal, w.vertical, LocalizeWidgetText( w, text ), w.scale );
 }
 
 /* UILabel::Draw: its cvar's value, mapped through `linkstring`, or its title;
@@ -1985,7 +1995,7 @@ void DrawButton( Widget &w, float alpha ) {
 		return;
 	}
 	SetColor( w.foreground, alpha );
-	PrintJustified( w.font.Get(), frame, w.horizontal, w.vertical, w.title, w.scale );
+	PrintJustified( w.font.Get(), frame, w.horizontal, w.vertical, LocalizeWidgetText( w, w.title ), w.scale );
 }
 
 bool Checked( const Widget &w ) {
@@ -2010,7 +2020,8 @@ void DrawCheckBox( Widget &w, float alpha ) {
 		SetColor( w.foreground, alpha );
 		const float titleX = w.frame[0] / w.scale.x + 8.0f * 1.5f + 14.0f;
 		const float titleY = w.frame[1] / w.scale.y + ( w.frame[3] / w.scale.y - FontHeight( font ) ) * 0.5f - 1.0f;
-		Print( font, titleX, titleY, w.title.c_str(), w.scale );
+		const std::string title = LocalizeWidgetText( w, w.title );
+		Print( font, titleX, titleY, title.c_str(), w.scale );
 	}
 }
 
@@ -5238,6 +5249,13 @@ qhandle_t CL_MOHAAWhite( void ) {
 	return shader ? shader : re.RegisterShaderNoMip( "*white" );
 }
 
+/* Additive 2D white (GL_ONE, GL_ONE) for STAT_ADDFADE screen flashes; uses the
+ * renderer's prebuilt internal shader so no extra image slot is consumed. */
+qhandle_t CL_MOHAAWhiteAdditive( void ) {
+	const qhandle_t shader = re.RegisterShaderNoMip( "<aliceAdditiveWhite>" );
+	return shader ? shader : cls.whiteShader;
+}
+
 /* The HUD, the menus the client game showed and the scoreboard, over the
  * view, each frame the game draws. */
 void CL_MOHAAUIDrawHud( void ) {
@@ -5316,7 +5334,8 @@ void CL_MOHAAUIPrint( const char *text ) {
 		return;
 	}
 	const int code = text[0];
-	std::string body = text + 1;
+	const char *localizedBody = MOHAA_ConvertString( text + 1 );
+	std::string body = localizedBody ? localizedBody : ( text + 1 );
 	while ( !body.empty() && ( body.back() == '\n' || body.back() == '\r' ) ) {
 		body.pop_back();
 	}
@@ -5351,6 +5370,10 @@ void CL_MOHAAUIShowMenu( const char *name, bool force ) {
 
 void CL_MOHAAUIHideMenu( const char *name, bool force ) {
 	HideNamedMenu( name, force );
+}
+
+void CL_MOHAAUIForceMenuOff( bool force ) {
+	ForceMenuOff( force );
 }
 
 /* UI_ShowScoreboard_f: the named menu and the list, unless a menu is up. */

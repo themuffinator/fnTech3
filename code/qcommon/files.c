@@ -1176,6 +1176,93 @@ qboolean FS_FileExists( const char *file )
 }
 
 
+static qboolean FS_ResolveFileMtime( const char *filename, fileTime_t *outMtime ) {
+	const searchpath_t *search;
+	long fullHash;
+
+	if ( !fs_searchpaths || !filename || !filename[0] || !outMtime ) {
+		return qfalse;
+	}
+	if ( filename[0] == '/' || filename[0] == '\\' ) {
+		filename++;
+	}
+	if ( !filename[0] || FS_CheckDirTraversal( filename ) || strchr( filename, ':' ) ) {
+		return qfalse;
+	}
+
+	fullHash = FS_HashFileName( filename, 0U );
+	for ( search = fs_searchpaths; search; search = search->next ) {
+		if ( search->pack && search->pack->hashTable[ fullHash & ( search->pack->hashSize - 1 ) ] ) {
+			pack_t *pak = search->pack;
+			fileInPack_t *pakFile;
+
+			if ( !FS_PakIsPure( pak ) ) {
+				continue;
+			}
+			pakFile = pak->hashTable[ fullHash & ( pak->hashSize - 1 ) ];
+			do {
+				if ( !FS_FilenameCompare( pakFile->name, filename ) ) {
+					*outMtime = pak->mtime;
+					return qtrue;
+				}
+				pakFile = pakFile->next;
+			} while ( pakFile != NULL );
+		} else if ( search->dir && search->policy != DIR_DENY && FS_RitualDirectoryFileAllowed( filename ) ) {
+			char *netpath = FS_BuildSearchPathOSPath( search->dir, filename );
+			fileOffset_t fsize;
+			fileTime_t mtime, ctime;
+
+			if ( netpath[0] == '\0' ) {
+				continue;
+			}
+			if ( Sys_GetFileStats( netpath, &fsize, &mtime, &ctime ) ) {
+				*outMtime = mtime;
+				return qtrue;
+			}
+		}
+	}
+	return qfalse;
+}
+
+
+/*
+================
+FS_FileNewer
+
+Returns 1 if `source` exists and is newer than `destination` (or `destination`
+is absent), -1 if `source` is absent or older than `destination`, and 0 if
+both share the same timestamp or either path is invalid.
+================
+*/
+int FS_FileNewer( const char *source, const char *destination ) {
+	fileTime_t srcMtime = 0, dstMtime = 0;
+	qboolean srcFound, dstFound;
+
+	if ( !source || !source[0] || !destination || !destination[0] ) {
+		return 0;
+	}
+	if ( FS_CheckDirTraversal( source ) || FS_CheckDirTraversal( destination ) ) {
+		return 0;
+	}
+
+	srcFound = FS_ResolveFileMtime( source, &srcMtime );
+	dstFound = FS_ResolveFileMtime( destination, &dstMtime );
+	if ( !srcFound ) {
+		return -1;
+	}
+	if ( !dstFound ) {
+		return 1;
+	}
+	if ( srcMtime > dstMtime ) {
+		return 1;
+	}
+	if ( srcMtime < dstMtime ) {
+		return -1;
+	}
+	return 0;
+}
+
+
 static qboolean FS_WorkshopPathIsAbsolute( const char *path )
 {
 #ifdef _WIN32

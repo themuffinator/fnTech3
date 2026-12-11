@@ -23,6 +23,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "cm_game_contract.h"
 #include "cm_trace_contract.h"
 #include "cm_mohaa_terrain.h"
+#include "cm_mohaa_fence.h"
+
+static int cm_lastTraceShaderNum = 0;
+
+int CM_LastTraceShaderNum( void ) {
+	return cm_lastTraceShaderNum;
+}
 
 // RTCW SP always uses bbox vs. bbox collision and never capsule vs. bbox or
 // vice versa (clipMap_t.tempModelsAreBoxes)
@@ -226,6 +233,7 @@ static void CM_TestBoxInBrush( traceWork_t *tw, const cbrush_t *brush ) {
 	tw->trace.startsolid = tw->trace.allsolid = qtrue;
 	tw->trace.fraction = 0;
 	tw->trace.contents = brush->contents;
+	tw->shaderNum = brush->shaderNum;
 }
 
 
@@ -286,6 +294,7 @@ static void CM_TestInLeaf( traceWork_t *tw, const cLeaf_t *leaf ) {
 				if ( !cm.curveInsideKeepsContents ) {
 					tw->trace.contents = patch->contents;
 				}
+				tw->shaderNum = patch->shaderNum;
 				return;
 			}
 		}
@@ -304,6 +313,7 @@ static void CM_TestInLeaf( traceWork_t *tw, const cLeaf_t *leaf ) {
 			tw->trace.startsolid = tw->trace.allsolid = qtrue;
 			tw->trace.fraction = 0;
 			tw->trace.contents = terrain->contents;
+			tw->shaderNum = terrain->shaderNum;
 			return;
 		}
 	}
@@ -492,6 +502,7 @@ static void CM_TraceThroughPatch( traceWork_t *tw, const cPatch_t *patch ) {
 		if ( !cm.curveHitKeepsContents ) {
 			tw->trace.contents = patch->contents;
 		}
+		tw->shaderNum = patch->shaderNum;
 	}
 }
 
@@ -528,6 +539,89 @@ static void CM_TraceThroughBrush( traceWork_t *tw, const cbrush_t *brush ) {
 	startout = qfalse;
 
 	leadside = NULL;
+
+	if ( cm.mohaaFenceCollision && ( brush->contents & MOHAA_CONTENTS_FENCE ) && tw->isPoint ) {
+		float			leaveFrac2 = 1.0f;
+		cplane_t		*clipplane2 = NULL;
+		cbrushside_t	*leadside2 = NULL;
+
+		if ( !( tw->contents & MOHAA_CONTENTS_FENCE ) ) {
+			return;
+		}
+
+		for ( i = 0; i < brush->numsides; i++ ) {
+			side = brush->sides + i;
+			plane = side->plane;
+
+			dist = plane->dist - DotProductDP( tw->offsets[ plane->signbits ], plane->normal );
+			d1 = DotProductDP( tw->start, plane->normal ) - dist;
+			d2 = DotProductDP( tw->end, plane->normal ) - dist;
+
+			if ( d1 <= 0 && d2 <= 0 ) {
+				continue;
+			}
+			if ( d1 > 0 && ( d2 >= SURFACE_CLIP_EPSILON || d2 >= d1 ) ) {
+				return;
+			}
+
+			if ( d1 > d2 ) {	// enter
+				f = (float)( ( d1 - SURFACE_CLIP_EPSILON ) / ( d1 - d2 ) );
+				if ( f < 0.0f ) {
+					f = 0.0f;
+				}
+				if ( f > enterFrac ) {
+					enterFrac = f;
+					clipplane = plane;
+					leadside = side;
+				}
+			} else {	// leave
+				f = (float)( ( d1 + SURFACE_CLIP_EPSILON ) / ( d1 - d2 ) );
+				if ( f > 1.0f ) {
+					f = 1.0f;
+				}
+				if ( f < leaveFrac ) {
+					leaveFrac = f;
+					clipplane2 = plane;
+					leadside2 = side;
+					leaveFrac2 = (float)( ( d1 - SURFACE_CLIP_EPSILON ) / ( d1 - d2 ) );
+				}
+			}
+		}
+
+		if ( enterFrac <= leaveFrac ) {
+			if ( enterFrac > -1.0f && enterFrac < tw->trace.fraction ) {
+				if ( enterFrac < 0.0f ) {
+					enterFrac = 0.0f;
+				}
+				if ( leadside != NULL && clipplane != NULL
+					&& CM_MOHAA_TraceThroughFence( tw->start, tw->end, leadside, enterFrac ) ) {
+					tw->trace.fraction = enterFrac;
+					tw->trace.plane = *clipplane;
+					tw->trace.surfaceFlags = leadside->surfaceFlags;
+					tw->shaderNum = leadside->shaderNum;
+					tw->trace.contents = brush->contents;
+					return;
+				}
+			}
+
+			if ( leaveFrac2 < 1.0f && leadside2 != NULL && clipplane2 != NULL
+				&& ( leadside2->surfaceFlags & MOHAA_SURF_BACKSIDE ) ) {
+				if ( leaveFrac2 < 0.0f ) {
+					leaveFrac2 = 0.0f;
+				}
+				if ( leaveFrac2 < tw->trace.fraction
+					&& CM_MOHAA_TraceThroughFence( tw->start, tw->end, leadside2, leaveFrac ) ) {
+					tw->trace.fraction = leaveFrac2;
+					tw->trace.plane = *clipplane2;
+					tw->trace.surfaceFlags = leadside2->surfaceFlags;
+					tw->shaderNum = leadside2->shaderNum;
+					tw->trace.contents = brush->contents;
+					return;
+				}
+			}
+		}
+		return;
+	}
 
 	if ( tw->sphere.use ) {
 		//
@@ -665,6 +759,7 @@ static void CM_TraceThroughBrush( traceWork_t *tw, const cbrush_t *brush ) {
 			if ( !cm.brushSolidKeepsContents ) {
 				tw->trace.contents = brush->contents;
 			}
+			tw->shaderNum = brush->shaderNum;
 		}
 		return;
 	}
@@ -680,6 +775,9 @@ static void CM_TraceThroughBrush( traceWork_t *tw, const cbrush_t *brush ) {
 			}
 			if ( leadside != NULL ) {
 				tw->trace.surfaceFlags = leadside->surfaceFlags;
+				tw->shaderNum = leadside->shaderNum;
+			} else {
+				tw->shaderNum = brush->shaderNum;
 			}
 			tw->trace.contents = brush->contents;
 		}
@@ -764,6 +862,7 @@ static void CM_TraceThroughLeaf( traceWork_t *tw, const cLeaf_t *leaf ) {
 		if ( tw->trace.fraction < oldFraction ) {
 			tw->trace.surfaceFlags = terrain->surfaceFlags;
 			tw->trace.contents = terrain->contents;
+			tw->shaderNum = terrain->shaderNum;
 		}
 		if ( !tw->trace.fraction ) {
 			return;
@@ -1280,6 +1379,7 @@ static void CM_Trace( trace_t *results, const vec3_t start, const vec3_t end, co
 
 	// fill in a default trace
 	Com_Memset( &tw, 0, sizeof(tw) );
+	cm_lastTraceShaderNum = 0;
 	tw.trace.fraction = 1;	// assume it goes the entire distance until shown otherwise
 	VectorCopy(origin, tw.modelOrigin);
 
@@ -1477,6 +1577,7 @@ static void CM_Trace( trace_t *results, const vec3_t start, const vec3_t end, co
 	 * each producer to the invariant it actually promises.
 	 */
 	CM_ValidateTraceResult( &tw.trace, planeSource );
+	cm_lastTraceShaderNum = tw.shaderNum;
 	*results = tw.trace;
 }
 
