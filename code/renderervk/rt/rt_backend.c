@@ -135,6 +135,30 @@ typedef enum {
 	RT_IMG_COUNT = RT_IMG_FILTER_INDIRECT + 2
 } rtImageId_t;
 
+// Descriptor bindings of the denoiser and composite (rt_denoise_common.glsl)
+typedef enum {
+	RT_DN_NOISY_DIFFUSE,
+	RT_DN_NOISY_SPECULAR,
+	RT_DN_REFLECTANCE,
+	RT_DN_NORMAL_DEPTH,
+	RT_DN_MOTION,
+	RT_DN_INFO,
+	RT_DN_HIST_DIFFUSE,
+	RT_DN_HIST_SPECULAR,
+	RT_DN_HIST_MOMENTS,
+	RT_DN_FILTER_DIFFUSE,
+	RT_DN_FILTER_SPECULAR,
+	RT_DN_EMISSION,
+	RT_DN_OUTPUT,
+	RT_DN_SCENE_COLOR,
+	RT_DN_TONE,				// the tone mapper's buffer
+	RT_DN_NOISY_INDIRECT,
+	RT_DN_HIST_INDIRECT,
+	RT_DN_FILTER_INDIRECT,
+	RT_DN_FRAME,			// frame uniforms (camera, prev camera, minLight)
+	RT_DN_COUNT
+} rtDenoiseBinding_t;
+
 typedef struct {
 	rtMappedBuffer_t	vertices;
 	rtMappedBuffer_t	indices;
@@ -145,6 +169,9 @@ typedef struct {
 	rtMappedBuffer_t	lights;			// static lights, then this frame's dlights
 	rtMappedBuffer_t	previous;		// dynamic vertices' positions last frame
 	uint32_t			lightGeneration;
+	qboolean			animatedValid;
+	qboolean			animatedEnabled;
+	double				animatedTime;
 	uint32_t			materialGeneration;
 	uint32_t			uploadedMaterials;
 	uint32_t			uploadedStages;
@@ -162,6 +189,17 @@ typedef struct {
 	VkDescriptorSet		denoiseSet;
 	int					textureCount;		// tr.numImages the texture array was written for
 	uint32_t			textureViews;		// ... and s_vkImageViewChanges
+	// cached descriptor bindings so steady-state frames only update changed slots
+	qboolean			descValid;
+	uint32_t			descResourceGen;
+	uint32_t			descColorAttachmentGen;
+	VkAccelerationStructureKHR descTlas;
+	VkBuffer			descRtBuffers[RT_BINDING_SW_COUNT];
+	VkImageView			descRtImages[RT_BINDING_OUT_INDIRECT - RT_BINDING_OUT_COLOR + 1];
+	VkBuffer			descDnTone;
+	VkBuffer			descDnFrame;
+	VkImageView			descDnImages[RT_DN_COUNT][2];
+	VkSampler			descDnSceneSampler;
 	// the tone mapper's state as this slot's frame left it (rtToneBuffer_t),
 	// read when the slot is reused
 	rtMappedBuffer_t	tone;
@@ -260,6 +298,8 @@ typedef struct {
 	VkPipeline				atrousPipeline;
 	VkPipeline				compositePipeline;
 	VkPipeline				tonemapPipeline;
+	VkSampler				sceneColorSampler;
+	uint32_t				resourceGeneration;
 	vkRtBuffer_t			sbt;
 	VkStridedDeviceAddressRegionKHR sbtRaygen, sbtMiss, sbtHit, sbtCallable;
 
@@ -367,6 +407,7 @@ static void RT_DestroyMapped( rtMappedBuffer_t *buffer )
 	}
 	buffer->mapped = NULL;
 	vk_rt_destroy_buffer( &buffer->buffer );
+	s_rt.resourceGeneration++;
 }
 
 // Host-visible, coherent and persistently mapped; grows to minSize. With
@@ -508,6 +549,10 @@ static void RT_DestroyImages( void )
 	s_rt.traceWidth = s_rt.traceHeight = 0;
 	s_rt.outputWidth = s_rt.outputHeight = 0;
 	s_rt.historyValid = qfalse;
+	s_rt.resourceGeneration++;
+	for ( i = 0; i < RT_FRAMES; i++ ) {
+		s_rt.frames[i].descValid = qfalse;
+	}
 }
 
 /*
@@ -1139,6 +1184,15 @@ static float RT_EntityFrameLane( const trRefEntity_t *ent )
 	return ( ent->e.renderfx & RF_NOSHADOW ) ? -1.0f - (float)word : (float)word;
 }
 
+static ID_INLINE uint64_t RT_FinalizeTopologyHash( uint32_t h0, uint32_t h1, uint32_t h2, uint32_t h3 )
+{
+	const uint32_t lo0 = ( h0 ^ ( ( h1 >> 13 ) | ( h1 << 19 ) ) ^ ( h2 * 2246822519u ) ) * 16777619u;
+	const uint32_t hi0 = ( h2 ^ ( ( h3 >> 17 ) | ( h3 << 15 ) ) ^ ( h0 * 3266489917u ) ) * 16777619u;
+	const uint32_t lo = lo0 ^ ( lo0 >> 16 );
+	const uint32_t hi = hi0 ^ ( hi0 >> 16 );
+	return ( (uint64_t)hi << 32 ) | (uint64_t)lo;
+}
+
 static void RT_StampEntityVertices( vkRtCpuGeometry_t *geometry, uint32_t firstVertex,
 	const trRefEntity_t *ent, qboolean brush )
 {
@@ -1175,6 +1229,205 @@ static void RT_StampEntityVertices( vkRtCpuGeometry_t *geometry, uint32_t firstV
 			}
 		}
 	}
+}
+
+/* Single streaming pass for a cached model-space pose: transforms position and
+ * normal, stamps entity lighting/metadata, remaps local materials to global RT
+ * materials directly from src to dst (zero per-vertex stack copies), and reuses
+ * or computes the exact RT_MotionRecord topology hash. */
+static qboolean RT_AppendCachedEntityFused( vkRtCpuGeometry_t *dst, const vkRtCpuGeometry_t *src,
+	rtGeometryCacheEntry_t *cacheEntry, const trRefEntity_t *ent, qboolean brush,
+	uint64_t *outTopology, qboolean *outHasTopology, uint32_t *outLocalMap, uint32_t *outLocalMapCount )
+{
+	const uint32_t first = dst->numVertices;
+	const uint32_t numVerts = src->numVertices;
+	const uint32_t numIndices = src->numIndices;
+	const uint32_t numMaterials = src->numMaterials;
+	uint32_t localMap[256];
+	uint32_t defaultMaterial = 0u;
+	qboolean hasDefault = qfalse;
+	const qboolean useLocalMap = ( numMaterials <= ARRAY_LEN( localMap ) ) ? qtrue : qfalse;
+	qboolean reuseTopology = qfalse;
+	qboolean computeTopology = qfalse;
+	const vec3_t *axis = ( ri.gameId == COM_GAME_QUAKE3_IHV && ent->e.q3IHV.active &&
+		( ent->e.q3IHV.flags & Q3IHV_ENTITY_FACE_VIEW ) ) ? backEnd.refdef.viewaxis : ent->e.axis;
+	const float ox = ent->e.origin[0], oy = ent->e.origin[1], oz = ent->e.origin[2];
+	const float a00 = axis[0][0], a01 = axis[0][1], a02 = axis[0][2];
+	const float a10 = axis[1][0], a11 = axis[1][1], a12 = axis[1][2];
+	const float a20 = axis[2][0], a21 = axis[2][1], a22 = axis[2][2];
+	const qboolean nonNormalized = ent->e.nonNormalizedAxes ? qtrue : qfalse;
+	const uint32_t color = ent->e.shader.u32;
+	const float st0 = ent->e.shaderTexCoord[0];
+	const float st1 = ent->e.shaderTexCoord[1];
+	const float shaderTime = ent->e.shaderTime.f;
+	const qboolean lit = ( !brush && ent->lightingCalculated &&
+		!( ri.gameId == COM_GAME_QUAKE3_IHV && ent->e.q3IHV.active ) ) ? qtrue : qfalse;
+	const uint32_t marker = R_GetDlightMode() == 2 ? RT_ENTITY_LIGHT_GRID : RT_ENTITY_LIGHT_ALL;
+	const float frameLane = RT_EntityFrameLane( ent );
+	vec3_t lightDir;
+	const vkRtPackedVertex_t *srcVerts = src->vertices;
+	vkRtPackedVertex_t *dstVerts;
+	const uint32_t *srcIdx = src->indices;
+	uint32_t *dstIdx;
+	uint32_t i, v;
+
+	if ( !vk_rt_cpu_geometry_reserve( dst, numVerts, numIndices ) ) {
+		return qfalse;
+	}
+	if ( useLocalMap ) {
+		for ( i = 0; i < numMaterials; i++ ) {
+			localMap[i] = RT_MaterialIndexForShader( src->materialShaders[i] );
+		}
+		if ( outLocalMap && outLocalMapCount && numMaterials <= RT_GEOMETRY_CACHE_TOPOLOGY_MATS ) {
+			if ( numMaterials ) {
+				Com_Memcpy( outLocalMap, localMap, numMaterials * sizeof( uint32_t ) );
+			}
+			*outLocalMapCount = numMaterials;
+		} else if ( outLocalMapCount ) {
+			*outLocalMapCount = (uint32_t)-1;
+		}
+		if ( cacheEntry && cacheEntry->topologyValid &&
+			cacheEntry->topologyMaterialGen == s_rtMaterialTables &&
+			numMaterials <= RT_GEOMETRY_CACHE_TOPOLOGY_MATS &&
+			cacheEntry->topologyMaterialCount == numMaterials &&
+			( numMaterials == 0 || !memcmp( cacheEntry->topologyMaterials, localMap, numMaterials * sizeof( uint32_t ) ) ) ) {
+			reuseTopology = qtrue;
+		} else {
+			computeTopology = qtrue;
+		}
+	} else if ( outLocalMapCount ) {
+		*outLocalMapCount = (uint32_t)-1;
+	}
+
+	if ( lit ) {
+		vk_rt_transform_direction( ent, ent->lightDir, lightDir );
+	}
+
+	dstIdx = dst->indices + dst->numIndices;
+	for ( i = 0; i < numIndices; i++ ) {
+		dstIdx[i] = first + srcIdx[i];
+	}
+
+	dstVerts = dst->vertices + first;
+	for ( v = 0; v < numVerts; v++ ) {
+		const vkRtPackedVertex_t *sv = &srcVerts[v];
+		vkRtPackedVertex_t *dv = &dstVerts[v];
+		const float lx = sv->xyz[0], ly = sv->xyz[1], lz = sv->xyz[2];
+		const float nx = sv->normal[0], ny = sv->normal[1], nz = sv->normal[2];
+		float wx = nx * a00 + ny * a10 + nz * a20;
+		float wy = nx * a01 + ny * a11 + nz * a21;
+		float wz = nx * a02 + ny * a12 + nz * a22;
+		const float lenSq = wx * wx + wy * wy + wz * wz;
+
+		dv->xyz[0] = ox + lx * a00 + ly * a10 + lz * a20;
+		dv->xyz[1] = oy + lx * a01 + ly * a11 + lz * a21;
+		dv->xyz[2] = oz + lx * a02 + ly * a12 + lz * a22;
+		dv->xyz[3] = sv->xyz[3];
+		if ( nonNormalized || lenSq < 0.999f || lenSq > 1.001f ) {
+			if ( lenSq > 1e-12f ) {
+				const float invLen = 1.0f / sqrtf( lenSq );
+				wx *= invLen;
+				wy *= invLen;
+				wz *= invLen;
+			} else {
+				wx = 0.0f;
+				wy = 0.0f;
+				wz = 1.0f;
+			}
+		}
+		dv->normal[0] = wx;
+		dv->normal[1] = wy;
+		dv->normal[2] = wz;
+		dv->normal[3] = frameLane;
+		dv->texCoord[0] = sv->texCoord[0];
+		dv->texCoord[1] = sv->texCoord[1];
+
+		if ( useLocalMap ) {
+			if ( sv->materialIndex < numMaterials ) {
+				dv->materialIndex = localMap[sv->materialIndex];
+			} else {
+				if ( !hasDefault ) {
+					defaultMaterial = RT_MaterialIndexForShader( tr.defaultShader );
+					hasDefault = qtrue;
+				}
+				dv->materialIndex = defaultMaterial;
+			}
+		} else {
+			const shader_t *shader = ( sv->materialIndex < numMaterials ) ?
+				src->materialShaders[sv->materialIndex] : tr.defaultShader;
+			dv->materialIndex = RT_MaterialIndexForShader( shader );
+		}
+
+		if ( brush ) {
+			dv->color = sv->color;
+			dv->lightmapData[0] = sv->lightmapData[0];
+			dv->lightmapData[1] = sv->lightmapData[1];
+			dv->lightmapData[2] = shaderTime;
+			dv->lightmapData[3] = 1.0f;
+		} else {
+			dv->color = color;
+			dv->lightmapData[0] = st0;
+			dv->lightmapData[1] = st1;
+			dv->lightmapData[2] = shaderTime;
+			dv->lightmapData[3] = 0.0f;
+			if ( lit ) {
+				RT_StampEntityLight( dv, ent, lightDir, marker );
+			}
+		}
+	}
+
+	dst->numVertices += numVerts;
+	dst->numIndices += numIndices;
+	dst->sourceTriangleCount += src->sourceTriangleCount;
+	dst->maskedTriangleCount += src->maskedTriangleCount;
+	dst->anyHitTriangleCount += src->anyHitTriangleCount;
+	dst->sourceEntityCount += src->sourceEntityCount;
+
+	if ( reuseTopology ) {
+		if ( outTopology ) *outTopology = cacheEntry->topologyHash;
+		if ( outHasTopology ) *outHasTopology = qtrue;
+	} else if ( computeTopology ) {
+		uint32_t h0 = 2166136261u;
+		uint32_t h1 = 2166136261u ^ 0x9e3779b9u;
+		uint32_t h2 = 2166136261u ^ 0x7f4a7c15u;
+		uint32_t h3 = 2166136261u ^ 0x85ebca6bu;
+		uint64_t hash;
+		for ( i = 0; i + 3u < numIndices; i += 4u ) {
+			h0 = ( h0 ^ srcIdx[i + 0u] ) * 16777619u;
+			h1 = ( h1 ^ srcIdx[i + 1u] ) * 16777619u;
+			h2 = ( h2 ^ srcIdx[i + 2u] ) * 16777619u;
+			h3 = ( h3 ^ srcIdx[i + 3u] ) * 16777619u;
+		}
+		for ( ; i < numIndices; i++ ) {
+			h0 = ( h0 ^ srcIdx[i] ) * 16777619u;
+		}
+		h3 = ( h3 ^ numIndices ) * 16777619u;
+		for ( v = 0; v < numVerts; v++ ) {
+			const vkRtPackedVertex_t *dv = &dstVerts[v];
+			uint32_t uv0, uv1;
+			Com_Memcpy( &uv0, &dv->texCoord[0], sizeof( uv0 ) );
+			Com_Memcpy( &uv1, &dv->texCoord[1], sizeof( uv1 ) );
+			h0 = ( h0 ^ dv->materialIndex ) * 16777619u;
+			h1 = ( h1 ^ uv0 ) * 16777619u;
+			h2 = ( h2 ^ uv1 ) * 16777619u;
+			h3 = ( h3 ^ ( dv->materialIndex ^ uv0 ^ uv1 ) ) * 16777619u;
+		}
+		hash = RT_FinalizeTopologyHash( h0, h1, h2, h3 );
+		if ( cacheEntry && numMaterials <= RT_GEOMETRY_CACHE_TOPOLOGY_MATS ) {
+			cacheEntry->topologyHash = hash;
+			cacheEntry->topologyMaterialGen = s_rtMaterialTables;
+			cacheEntry->topologyMaterialCount = numMaterials;
+			if ( numMaterials ) {
+				Com_Memcpy( cacheEntry->topologyMaterials, localMap, numMaterials * sizeof( uint32_t ) );
+			}
+			cacheEntry->topologyValid = qtrue;
+		}
+		if ( outTopology ) *outTopology = hash;
+		if ( outHasTopology ) *outHasTopology = qtrue;
+	} else {
+		if ( outHasTopology ) *outHasTopology = qfalse;
+	}
+	return qtrue;
 }
 
 static void RT_MotionFree( rtMotionFrame_t *motion )
@@ -1255,6 +1508,32 @@ static void RT_MotionRecord( const trRefEntity_t *ent, int cls, uint32_t first, 
 		hi ^= hi >> 16;
 		topology = ( (uint64_t)hi << 32 ) | (uint64_t)lo;
 	}
+	record->topology = topology;
+	VectorCopy( ent->e.origin, record->origin );
+	record->taken = qfalse;
+}
+
+static void RT_MotionRecordHashed( const trRefEntity_t *ent, int cls, uint32_t first, uint32_t count, uint64_t topology )
+{
+	rtMotionFrame_t *motion = &s_rt.motion[0];
+	rtMotionEntity_t *record;
+	int identity = -1;
+
+	if ( count == 0 || !RT_Vec3Valid( ent->e.origin, RT_LIGHT_MAX_COORD ) ||
+		!RT_BvhGrow( (void **)&motion->entities, &motion->entityCapacity, motion->numEntities,
+			motion->numEntities + 1, sizeof( rtMotionEntity_t ) ) ) {
+		return;
+	}
+	record = &motion->entities[ motion->numEntities++ ];
+	record->model = ent->e.hModel;
+	record->cls = cls;
+	record->first = first;
+	record->count = count;
+	if ( ri.gameId == COM_GAME_RTCW_SP || ri.gameId == COM_GAME_RTCW_MP ) identity = ent->e.rtcw.entityNum;
+	else if ( ri.gameId == COM_GAME_WOLFET ) identity = ent->e.wolfet.entityNum;
+	else if ( ri.gameId == COM_GAME_MOHAA ) identity = ent->e.mohaa.pose.entityNumber;
+	record->identity = identity >= 0 && identity < 1022 ? identity : -1;
+	record->materialGeneration = s_rtMaterialTables;
 	record->topology = topology;
 	VectorCopy( ent->e.origin, record->origin );
 	record->taken = qfalse;
@@ -1378,13 +1657,54 @@ static qboolean RT_ExtractDynamic( void )
 		geometry = &s_rt.dynamic[cls];
 		firstVertex = geometry->numVertices;
 		firstIndex = geometry->numIndices;
-		if ( !vk_rt_append_dynamic_model_entity_geometry( geometry, ent, NULL ) ) {
-			return qfalse;
-		}
 		model = R_GetModelByHandle( ent->e.hModel );
-		RT_StampEntityVertices( geometry, firstVertex, ent, ( model && model->type == MOD_BRUSH ) ? qtrue : qfalse );
-		RT_RemapMaterials( geometry, firstVertex );
-		RT_MotionRecord( ent, cls, firstVertex, firstIndex );
+		{
+			const qboolean brush = ( model && model->type == MOD_BRUSH ) ? qtrue : qfalse;
+			rtGeometryCacheEntry_t *hit = NULL, *slot = NULL;
+			rtGeometryKey_t key;
+			vkRtCpuGeometry_t extracted;
+			size_t bytes = 0;
+			uint64_t topology = 0;
+			qboolean hasTopology = qfalse;
+			int cacheStatus = RT_GeometryCacheAcquire( ent, &hit, &extracted, &key, &slot, &bytes );
+			if ( cacheStatus < 0 ) {
+				return qfalse;
+			}
+			if ( cacheStatus > 0 ) {
+				uint32_t localMats[RT_GEOMETRY_CACHE_TOPOLOGY_MATS];
+				uint32_t localMatCount = (uint32_t)-1;
+				const vkRtCpuGeometry_t *src = hit ? &hit->geometry : &extracted;
+				const qboolean ok = RT_AppendCachedEntityFused( geometry, src, hit, ent, brush,
+					&topology, &hasTopology, hit ? NULL : localMats, hit ? NULL : &localMatCount );
+				if ( !ok ) {
+					if ( !hit ) vk_rt_cpu_geometry_free( &extracted );
+					return qfalse;
+				}
+				if ( !hit ) {
+					rtGeometryCacheEntry_t *committed = RT_GeometryCacheCommit( slot, &key, &extracted, bytes );
+					if ( committed && hasTopology && localMatCount <= RT_GEOMETRY_CACHE_TOPOLOGY_MATS ) {
+						committed->topologyHash = topology;
+						committed->topologyMaterialGen = s_rtMaterialTables;
+						committed->topologyMaterialCount = localMatCount;
+						if ( localMatCount ) {
+							Com_Memcpy( committed->topologyMaterials, localMats, localMatCount * sizeof( uint32_t ) );
+						}
+						committed->topologyValid = qtrue;
+					}
+				}
+			} else {
+				if ( !vk_rt_extract_dynamic_model_entity_geometry( geometry, ent, NULL ) ) {
+					return qfalse;
+				}
+				RT_StampEntityVertices( geometry, firstVertex, ent, brush );
+				RT_RemapMaterials( geometry, firstVertex );
+			}
+			if ( hasTopology ) {
+				RT_MotionRecordHashed( ent, cls, firstVertex, geometry->numVertices - firstVertex, topology );
+			} else {
+				RT_MotionRecord( ent, cls, firstVertex, firstIndex );
+			}
+		}
 	}
 	if ( !RT_AppendTestCaster() ) return qfalse;
 	s_rt.sceneHash = 2166136261u;
@@ -1656,6 +1976,12 @@ static qboolean RT_BuildWorldTrees( const vkRtCpuGeometry_t *geometry, const uin
 			counts[RT_PART_SPECIAL],
 			counts[RT_PART_FILTER]
 		};
+		const uint32_t totalTris = count[0] + count[1] + count[2] + count[3];
+		if ( totalTris > 0 && !RT_BvhReserveExact( (void **)&s_rt.bvh.tris, &s_rt.bvh.triCapacity, 0,
+				totalTris, sizeof( rtBvhTri_t ) ) ) {
+			RT_BvhFree( &s_rt.bvh );
+			return qfalse;
+		}
 		for ( t = 0; t < RT_WORLD_INSTANCES; t++ ) {
 			rtSwTree_t *tree = &s_rt.worldTrees[t];
 			tree->valid = qfalse;
@@ -1672,10 +1998,18 @@ static qboolean RT_BuildWorldTrees( const vkRtCpuGeometry_t *geometry, const uin
 			tree->valid = qtrue;
 		}
 	}
+	// Release build scratch before allocating Vulkan staging buffers on 32-bit VA.
+	if ( s_rt.bvh.bounds ) { RT_HostFree( s_rt.bvh.bounds ); s_rt.bvh.bounds = NULL; }
+	if ( s_rt.bvh.ids ) { RT_HostFree( s_rt.bvh.ids ); s_rt.bvh.ids = NULL; }
+	s_rt.bvh.scratchCapacity = 0;
 	if ( s_rt.bvh.numNodes == 0 ||
 		!RT_CreateStatic( &s_rt.worldBvhNodes, s_rt.bvh.nodes, (size_t)s_rt.bvh.numNodes * sizeof( rtBvhNode_t ),
-			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, qfalse, "rt world bvh nodes" ) ||
-		!RT_CreateStatic( &s_rt.worldBvhTris, s_rt.bvh.tris, (size_t)s_rt.bvh.numTris * sizeof( rtBvhTri_t ),
+			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, qfalse, "rt world bvh nodes" ) ) {
+		RT_BvhFree( &s_rt.bvh );
+		return qfalse;
+	}
+	if ( s_rt.bvh.nodes ) { RT_HostFree( s_rt.bvh.nodes ); s_rt.bvh.nodes = NULL; s_rt.bvh.nodeCapacity = 0; }
+	if ( !RT_CreateStatic( &s_rt.worldBvhTris, s_rt.bvh.tris, (size_t)s_rt.bvh.numTris * sizeof( rtBvhTri_t ),
 			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, qfalse, "rt world bvh triangles" ) ) {
 		RT_BvhFree( &s_rt.bvh );
 		return qfalse;
@@ -1704,6 +2038,7 @@ static void RT_DestroyWorld( void )
 	Com_Memset( &s_rt.specialBlas, 0, sizeof( s_rt.specialBlas ) );
 	Com_Memset( &s_rt.filterBlas, 0, sizeof( s_rt.filterBlas ) );
 	Com_Memset( s_rt.worldTrees, 0, sizeof( s_rt.worldTrees ) );
+	s_rt.resourceGeneration++;
 }
 
 static qboolean RT_BuildWorld( void )
@@ -1722,6 +2057,15 @@ static qboolean RT_BuildWorld( void )
 	if ( !RT_PartitionTriangles( &geometry, qtrue, counts ) || geometry.numIndices < 3 ) {
 		vk_rt_cpu_geometry_free( &geometry );
 		return qfalse;
+	}
+	// Release world-sized partition scratch before world BVH / staging uploads
+	// so 32-bit clients do not hold both simultaneously; dynamic frames regrow
+	// it to only the much smaller dynamic triangle count.
+	if ( s_rt.partition ) {
+		RT_HostFree( s_rt.partition );
+		s_rt.partition = NULL;
+		s_rt.partitionCodes = NULL;
+		s_rt.partitionCapacity = 0;
 	}
 
 	RT_DestroyWorld();
@@ -1776,6 +2120,7 @@ static qboolean RT_BuildWorld( void )
 		s_rt.worldReady = qfalse;
 		return qfalse;
 	}
+	s_rt.resourceGeneration++;
 	ri.Printf( PRINT_ALL, "Vulkan RT: world traced triangles opaque=%u masked=%u special=%u, casting no q3map shadow %u,"
 		" filtering q3map's light %u, vertices=%u, materials=%u\n",
 		counts[RT_PART_OPAQUE], counts[RT_PART_MASKED], counts[RT_PART_SPECIAL],
@@ -1957,6 +2302,7 @@ static qboolean RT_RecordAccelerationStructures( rtFrame_t *frame, VkCommandBuff
 			}
 			frame->tlasScratchSize = RT_AlignScratch( sizes.buildScratchSize );
 			frame->tlasInstanceCapacity = capacity;
+			s_rt.resourceGeneration++;
 		}
 		tlasBuild.dstAccelerationStructure = frame->tlas.handle;
 
@@ -2414,30 +2760,6 @@ static qboolean RT_CreateSbt( void )
 	return qtrue;
 }
 
-// Descriptor bindings of the denoiser and composite (rt_denoise_common.glsl)
-typedef enum {
-	RT_DN_NOISY_DIFFUSE,
-	RT_DN_NOISY_SPECULAR,
-	RT_DN_REFLECTANCE,
-	RT_DN_NORMAL_DEPTH,
-	RT_DN_MOTION,
-	RT_DN_INFO,
-	RT_DN_HIST_DIFFUSE,
-	RT_DN_HIST_SPECULAR,
-	RT_DN_HIST_MOMENTS,
-	RT_DN_FILTER_DIFFUSE,
-	RT_DN_FILTER_SPECULAR,
-	RT_DN_EMISSION,
-	RT_DN_OUTPUT,
-	RT_DN_SCENE_COLOR,
-	RT_DN_TONE,				// the tone mapper's buffer
-	RT_DN_NOISY_INDIRECT,
-	RT_DN_HIST_INDIRECT,
-	RT_DN_FILTER_INDIRECT,
-	RT_DN_FRAME,			// frame uniforms (camera, prev camera, minLight)
-	RT_DN_COUNT
-} rtDenoiseBinding_t;
-
 // The image (or first of a pair) behind each denoiser binding.
 // Noisy trace outputs alias filter_*[1]; output aliases filter_specular[final ^ 1].
 static const int s_rtDenoiseImage[RT_DN_COUNT] = {
@@ -2613,6 +2935,7 @@ static qboolean RT_EnsurePipelines( void )
 	for ( i = 0; i < RT_FRAMES; i++ ) {
 		s_rt.frames[i].denoiseSet = sets[i];
 		s_rt.frames[i].textureCount = -1;
+		s_rt.frames[i].descValid = qfalse;
 	}
 
 	if ( compute ) {
@@ -2813,6 +3136,7 @@ static qboolean RT_UploadLights( rtFrame_t *frame )
 	if ( !frame->lights.mapped || frame->lights.buffer.capacity < size ) {
 		// RT_EnsureMapped replaces the buffer: it holds no static lights yet
 		frame->lightGeneration = (uint32_t)-1;
+		frame->animatedValid = qfalse;
 	}
 	if ( !RT_EnsureMapped( &frame->lights, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, qfalse, qtrue, "rt lights" ) ) {
 		return qfalse;
@@ -2823,27 +3147,35 @@ static qboolean RT_UploadLights( rtFrame_t *frame )
 			Com_Memcpy( dst, s_rtLights.lights, staticCount * sizeof( rtGpuLight_t ) );
 		}
 		frame->lightGeneration = s_rtLights.generation;
+		frame->animatedValid = qfalse;
 	}
 	// the lights of shaders whose glow changes with time give what their
 	// stages show at the view's clock (rt_lights.c RT_AnimateLights), or
-	// their mean with r_rt_animated_lights 0; the frame's copy is rewritten
-	// every time it is used
+	// their mean with r_rt_animated_lights 0; skip rewriting unchanged slots
 	if ( s_rtLights.numAnimated ) {
 		const qboolean animate = ( !r_rt_animated_lights || r_rt_animated_lights->integer ) ? qtrue : qfalse;
-		if ( animate ) {
+		const qboolean stale = ( !frame->animatedValid || frame->animatedEnabled != animate ||
+			( animate && frame->animatedTime != backEnd.refdef.floatTime ) ) ? qtrue : qfalse;
+		if ( stale && animate ) {
 			RT_AnimateLights( backEnd.refdef.floatTime );
 		}
-		for ( i = 0; i < (int)s_rtLights.numAnimated; i++ ) {
+		for ( i = 0; stale && i < (int)s_rtLights.numAnimated; i++ ) {
 			const rtAnimatedLight_t *animated = &s_rtLights.animated[i];
 			if ( animated->light < staticCount && animated->animation < s_rtLights.numAnimations ) {
 				VectorScale( s_rtLights.lights[ animated->light ].color,
 					animate ? s_rtLights.animations[ animated->animation ].scale : 1.0f, dst[ animated->light ].color );
 			}
 		}
+		if ( stale ) {
+			frame->animatedValid = qtrue;
+			frame->animatedEnabled = animate;
+			frame->animatedTime = backEnd.refdef.floatTime;
+		}
 	}
 	for ( i = 0; i < (int)backEnd.refdef.num_dlights && count < MAX_DLIGHTS; i++ ) {
 		const dlight_t *dl = &backEnd.refdef.dlights[i];
-		rtGpuLight_t *light = &dst[ staticCount + count ];
+		rtGpuLight_t localLight;
+		rtGpuLight_t *light = &localLight;
 		// an additive Alice or F.A.K.K.2 client-game light lights a world or
 		// brush-model surface from white, as the raster light pass does
 		// (RB_RitualAdditiveWorldLight); every other light keeps the surface's
@@ -2882,11 +3214,13 @@ static qboolean RT_UploadLights( rtFrame_t *frame )
 		// can take
 		s_rt.sceneHash = RT_HashWords( s_rt.sceneHash, light->position, 3 );
 		s_rt.sceneHash = RT_HashWords( s_rt.sceneHash, light->color, 4 );
+		dst[ staticCount + count ] = localLight;
 		count++;
 	}
 	for ( i = 0; i < (int)backEnd.refdef.num_dlights && count + materials < MAX_DLIGHTS; i++ ) {
 		const dlight_t *dl = &backEnd.refdef.dlights[i];
-		rtGpuLight_t *light = &dst[ staticCount + count + materials ];
+		rtGpuLight_t localLight;
+		rtGpuLight_t *light = &localLight;
 		uint32_t brighten, darken;
 		if ( !dl->rtcwShader || !RT_MaterialLightPasses( dl->rtcwShader, &brighten, &darken ) ||
 			!( dl->radius > 0.0f ) || !RT_FloatValid( dl->radius, RT_LIGHT_MAX_COORD ) ||
@@ -2901,6 +3235,7 @@ static qboolean RT_UploadLights( rtFrame_t *frame )
 		light->extra[0] = (float)MIN( brighten, 8u );
 		light->extra[1] = (float)MIN( darken, 8u );
 		s_rt.sceneHash = RT_HashWords( s_rt.sceneHash, light, sizeof( *light ) / sizeof( uint32_t ) );
+		dst[ staticCount + count + materials ] = localLight;
 		materials++;
 	}
 	s_rt.numDlights = count;
@@ -2936,9 +3271,23 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 	Vk_Sampler_Def samplerDef;
 	uint32_t writeCount = 0;
 	uint32_t i;
+	// Refresh every binding whenever descriptor sets were allocated or any
+	// backing RT buffer/image/AS was recreated, eliminating handle-reuse risk.
+	const qboolean force = ( !frame->descValid || frame->descResourceGen != s_rt.resourceGeneration ) ? qtrue : qfalse;
+	const qboolean sceneColorForce = ( force || frame->descColorAttachmentGen != s_vkColorAttachmentChanges ) ? qtrue : qfalse;
 	// a new image, or an image whose view was replaced (vk_create_image)
 	const qboolean texturesChanged = ( frame->textureCount != tr.numImages ||
 		frame->textureViews != s_vkImageViewChanges ) ? qtrue : qfalse;
+
+	if ( s_rt.sceneColorSampler == VK_NULL_HANDLE ) {
+		Com_Memset( &samplerDef, 0, sizeof( samplerDef ) );
+		samplerDef.gl_mag_filter = GL_NEAREST;
+		samplerDef.gl_min_filter = GL_NEAREST;
+		samplerDef.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		samplerDef.max_lod_1_0 = qtrue;
+		samplerDef.noAnisotropy = qtrue;
+		s_rt.sceneColorSampler = vk_find_sampler( &samplerDef );
+	}
 
 	Com_Memset( writes, 0, sizeof( writes ) );
 	if ( RT_Compute() ) {
@@ -2951,15 +3300,21 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 		RT_BufferInfo( &buffers[RT_BINDING_SW_DYNAMIC_NODES], &frame->bvhNodes.buffer );
 		RT_BufferInfo( &buffers[RT_BINDING_SW_DYNAMIC_TRIS], &frame->bvhTris.buffer );
 		for ( i = 0; i < ARRAY_LEN( bvhBindings ); i++ ) {
+			const uint32_t b = bvhBindings[i];
+			if ( !force && frame->descRtBuffers[b] == buffers[b].buffer ) {
+				continue;
+			}
+			frame->descRtBuffers[b] = buffers[b].buffer;
 			writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			writes[writeCount].dstSet = frame->rtSet;
-			writes[writeCount].dstBinding = bvhBindings[i];
+			writes[writeCount].dstBinding = b;
 			writes[writeCount].descriptorCount = 1;
 			writes[writeCount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-			writes[writeCount].pBufferInfo = &buffers[ bvhBindings[i] ];
+			writes[writeCount].pBufferInfo = &buffers[b];
 			writeCount++;
 		}
-	} else {
+	} else if ( force || frame->descTlas != frame->tlas.handle ) {
+		frame->descTlas = frame->tlas.handle;
 		Com_Memset( &asInfo, 0, sizeof( asInfo ) );
 		asInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
 		asInfo.accelerationStructureCount = 1;
@@ -2986,6 +3341,10 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 	RT_BufferInfo( &buffers[RT_BINDING_DYNAMIC_PREVIOUS], &frame->previous.buffer );
 	RT_BufferInfo( &buffers[RT_BINDING_PRIMITIVE_LIGHTS], &s_rt.primitiveLights );
 	for ( i = RT_BINDING_WORLD_VERTICES; i <= RT_BINDING_FRAME; i++ ) {
+		if ( !force && frame->descRtBuffers[i] == buffers[i].buffer ) {
+			continue;
+		}
+		frame->descRtBuffers[i] = buffers[i].buffer;
 		writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		writes[writeCount].dstSet = frame->rtSet;
 		writes[writeCount].dstBinding = i;
@@ -2995,20 +3354,26 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 		writes[writeCount].pBufferInfo = &buffers[i];
 		writeCount++;
 	}
-	writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[writeCount].dstSet = frame->rtSet;
-	writes[writeCount].dstBinding = RT_BINDING_DYNAMIC_PREVIOUS;
-	writes[writeCount].descriptorCount = 1;
-	writes[writeCount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-	writes[writeCount].pBufferInfo = &buffers[RT_BINDING_DYNAMIC_PREVIOUS];
-	writeCount++;
-	writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[writeCount].dstSet = frame->rtSet;
-	writes[writeCount].dstBinding = RT_BINDING_PRIMITIVE_LIGHTS;
-	writes[writeCount].descriptorCount = 1;
-	writes[writeCount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-	writes[writeCount].pBufferInfo = &buffers[RT_BINDING_PRIMITIVE_LIGHTS];
-	writeCount++;
+	if ( force || frame->descRtBuffers[RT_BINDING_DYNAMIC_PREVIOUS] != buffers[RT_BINDING_DYNAMIC_PREVIOUS].buffer ) {
+		frame->descRtBuffers[RT_BINDING_DYNAMIC_PREVIOUS] = buffers[RT_BINDING_DYNAMIC_PREVIOUS].buffer;
+		writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		writes[writeCount].dstSet = frame->rtSet;
+		writes[writeCount].dstBinding = RT_BINDING_DYNAMIC_PREVIOUS;
+		writes[writeCount].descriptorCount = 1;
+		writes[writeCount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		writes[writeCount].pBufferInfo = &buffers[RT_BINDING_DYNAMIC_PREVIOUS];
+		writeCount++;
+	}
+	if ( force || frame->descRtBuffers[RT_BINDING_PRIMITIVE_LIGHTS] != buffers[RT_BINDING_PRIMITIVE_LIGHTS].buffer ) {
+		frame->descRtBuffers[RT_BINDING_PRIMITIVE_LIGHTS] = buffers[RT_BINDING_PRIMITIVE_LIGHTS].buffer;
+		writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		writes[writeCount].dstSet = frame->rtSet;
+		writes[writeCount].dstBinding = RT_BINDING_PRIMITIVE_LIGHTS;
+		writes[writeCount].descriptorCount = 1;
+		writes[writeCount].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		writes[writeCount].pBufferInfo = &buffers[RT_BINDING_PRIMITIVE_LIGHTS];
+		writeCount++;
+	}
 
 	if ( texturesChanged ) {
 		for ( i = 0; i < RT_MAX_TEXTURES; i++ ) {
@@ -3042,8 +3407,13 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 	}
 
 	for ( i = 0; i < ARRAY_LEN( outputs ); i++ ) {
+		const VkImageView view = s_rt.images[ outputs[i] ].view;
+		if ( !force && frame->descRtImages[i] == view ) {
+			continue;
+		}
+		frame->descRtImages[i] = view;
 		storage[i].sampler = VK_NULL_HANDLE;
-		storage[i].imageView = s_rt.images[ outputs[i] ].view;
+		storage[i].imageView = view;
 		storage[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 		writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		writes[writeCount].dstSet = frame->rtSet;
@@ -3058,8 +3428,13 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 	Com_Memset( denoiseImages, 0, sizeof( denoiseImages ) );
 	for ( i = 0; i < RT_DN_COUNT; i++ ) {
 		uint32_t e;
+		qboolean dirty;
 		if ( i == RT_DN_TONE ) {
 			RT_BufferInfo( &toneInfo, &s_rt.tone );
+			if ( !force && frame->descDnTone == toneInfo.buffer ) {
+				continue;
+			}
+			frame->descDnTone = toneInfo.buffer;
 			writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			writes[writeCount].dstSet = frame->denoiseSet;
 			writes[writeCount].dstBinding = i;
@@ -3071,6 +3446,10 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 		}
 		if ( i == RT_DN_FRAME ) {
 			RT_BufferInfo( &denoiseFrameInfo, &frame->frame.buffer );
+			if ( !force && frame->descDnFrame == denoiseFrameInfo.buffer ) {
+				continue;
+			}
+			frame->descDnFrame = denoiseFrameInfo.buffer;
 			writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			writes[writeCount].dstSet = frame->denoiseSet;
 			writes[writeCount].dstBinding = i;
@@ -3080,24 +3459,34 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 			writeCount++;
 			continue;
 		}
+		dirty = ( i == RT_DN_SCENE_COLOR ) ? sceneColorForce : force;
 		for ( e = 0; e < s_rtDenoiseCount[i]; e++ ) {
 			VkDescriptorImageInfo *info = &denoiseImages[i][e];
 			info->imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 			if ( i == RT_DN_OUTPUT ) {
 				info->imageView = s_rt.images[ RT_IMG_FILTER_SPECULAR + (int)( compositeSlot & 1u ) ].view;
 			} else if ( i == RT_DN_SCENE_COLOR ) {
-				Com_Memset( &samplerDef, 0, sizeof( samplerDef ) );
-				samplerDef.gl_mag_filter = GL_NEAREST;
-				samplerDef.gl_min_filter = GL_NEAREST;
-				samplerDef.address_mode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-				samplerDef.max_lod_1_0 = qtrue;
-				samplerDef.noAnisotropy = qtrue;
-				info->sampler = vk_find_sampler( &samplerDef );
+				info->sampler = s_rt.sceneColorSampler;
 				info->imageView = vk.color_image_view;
 				info->imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				if ( frame->descDnSceneSampler != info->sampler ) {
+					dirty = qtrue;
+				}
 			} else {
 				info->imageView = s_rt.images[ s_rtDenoiseImage[i] + (int)e ].view;
 			}
+			if ( frame->descDnImages[i][e] != info->imageView ) {
+				dirty = qtrue;
+			}
+		}
+		if ( !dirty ) {
+			continue;
+		}
+		for ( e = 0; e < s_rtDenoiseCount[i]; e++ ) {
+			frame->descDnImages[i][e] = denoiseImages[i][e].imageView;
+		}
+		if ( i == RT_DN_SCENE_COLOR ) {
+			frame->descDnSceneSampler = denoiseImages[i][0].sampler;
 		}
 		writes[writeCount].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		writes[writeCount].dstSet = frame->denoiseSet;
@@ -3109,7 +3498,12 @@ static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )
 		writeCount++;
 	}
 
-	qvkUpdateDescriptorSets( vk.device, writeCount, writes, 0, NULL );
+	frame->descValid = qtrue;
+	frame->descResourceGen = s_rt.resourceGeneration;
+	frame->descColorAttachmentGen = s_vkColorAttachmentChanges;
+	if ( writeCount > 0 ) {
+		qvkUpdateDescriptorSets( vk.device, writeCount, writes, 0, NULL );
+	}
 }
 
 /*
@@ -3239,7 +3633,10 @@ static uint32_t RT_TraceGroupDivisor( qboolean bakedLighting )
 
 static void RT_WriteFrameUniforms( rtFrame_t *frame, uint32_t classPrims[RT_CLASS_COUNT][4], qboolean weapon )
 {
-	rtFrameUniforms_t *u = (rtFrameUniforms_t *)frame->frame.mapped;
+	// Assemble uniforms in cacheable stack memory so comparisons and read-modify-write
+	// flags never read back from mapped GPU memory, then publish in one memcpy.
+	rtFrameUniforms_t localU;
+	rtFrameUniforms_t *u = &localU;
 	const float tanX = tanf( DEG2RAD( backEnd.viewParms.fovX * 0.5f ) );
 	const float tanY = tanf( DEG2RAD( backEnd.viewParms.fovY * 0.5f ) );
 	// the lightmaps light the world only when asked (1); by default the
@@ -3454,6 +3851,7 @@ static void RT_WriteFrameUniforms( rtFrame_t *frame, uint32_t classPrims[RT_CLAS
 	s_rt.traceGroupDivisor = RT_TraceGroupDivisor( bakedLighting );
 	u->swInfo[1] = s_rt.traceGroupDivisor;
 	Com_Memcpy( u->swInstances, frame->swInstances, sizeof( u->swInstances ) );
+	Com_Memcpy( frame->frame.mapped, &localU, sizeof( localU ) );
 }
 
 static void RT_ImageBarrier( VkImageMemoryBarrier *barrier, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
@@ -4099,6 +4497,9 @@ static void RT_DestroyFrame( rtFrame_t *frame )
 	RT_DestroyMapped( &frame->lights );
 	RT_DestroyMapped( &frame->previous );
 	frame->lightGeneration = (uint32_t)-1;
+	frame->animatedValid = qfalse;
+	frame->descValid = qfalse;
+	s_rt.resourceGeneration++;
 	for ( c = 0; c < RT_DYNAMIC_CLASSES; c++ ) {
 		vk_rt_destroy_as( &frame->blas[c].as );
 		if ( frame->blas[c].topology ) RT_HostFree( frame->blas[c].topology );

@@ -21,7 +21,7 @@ static int sprites,polygons;static bool renderDrop;
 static std::vector<refEntity_t> entities;
 static std::vector<polyVert_t> vertices;
 static void AddEffectEntity(const refEntity_t *entity,qboolean integerTime){
- assert(entity&&entity->reType==RT_SPRITE&&!integerTime);if(renderDrop)Com_Error(ERR_DROP,"render failure");
+ assert(entity&&(entity->reType==RT_SPRITE||entity->reType==RT_JKA_LINE||entity->reType==RT_JKA_ORIENTED_QUAD)&&!integerTime);if(renderDrop)Com_Error(ERR_DROP,"render failure");
  ++sprites;entities.push_back(*entity);
 }
 static void AddEffectPolys(qhandle_t shader,int count,const polyVert_t *data,int instances){

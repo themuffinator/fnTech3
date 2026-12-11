@@ -61,7 +61,7 @@ int main(){
   {"Particle\n{\nshader gfx/own/p\nflags ghoul2Collision\n}\n","effects flags are not served yet"},
   {"Particle\n{\nshader gfx/own/p\nsize\n{\nflags linear sideways\n}\n}\n","unknown effects curve flag word"},
   {"Particle\n{\nshader gfx/own/p\nflags relative\n}\n","effects flags are not served yet"},
-  {"OrientedParticle\n{\nshader gfx/own/p\nflags depthHack\n}\n","effects flags are not served yet"},
+  {"OrientedParticle\n{\nshader gfx/own/p\nflags localizedFlash\n}\n","effects flags are not served yet"},
   {"Particle\n{\nshader gfx/own/p\ndelay 60001\n}\n","effects spawn delay exceeds the Fn bound"},
   {"Particle\n{\nshader gfx/own/p\ngravity 20000\n}\n","effects gravity exceeds the Fn bound"},
   {"Particle\n{\nshader gfx/own/p\nsound sound/own/s\n}\n","effects playback requires registered Fn shaders"},

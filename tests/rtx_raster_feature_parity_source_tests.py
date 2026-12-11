@@ -21,7 +21,7 @@ def cvar_default(source: str, name: str) -> str | None:
 
 def function_body(source: str, name: str) -> str:
     signature = re.compile(
-        rf"^[^\n;]*\b{re.escape(name)}\s*\([^;{{]*\)\s*\{{",
+        rf"^(?![ \t]*[/*])[^\n;]*\b{re.escape(name)}\s*\([^;{{]*\)\s*\{{",
         re.MULTILINE | re.DOTALL,
     )
     match = signature.search(source)
@@ -380,8 +380,14 @@ class RtxRasterFeatureParitySourceTests(unittest.TestCase):
             "final pass binds scene color and LUT",
         )
         end_frame = function_body(vk, "vk_end_frame")
-        self.assert_ordered(
+        self.assert_marker(
             end_frame,
+            "vk_finish_frame( qtrue );",
+            "vk_end_frame delegates to presentable vk_finish_frame",
+        )
+        finish_frame = function_body(vk, "vk_finish_frame")
+        self.assert_ordered(
+            finish_frame,
             (
                 "vk_push_post_process_constants();",
                 "vk_bind_gamma_descriptor_sets();",

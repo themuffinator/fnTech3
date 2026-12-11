@@ -2824,6 +2824,7 @@ static void R_AddEntitySurfaces( void ) {
 		case RT_JKA_SABER_GLOW:
 		case RT_JKA_LINE:
 		case RT_JKA_ORIENTEDLINE:
+		case RT_JKA_ORIENTED_QUAD:
 			// self blood sprites, talk balloons, etc should not be drawn in the primary
 			// view.  We can't just do this check for all entities, because md3
 			// entities may still want to cast shadows from them

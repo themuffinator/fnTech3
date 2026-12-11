@@ -33,6 +33,7 @@ static VkSampler vk_find_sampler( const Vk_Sampler_Def *def );
 static void vk_acquire_frame_image( void );
 
 static uint32_t s_vkImageViewChanges;
+static uint32_t s_vkColorAttachmentChanges;
 static int s_vkRtTextureBudgetFrame = -1;
 static VkDeviceSize s_vkRtTextureBudgetUsed = 0;
 

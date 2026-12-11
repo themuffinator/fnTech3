@@ -12,7 +12,7 @@
 #include <float.h>
 enum { RT_STVEF_ORIENTEDSPRITE = 100, RT_STVEF_ALPHAVERTPOLY, RT_STVEF_LINE, RT_STVEF_ORIENTEDLINE,
 	RT_STVEF_LINE2, RT_STVEF_BEZIER, RT_STVEF_CYLINDER, RT_STVEF_ELECTRICITY,
-	RT_JKA_SABER_GLOW = 200, RT_JKA_LINE, RT_JKA_ORIENTEDLINE, SF_TRIANGLES = 1 };
+	RT_JKA_SABER_GLOW = 200, RT_JKA_LINE, RT_JKA_ORIENTEDLINE, RT_JKA_ORIENTED_QUAD, SF_TRIANGLES = 1 };
 typedef struct {
 	int reType; vec3_t axis[3], origin, oldorigin; float radius, rotation; color4ub_t shader;
 	struct { float width, width2, stscale, height, bias, deviation; int wrap, taper;
@@ -143,6 +143,20 @@ static int Bounds( void ) {
 			assert( randomCalls == 1 );
 		}
 	}
+	/* Oriented quad stamps 4 vertices / 6 indexes along axis[1..2] and flushes on overflow. */
+	memset( &entity.e, 0, sizeof( entity.e ) );
+	entity.e.reType = RT_JKA_ORIENTED_QUAD;
+	entity.e.origin[0] = 10; entity.e.origin[1] = 20; entity.e.origin[2] = 30;
+	entity.e.axis[0][0] = 1; entity.e.axis[1][1] = 1; entity.e.axis[2][2] = 1;
+	entity.e.radius = 5.0f; entity.e.rotation = 90.0f;
+	entity.e.shader.rgba[0] = 100; entity.e.shader.rgba[1] = 150; entity.e.shader.rgba[2] = 200; entity.e.shader.rgba[3] = 255;
+	memset( &tess, 0, sizeof( tess ) );
+	flushes = 0;
+	tess.numVertexes = TESS_VERTEXES - 2;
+	tess.numIndexes = 3;
+	assert( RB_SurfaceJKA() && flushes == 1 && tess.numVertexes == 4 && tess.numIndexes == 6 );
+	CheckIndexes();
+	for ( i = 0; i < 4; ++i ) for ( k = 0; k < 3; ++k ) assert( isfinite( tess.xyz[i][k] ) );
 	printf( "bounds passed\n" );
 	return 0;
 }

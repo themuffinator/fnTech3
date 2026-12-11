@@ -45,9 +45,10 @@ constexpr std::uint32_t OrgOnSphere=1u,AxisFromSphere=2u,OrgOnCylinder=4u,Org2Fr
     Org2IsOffset=0x40u,CheapOrgCalc=0x100u,CheapOrg2Calc=0x200u,AbsoluteVel=0x400u,AbsoluteAccel=0x800u,
     EvenDistribution=0x2000u,ComponentInterpolation=0x4000u,AffectedByWind=0x10000u;
 // Curve words (0x40cb10) OR into one nibble per curve: alpha bits 0..3, rgb
-// 4..7, size 8..11, length 12..15 (0x402040, 0x402390, 0x401e50, 0x4031c0).
+// 4..7, size 8..11, length 12..15, size2 16..19 (0x402040, 0x402390,
+// 0x401e50, 0x4031c0, 0x4035e0).
 constexpr std::uint32_t CurveLinear=1u,CurveRandom=2u,CurveParm=0xcu,CurveNonlinear=4u,CurveWave=8u,CurveClamp=0xcu;
-constexpr int AlphaShift=0,RgbShift=4,SizeShift=8,LengthShift=12;
+constexpr int AlphaShift=0,RgbShift=4,SizeShift=8,LengthShift=12,Size2Shift=16;
 }
 // UpdateOrigin's impact test skips surfaces flagged 0x80000 (0x401bff).
 constexpr std::uint32_t NoImpactSurface=0x80000u;
@@ -69,7 +70,7 @@ struct Spec {
     std::array<Range,3> velocity{};
     std::array<Range,4> color{{{1,1},{1,1},{1,1},{1,1}}};
     Range size{1,1},size2{1,1},length{1,1},rotation{};
-    Range sizeEnd{1,1},sizeParm{};
+    Range sizeEnd{1,1},sizeParm{},size2End{1,1},size2Parm{};
     Range density{},variance{},chaos{};
     std::uint32_t flags{},spawnFlags{};
     std::vector<int> children;
@@ -116,7 +117,7 @@ struct Spawn {
     Vector acceleration{};
     std::array<float,3> rgbStart{},rgbEnd{};
     float alphaStart{},alphaEnd{},rotationDelta{};
-    float rgbParm{},alphaParm{},sizeParm{};
+    float rgbParm{},alphaParm{},sizeParm{},size2End{},size2Parm{};
     std::uint32_t curves{};
     bool traceEnd{},sizeWave{},sizeLinear{};
     // CTail keeps the last frame's origin (+0x124) and its length curve
@@ -151,11 +152,11 @@ inline bool Bounded(Range value,float low,float high) noexcept {
 inline bool Served(Kind kind) noexcept {
     return kind==Kind::Particle||kind==Kind::OrientedParticle||kind==Kind::Cylinder||kind==Kind::Line||
         kind==Kind::Electricity||kind==Kind::Emitter||kind==Kind::Light||kind==Kind::Runner||kind==Kind::Tail||
-        kind==Kind::Sound||kind==Kind::CameraShake||kind==Kind::Decal;
+        kind==Kind::Sound||kind==Kind::CameraShake||kind==Kind::Decal||kind==Kind::Flash;
 }
 inline bool Visual(Kind kind) noexcept {
     return kind==Kind::Particle||kind==Kind::OrientedParticle||kind==Kind::Cylinder||kind==Kind::Line||
-        kind==Kind::Electricity||kind==Kind::Tail;
+        kind==Kind::Electricity||kind==Kind::Tail||kind==Kind::Flash;
 }
 // The families whose update runs UpdateOrigin (0x401a50): CParticle
 // (0x401a03), COrientedParticle (0x402aa6) and CTail (0x403170). CreateEffect
@@ -164,10 +165,11 @@ inline bool Moving(Kind kind) noexcept {
     return kind==Kind::Particle||kind==Kind::OrientedParticle||kind==Kind::Tail;
 }
 // The families whose update runs the particle size, RGB and alpha curves
-// (0x401e50, 0x402040, 0x402390): the moving three, and CLine, whose update
-// CElectricity shares (0x402c80).
+// (0x401e50, 0x402040, 0x402390): the moving three, CLine/CElectricity
+// (0x402c80), CCylinder (0x40388c, plus size2 0x4035e0 and length 0x403450),
+// and CFlash (0x405540).
 inline bool Curved(Kind kind) noexcept {
-    return Moving(kind)||kind==Kind::Line||kind==Kind::Electricity;
+    return Moving(kind)||kind==Kind::Line||kind==Kind::Electricity||kind==Kind::Cylinder||kind==Kind::Flash;
 }
 // Every key retail's primitive table names (0x40e928..0x40edc0). Any other
 // key is printed as unknown and read past (0x40eda1).
@@ -323,7 +325,8 @@ inline bool Compile(const effects::Primitive &primitive,Spec &output,Failure &fa
     const std::uint32_t shared=flag::OrgOnSphere|flag::AxisFromSphere|flag::OrgOnCylinder|flag::CheapOrgCalc|
         flag::EvenDistribution|flag::ComponentInterpolation|flag::AffectedByWind|
         ((moving||emitter)?flag::AbsoluteVel|flag::AbsoluteAccel:0u)|
-        (segment?flag::Org2FromTrace|flag::Org2IsOffset|flag::TraceImpactFx|flag::CheapOrg2Calc:0u);
+        (segment?flag::Org2FromTrace|flag::Org2IsOffset|flag::TraceImpactFx|flag::CheapOrg2Calc:0u)|
+        (spec.kind==Kind::Cylinder?flag::Org2FromTrace:0u);
     if(spec.spawnFlags&~shared)return Refuse(failure,name,"effects spawn controls are not served yet");
     // org2isOffset is read only on the traced path (0x408f47); without
     // org2fromTrace it is inert.
@@ -349,7 +352,9 @@ inline bool Compile(const effects::Primitive &primitive,Spec &output,Failure &fa
     if(decal&&(spec.flags&flag::Ghoul2Decals))return Refuse(failure,name,"effects ghoul2Decals is not served yet");
     const std::uint32_t allowed=sound||shake||decal?~0u:spec.kind==Kind::Electricity?physics|flag::UseModel|flag::UseBBox|flag::UseAlpha:
         emitter?flag::UsePhysics|flag::ExpensivePhysics|flag::ImpactKills|flag::EmitFx:
-        spec.kind==Kind::Particle?physics|flag::UseAlpha|flag::DepthHack|flag::SetShaderTime:
+        (spec.kind==Kind::Particle||spec.kind==Kind::OrientedParticle||spec.kind==Kind::Line||
+            spec.kind==Kind::Cylinder||spec.kind==Kind::Flash)?physics|flag::UseAlpha|flag::DepthHack|flag::SetShaderTime:
+        light?physics|flag::UseAlpha|flag::DepthHack:
         (moving||segment)?physics|flag::UseAlpha:0u;
     if(spec.flags&~allowed)return Refuse(failure,name,"effects flags are not served yet");
     // Retail's cheap probe (cgame export 9) and bounce (0x401c34) are not served for emitters.
@@ -375,9 +380,13 @@ inline bool Compile(const effects::Primitive &primitive,Spec &output,Failure &fa
             (spec.kind==Kind::Electricity&&key!="rgb"&&key!="size"&&key!="alpha"))
             return Refuse(failure,group.name.c_str(),"effects curve family is not served yet");
         if(!group.groups.empty())return Refuse(failure,group.name.c_str(),"nested effects playback controls are not served yet");
-        // A curve with words: the particle law for the curved families, and
-        // CTail's length (0x4031c0).
-        const bool lawful=(curved&&(key=="rgb"||key=="alpha"||key=="size"))||(tail&&key=="length");
+        // A curve with words: the particle law for the curved families,
+        // CTail's length (0x4031c0), CCylinder's size2 (0x4035e0) and length
+        // (0x403450), and CLight's size (0x4040a0) and RGB (0x404290).
+        const bool cylinder=spec.kind==Kind::Cylinder;
+        const bool lawful=(curved&&(key=="rgb"||key=="alpha"||key=="size"))||
+            ((tail||cylinder)&&key=="length")||(cylinder&&key=="size2")||
+            (light&&(key=="rgb"||key=="alpha"||key=="size"));
         for(const auto &pair:group.pairs){
             const auto field=effects::CurveField(pair.name);
             if(lawful&&(field=="parm"||field=="flags"||field=="flag")){
@@ -385,17 +394,13 @@ inline bool Compile(const effects::Primitive &primitive,Spec &output,Failure &fa
                 std::uint32_t bits=0;
                 if(pair.values.size()!=1||!CurveWords(pair.values[0],bits))
                     return Refuse(failure,pair.name.c_str(),"unknown effects curve flag word");
-                spec.curves|=bits<<(key=="alpha"?flag::AlphaShift:key=="rgb"?flag::RgbShift:key=="size"?flag::SizeShift:flag::LengthShift);
-                // Line and Electricity keep their measured single-word fields.
+                const int shift=key=="alpha"?flag::AlphaShift:key=="rgb"?flag::RgbShift:
+                    key=="size"?flag::SizeShift:key=="size2"?flag::Size2Shift:flag::LengthShift;
+                spec.curves|=bits<<shift;
+                // Line, Electricity and Light keep their measured legacy booleans.
                 if(key=="size"&&bits==flag::CurveWave&&spec.kind==Kind::Line)spec.sizeWave=true;
-                if(key=="size"&&bits==flag::CurveLinear&&spec.kind==Kind::Electricity)spec.sizeLinear=true;
+                if(key=="size"&&bits==flag::CurveLinear&&(spec.kind==Kind::Electricity||light))spec.sizeLinear=true;
                 continue;
-            }
-            // UpdateSize 0x4040a0: a light's curve flag "linear" (bit 0x100).
-            if(light&&key=="size"&&(field=="flags"||field=="flag")){
-                if(pair.values.size()!=1||effects::Lower(pair.values[0])!="linear")
-                    return Refuse(failure,pair.name.c_str(),"effects size controls are not served yet");
-                spec.sizeLinear=true;continue;
             }
             if(field!="start"&&field!="end")return Refuse(failure,pair.name.c_str(),"effects curve controls are not served yet");
         }
@@ -483,18 +488,23 @@ inline bool Compile(const effects::Primitive &primitive,Spec &output,Failure &fa
             if(!Bounded(value,0,1))return Refuse(failure,number.name.c_str(),"effects alpha exceeds the Fn bound");
             (key=="alpha/start"?spec.color[3]:spec.alphaEnd)=value;continue;
         }
-        if(curved&&(key=="rgb/parm"||key=="alpha/parm"||key=="size/parm")){
+        if((curved||light)&&(key=="rgb/parm"||key=="alpha/parm"||key=="size/parm")){
             if(!Bounded(value,-100000,100000))return Refuse(failure,number.name.c_str(),"effects curve parm exceeds the Fn bound");
             (key=="rgb/parm"?spec.rgbParm:key=="alpha/parm"?spec.alphaParm:spec.sizeParm)=value;continue;
         }
-        if(tail&&key=="length/parm"){
+        if((tail||spec.kind==Kind::Cylinder)&&key=="length/parm"){
             if(!Bounded(value,-100000,100000))return Refuse(failure,number.name.c_str(),"effects curve parm exceeds the Fn bound");
             spec.lengthParm=value;continue;
         }
+        if(spec.kind==Kind::Cylinder&&key=="size2/parm"){
+            if(!Bounded(value,-100000,100000))return Refuse(failure,number.name.c_str(),"effects curve parm exceeds the Fn bound");
+            spec.size2Parm=value;continue;
+        }
         if(key=="size/start"||key=="size/end"||key=="size2/start"||key=="size2/end"||key=="length/start"||key=="length/end"){
-            // The curved families draw any signed size and length: a negative
-            // tail length points along the motion (0x4033b0).
-            const float least=curved&&key.compare(0,5,"size2")!=0?-16384.0f:0.0f;
+            // The curved families draw any signed size, size2 and length: a
+            // negative tail length points along the motion (0x4033b0) and
+            // negative cylinder radii invert the ring (env/pool.efx).
+            const float least=curved?-16384.0f:0.0f;
             if(!Bounded(value,least,16384))return Refuse(failure,number.name.c_str(),"effects dimensions exceed the Fn bound");
             if(key=="size/start")spec.size=value;
             // Retail's AddDecalToScene stops the engine on a radius at or
@@ -503,6 +513,7 @@ inline bool Compile(const effects::Primitive &primitive,Spec &output,Failure &fa
                 return Refuse(failure,number.name.c_str(),"effects decal size must be positive");
             if(key=="size/end")spec.sizeEnd=value;
             if(key=="size2/start")spec.size2=value;
+            if(key=="size2/end")spec.size2End=value;
             if(key=="length/start")spec.length=value;
             if(key=="length/end")spec.lengthEnd=value;
             continue;
@@ -687,18 +698,22 @@ inline bool Instantiate(const Spec &spec,const Vector &origin,const Axis &axis,s
     for(int n=0;n<3;++n)spawn.color[n]=static_cast<unsigned char>((unsigned(spawn.color[n])*intensity)>>8);
     spawn.color[3]=255;
     spawn.size=Pick(spec.size,random);spawn.size2=Pick(spec.size2,random);spawn.length=Pick(spec.length,random);spawn.rotation=Pick(spec.rotation,random);
-    if(Curved(spec.kind)){
+    if(Curved(spec.kind)||spec.kind==Kind::Light){
         // FX_AddParticle 0x40f480, FX_AddLine 0x40f810, FX_AddTail 0x40fdc0,
-        // FX_AddElectricity 0x40fae0 and FX_AddOrientedParticle 0x410b70
-        // keep both colour ends, the alpha and size ends and the parms.
+        // FX_AddElectricity 0x40fae0, FX_AddOrientedParticle 0x410b70,
+        // FX_AddCylinder, FX_AddFlash 0x411200 and FX_AddLight keep both
+        // colour ends, alpha/size/size2/length ends and the parms.
         for(int n=0;n<3;++n){spawn.rgbEnd[n]=colour(spec.colorEnd[n]);if(!Finite(spawn.rgbEnd[n])||spawn.rgbEnd[n]<0||spawn.rgbEnd[n]>1)return false;}
         spawn.alphaEnd=Pick(spec.alphaEnd,random);spawn.sizeEnd=Pick(spec.sizeEnd,random);
+        spawn.size2End=Pick(spec.size2End,random);spawn.size2Parm=Pick(spec.size2Parm,random);
         spawn.rgbParm=Pick(spec.rgbParm,random);spawn.alphaParm=Pick(spec.alphaParm,random);spawn.sizeParm=Pick(spec.sizeParm,random);
         spawn.rotationDelta=Pick(spec.rotationDelta,random);spawn.curves=spec.curves;
         spawn.lengthEnd=Pick(spec.lengthEnd,random);spawn.lengthParm=Pick(spec.lengthParm,random);
-        if(!Finite(spawn.alphaEnd)||!Finite(spawn.sizeEnd)||!Finite(spawn.rgbParm)||!Finite(spawn.alphaParm)||
-            !Finite(spawn.sizeParm)||!Finite(spawn.rotationDelta)||!Finite(spawn.lengthEnd)||!Finite(spawn.lengthParm))return false;
+        if(!Finite(spawn.alphaEnd)||!Finite(spawn.sizeEnd)||!Finite(spawn.size2End)||!Finite(spawn.size2Parm)||
+            !Finite(spawn.rgbParm)||!Finite(spawn.alphaParm)||!Finite(spawn.sizeParm)||!Finite(spawn.rotationDelta)||
+            !Finite(spawn.lengthEnd)||!Finite(spawn.lengthParm))return false;
     }
+    if(spec.kind==Kind::Cylinder)spawn.traceEnd=spec.traceEnd;
     if(spec.kind==Kind::Line||spec.kind==Kind::Electricity){
         spawn.traceEnd=spec.traceEnd;spawn.sizeWave=spec.sizeWave;spawn.endpoint=origin;
         const bool cheap=spec.spawnFlags&flag::CheapOrg2Calc;
@@ -830,7 +845,7 @@ inline float CurvePercent(std::uint32_t nibble,float parm,int now,int start,int 
     }
     return first;
 }
-struct Look { float radius{},length{};std::array<unsigned char,4> rgba{}; };
+struct Look { float radius{},size2{},length{};std::array<unsigned char,4> rgba{}; };
 // The random curve word scales the value by a fresh draw of 0..32767 over
 // 32768 each update (0x403340..0x40337c; Fn draws from its own generator).
 inline float CurveRandom(std::uint32_t nibble,float percent,std::uint32_t *random) noexcept {
@@ -839,20 +854,25 @@ inline float CurveRandom(std::uint32_t nibble,float percent,std::uint32_t *rando
     volatile float draw=static_cast<float>(*random>>17);
     return static_cast<float>(double(draw)*percent/32768.0);
 }
-// One frame of a particle's size, colour and alpha, and a tail's length
-// (0x4031c0, the same law over bits 12..15). UpdateRGB rounds each clamped
-// component times 255 to the nearest byte (fistp) and sets alpha 255;
-// UpdateAlpha clamps, truncates (_ftol 0x539584) and either writes the alpha
-// byte (useAlpha) or scales RGB by alpha/256. A random curve needs a
+// One frame of a curved primitive's size, colour and alpha, plus a tail's or
+// cylinder's length (0x4031c0) and a cylinder's size2 (0x4035e0). UpdateRGB
+// rounds each clamped component times 255 to the nearest byte (fistp) and sets
+// alpha 255; UpdateAlpha clamps, truncates (_ftol 0x539584) and either writes
+// the alpha byte (useAlpha) or scales RGB by alpha/256. A random curve needs a
 // generator.
 inline bool ParticleLook(const Spawn &spawn,int now,int start,Look &look,std::uint32_t *random=nullptr) noexcept {
-    if(!random&&(spawn.curves&0x2222u))return false;
+    if(!random&&(spawn.curves&0x22222u))return false;
     const auto percent=[&](int shift,float parm){
         const std::uint32_t nibble=(spawn.curves>>shift)&0xfu;
         return CurveRandom(nibble,CurvePercent(nibble,CurveParm(nibble,parm,start,spawn.life),now,start,spawn.life),random);};
     const float size=percent(flag::SizeShift,spawn.sizeParm);
     look.radius=size*spawn.size+(1.0f-size)*spawn.sizeEnd;
-    if(spawn.kind==Kind::Tail){
+    if(spawn.kind==Kind::Cylinder){
+        const float s2=percent(flag::Size2Shift,spawn.size2Parm);
+        look.size2=s2*spawn.size2+(1.0f-s2)*spawn.size2End;
+        if(!Finite(look.size2))return false;
+    }
+    if(spawn.kind==Kind::Tail||spawn.kind==Kind::Cylinder){
         const float length=percent(flag::LengthShift,spawn.lengthParm);
         look.length=length*spawn.length+(1.0f-length)*spawn.lengthEnd;
         if(!Finite(look.length))return false;
@@ -874,6 +894,55 @@ inline bool ParticleLook(const Spawn &spawn,int now,int start,Look &look,std::ui
     if(spawn.flags&flag::UseAlpha)look.rgba[3]=static_cast<unsigned char>(byte);
     else for(int n=0;n<3;++n)look.rgba[n]=static_cast<unsigned char>((unsigned(look.rgba[n])*byte)>>8);
     return Finite(look.radius);
+}
+// CLight::UpdateSize (0x4040a0) and CLight::UpdateRGB (0x404290) use the full
+// four-bit curve law on bits 8..11 (size) and 4..7 (rgb).
+inline bool LightLook(const Spawn &spawn,int now,int start,float &radius,std::array<float,3> &rgb,std::uint32_t *random=nullptr) noexcept {
+    if(!random&&(spawn.curves&0x0220u))return false;
+    const auto percent=[&](int shift,float parm){
+        const std::uint32_t nibble=(spawn.curves>>shift)&0xfu;
+        return CurveRandom(nibble,CurvePercent(nibble,CurveParm(nibble,parm,start,spawn.life),now,start,spawn.life),random);};
+    const float s=percent(flag::SizeShift,spawn.sizeParm);
+    radius=s*spawn.size+(1.0f-s)*spawn.sizeEnd;
+    const float c=percent(flag::RgbShift,spawn.rgbParm);
+    for(int n=0;n<3;++n){
+        volatile float value=c*spawn.rgbStart[n]+(1.0f-c)*spawn.rgbEnd[n];
+        rgb[n]=value<0.0f?0.0f:value>1.0f?1.0f:float(value);
+        if(!Finite(rgb[n]))return false;
+    }
+    return Finite(radius);
+}
+// CFlash::Init (jamp.exe 1.01 0x4056a0..0x4057f6): attenuates both RGB ends
+// by view dot product and squared distance out to 900 units (0x566390,
+// 0x566388 = 810000, 0x566220 = 100, 0x565f90 = 0.5, 0x56638c = 1.1).
+inline void FlashAttenuate(Spawn &spawn,const Vector &viewOrigin,const Vector &viewForward) noexcept {
+    constexpr float maxRange=900.0f,maxRangeSq=810000.0f,closeDist=100.0f,dotMin=0.5f,closeAdd=1.1f;
+    double sq=0;
+    Vector dif{};
+    for(int n=0;n<3;++n){dif[n]=spawn.origin[n]-viewOrigin[n];sq+=double(dif[n])*dif[n];}
+    const float dis=static_cast<float>(std::sqrt(sq));
+    float mod=0.0f;
+    if(dis>0.0f){
+        const float inv=1.0f/dis;
+        mod=dif[0]*inv*viewForward[0]+dif[1]*inv*viewForward[1]+dif[2]*inv*viewForward[2];
+    }
+    if(dis>maxRange||(mod<dotMin&&dis>closeDist))mod=0.0f;
+    else if(mod<dotMin&&dis<=closeDist)mod+=closeAdd;
+    mod*=1.0f-(dis*dis)/maxRangeSq;
+    if(!(mod>0.0f))mod=0.0f;
+    for(int n=0;n<3;++n){spawn.rgbStart[n]*=mod;spawn.rgbEnd[n]*=mod;}
+}
+// CFlash::Draw (jamp.exe 1.01 0x405926..0x4059a6): full-screen additive sprite
+// 12 units (0x566384) ahead of the camera. Retail fixes radius 11.0 (0x41300000);
+// Fn keeps at least 11.0 and scales with horizontal FOV so widescreen views
+// stay covered edge to edge (Architecture Invariant 11).
+inline bool FlashSprite(const Vector &viewOrigin,const Vector &viewForward,float fovX,Vector &outOrigin,float &outRadius) noexcept {
+    constexpr float dist=12.0f,minRadius=11.0f;
+    for(int n=0;n<3;++n)outOrigin[n]=viewOrigin[n]+viewForward[n]*dist;
+    const float clampedFov=fovX<1.0f?80.0f:fovX>170.0f?170.0f:fovX;
+    const float fovRadius=dist*static_cast<float>(std::tan(double(clampedFov)*0.5*0.017453292519943295))*1.05f;
+    outRadius=fovRadius>minRadius?fovRadius:minRadius;
+    return Finite(outOrigin)&&Finite(outRadius);
 }
 // CTail's endpoint (0x4033b0): from the origin back towards last frame's
 // position, by this frame's length. A tail that has not moved has no

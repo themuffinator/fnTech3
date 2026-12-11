@@ -105,6 +105,12 @@ struct RavenEffectsHost {
     int (*decal)(qhandle_t shader,const fntech3::jka::effectplay::Vector &origin,const fntech3::jka::effectplay::Vector &direction,
         float rotation,const float (&color)[4],float radius);
     fntech3::jka::effectplay::Vector (*eye)();
+    fntech3::jka::effectplay::Vector (*forward)(){};
+};
+struct JKACgameEffectsViewData {
+    fntech3::jka::effectplay::Vector eye{};
+    fntech3::jka::effectplay::Vector forward{1,0,0};
+    float fovX{80.0f};
 };
 const RavenEffectsHost *ravenEffectsHost{};
 static const char *CL_RavenEffectsTitle() {return ravenEffectsHost?ravenEffectsHost->title:"Jedi Academy";}
@@ -363,6 +369,35 @@ static float CL_JKACgameEffectCountScale(const JKACgameEffectsState &state) {
 }
 static void CL_JKACgameEffectSpawn(JKACgameEffectsState &state,int id,const fntech3::jka::effectplay::Vector &origin,
     const fntech3::jka::effectplay::Axis &axis,std::uint32_t &random,int depth);
+static JKACgameEffectsViewData CL_JKACgameEffectReadView(const JKACgameEffectsState &state) {
+    using namespace fntech3::jka;
+    JKACgameEffectsViewData result;
+    if(ravenEffectsHost){
+        result.eye=ravenEffectsHost->eye();
+        if(ravenEffectsHost->forward)result.forward=ravenEffectsHost->forward();
+        return result;
+    }
+    refdef_t view{};
+    if(render::ReadView(CL_JKACgameSpan(state.view,sizeof(fntech3_jka_mp_refdef_t)),view)!=render::Status::Ok)
+        Com_Error(ERR_DROP,"Invalid Academy effects borrowed view");
+    std::memcpy(result.eye.data(),view.vieworg,sizeof(view.vieworg));
+    std::memcpy(result.forward.data(),view.viewaxis[0],sizeof(view.viewaxis[0]));
+    result.fovX=view.fov_x;
+    return result;
+}
+static float CL_JKACgameEffectTraceLength(const fntech3::jka::effectplay::Vector &origin,
+    const fntech3::jka::effectplay::Vector &direction)
+{
+    using namespace fntech3::jka;
+    effectplay::Vector end;
+    for(int n=0;n<3;++n)end[n]=origin[n]+direction[n]*effectplay::TraceDistance;
+    const auto trace=CL_JKACgameEffectTrace(origin,end);
+    double sq=0;
+    for(int n=0;n<3;++n){const double d=double(trace.endpos[n])-origin[n];sq+=d*d;}
+    const float length=static_cast<float>(std::sqrt(sq));
+    if(!effectplay::Finite(length))Com_Error(ERR_DROP,"Invalid Academy effects cylinder trace length");
+    return length;
+}
 // Retail CreateEffect 0x407c40 for one primitive, late by the given lag. An
 // FxRunner (0x40b11e) plays one of its effects at once, at its origin and axis.
 static void CL_JKACgameEffectCreate(JKACgameEffectsState &state,int id,std::size_t primitive,
@@ -373,7 +408,7 @@ static void CL_JKACgameEffectCreate(JKACgameEffectsState &state,int id,std::size
     const auto &spec=state.effects[id-1]->playback[primitive];
     effectplay::Spawn spawn;
     if(!effectplay::Instantiate(spec,origin,axis,random,spawn,late))Com_Error(ERR_DROP,"Invalid Academy effects spawn result");
-    if(spawn.traceEnd){
+    if(spawn.traceEnd&&spawn.kind!=effects::Kind::Cylinder){
         const auto trace=CL_JKACgameEffectTraceEndpoint(spawn);
         // traceImpactFx (0x4093d9..0x409493) plays the impact effect where
         // the trace ends, facing its plane, hit or not.
@@ -382,6 +417,13 @@ static void CL_JKACgameEffectCreate(JKACgameEffectsState &state,int id,std::size
             if(!effectplay::Finite(normal))Com_Error(ERR_DROP,"Invalid Academy effects trace plane");
             CL_JKACgameEffectSpawn(state,spawn.impact,spawn.endpoint,effectplay::NormalAxis(normal),random,depth+1);
         }
+    }
+    if(spawn.kind==effects::Kind::Flash){
+        // FX_AddFlash 0x411223 skips a zero shader; CFlash::Init 0x4056a0
+        // attenuates both RGB ends once against the camera at creation.
+        if(!spawn.shader)return;
+        const auto view=CL_JKACgameEffectReadView(state);
+        effectplay::FlashAttenuate(spawn,view.eye,view.forward);
     }
     if(spawn.kind==effects::Kind::Sound){
         // CreateEffect's Sound case (0x40b100..0x40b111) hands S_StartSound
@@ -689,14 +731,8 @@ static void CL_JKACgameEffectDrawScheduled(bool portal) {
     if(!active)return;
     CL_JKACgameEffectAdvance(state);
     if(!re.AddRefEntityToScene||!re.AddPolyToScene)Com_Error(ERR_DROP,"Academy Fn effects renderer is unavailable");
-    effectplay::Vector eye{};
-    if(ravenEffectsHost)eye=ravenEffectsHost->eye();
-    else{
-        refdef_t view{};
-        if(render::ReadView(CL_JKACgameSpan(state.view,sizeof(fntech3_jka_mp_refdef_t)),view)!=render::Status::Ok)
-            Com_Error(ERR_DROP,"Invalid Academy effects borrowed view");
-        std::memcpy(eye.data(),view.vieworg,sizeof(view.vieworg));
-    }
+    const auto viewData=CL_JKACgameEffectReadView(state);
+    const effectplay::Vector eye=viewData.eye;
     const float nearDistance=state.nearCull?state.nearCull->value:16.0f;
     if(!effectplay::Finite(nearDistance)||nearDistance<0||nearDistance>4096)Com_Error(ERR_DROP,"Invalid Academy effects near-cull setting");
     auto random=state.random;
@@ -704,15 +740,17 @@ static void CL_JKACgameEffectDrawScheduled(bool portal) {
         if(!instance.active)continue;
         auto &spawn=instance.spawn;
         const int age=static_cast<int>(std::int64_t(state.time)-instance.startTime);
-        // An emitter without a model draws nothing (0x4038f0); a Light is
-        // never culled (0x403f90 has no cull test).
+        // An emitter without a model draws nothing (0x4038f0); a Light or Flash
+        // is never near-culled (0x403f90, 0x405540 have no near-cull test).
         if(spawn.kind==effects::Kind::Emitter)continue;
         double distance=0;for(int n=0;n<3;++n){const double delta=double(spawn.origin[n])-eye[n];distance+=delta*delta;}
-        if(spawn.kind!=effects::Kind::Line&&spawn.kind!=effects::Kind::Light&&distance<double(nearDistance)*nearDistance)continue;
+        if(spawn.kind!=effects::Kind::Line&&spawn.kind!=effects::Kind::Light&&spawn.kind!=effects::Kind::Flash&&
+            distance<double(nearDistance)*nearDistance)continue;
         state.drawWork.emplace_back();auto &draw=state.drawWork.back();draw.shader=spawn.shader;
         // A visible curved primitive updates its curves (and a particle's
         // or oriented particle's rotation), then draws (0x401a1b..0x401a36,
-        // 0x402abf..0x402add, 0x403188..0x4031a8, 0x402dc3..0x402dd7).
+        // 0x402abf..0x402add, 0x403188..0x4031a8, 0x402dc3..0x402dd7,
+        // 0x40388c..0x4038ac, 0x405540..0x405579).
         effectplay::Look look;
         if(effectplay::Curved(spawn.kind)){
             const bool turns=spawn.kind==effects::Kind::Particle||spawn.kind==effects::Kind::OrientedParticle;
@@ -730,19 +768,44 @@ static void CL_JKACgameEffectDrawScheduled(bool portal) {
             }
             std::memcpy(draw.entity.origin,spawn.origin.data(),sizeof(vec3_t));
             std::memcpy(draw.entity.shader.rgba,look.rgba.data(),4);
+        }else if(spawn.kind==effects::Kind::Flash){
+            effectplay::Vector flashOrigin;float flashRadius=0;
+            if(!effectplay::FlashSprite(viewData.eye,viewData.forward,viewData.fovX,flashOrigin,flashRadius))
+                Com_Error(ERR_DROP,"Invalid Academy effects flash placement");
+            draw.entity.reType=RT_SPRITE;draw.entity.customShader=spawn.shader;draw.entity.radius=flashRadius;
+            if(spawn.flags&effectplay::flag::DepthHack)draw.entity.renderfx|=RF_DEPTHHACK;
+            if(spawn.flags&effectplay::flag::SetShaderTime){
+                volatile float start=static_cast<float>(instance.startTime);draw.entity.shaderTime.f=start*0.001f;
+            }
+            std::memcpy(draw.entity.origin,flashOrigin.data(),sizeof(vec3_t));
+            std::memcpy(draw.entity.shader.rgba,look.rgba.data(),4);
         }else if(spawn.kind==effects::Kind::Light){
-            // CLight 0x403f50: origin, size curve as radius, RGB. Fn's dynamic
-            // light path supplies per-pixel lighting and shadows.
-            draw.light=true;draw.radius=effectplay::CurveRadius(spawn,age);draw.color=spawn.light;
-            if(!effectplay::Finite(draw.radius)||draw.radius<0)Com_Error(ERR_DROP,"Invalid Academy effects light radius");
+            // CLight 0x403f50: origin, size curve (0x4040a0) as radius, RGB
+            // curve (0x404290). Fn's dynamic light path supplies per-pixel
+            // lighting and shadows.
+            draw.light=true;
+            if(!effectplay::LightLook(spawn,state.time,instance.startTime,draw.radius,draw.color,&random)||draw.radius<0)
+                Com_Error(ERR_DROP,"Invalid Academy effects light radius");
             std::memcpy(draw.entity.origin,spawn.origin.data(),sizeof(vec3_t));
         }else if(spawn.kind==effects::Kind::OrientedParticle){
-            draw.vertices.resize(4);
-            const float radians=spawn.rotation*0.017453292519943295f;
-            const float cosine=std::cos(radians),sine=std::sin(radians);
-            constexpr float x[]{-1,1,1,-1},y[]{-1,-1,1,1};
-            for(int n=0;n<4;++n)CL_JKACgameEffectVertex(draw.vertices[n],spawn,0,
-                look.radius*(x[n]*cosine-y[n]*sine),look.radius*(x[n]*sine+y[n]*cosine),n==1||n==2?1:0,n>=2?1:0,look.rgba);
+            if(spawn.flags&(effectplay::flag::SetShaderTime|effectplay::flag::DepthHack)){
+                draw.entity.reType=RT_JKA_ORIENTED_QUAD;draw.entity.customShader=spawn.shader;
+                draw.entity.radius=look.radius;draw.entity.rotation=spawn.rotation;
+                if(spawn.flags&effectplay::flag::DepthHack)draw.entity.renderfx|=RF_DEPTHHACK;
+                if(spawn.flags&effectplay::flag::SetShaderTime){
+                    volatile float start=static_cast<float>(instance.startTime);draw.entity.shaderTime.f=start*0.001f;
+                }
+                std::memcpy(draw.entity.origin,spawn.origin.data(),sizeof(vec3_t));
+                for(int r=0;r<3;++r)std::memcpy(draw.entity.axis[r],spawn.axis[r].data(),sizeof(vec3_t));
+                std::memcpy(draw.entity.shader.rgba,look.rgba.data(),4);
+            }else{
+                draw.vertices.resize(4);
+                const float radians=spawn.rotation*0.017453292519943295f;
+                const float cosine=std::cos(radians),sine=std::sin(radians);
+                constexpr float x[]{-1,1,1,-1},y[]{-1,-1,1,1};
+                for(int n=0;n<4;++n)CL_JKACgameEffectVertex(draw.vertices[n],spawn,0,
+                    look.radius*(x[n]*cosine-y[n]*sine),look.radius*(x[n]*sine+y[n]*cosine),n==1||n==2?1:0,n>=2?1:0,look.rgba);
+            }
         }else if(spawn.kind==effects::Kind::Line||spawn.kind==effects::Kind::Tail){
             // A Line spans its endpoints; a Tail (0x402df0, retail's RT_LINE)
             // runs from its origin back along its motion by its length.
@@ -750,12 +813,24 @@ static void CL_JKACgameEffectDrawScheduled(bool portal) {
             if(spawn.kind==effects::Kind::Tail&&!effectplay::TailEnd(spawn,look.length,end)){state.drawWork.pop_back();continue;}
             const float radius=look.radius;
             if(!effectplay::Finite(radius))Com_Error(ERR_DROP,"Invalid Academy effects line width");
-            if(radius==0||!effectplay::LineSide(spawn.origin,end,eye,side)){state.drawWork.pop_back();continue;}
-            draw.vertices.resize(4);
-            for(int n=0;n<4;++n){
-                const auto &point=n<2?spawn.origin:end;
-                CL_JKACgameEffectSpan(draw.vertices[n],point,side,(n==0||n==3)?radius:-radius,
-                    n==0||n==3?0.0f:1.0f,n<2?0.0f:1.0f,look.rgba);
+            if(spawn.kind==effects::Kind::Line&&(spawn.flags&(effectplay::flag::DepthHack|effectplay::flag::SetShaderTime))){
+                if(radius==0){state.drawWork.pop_back();continue;}
+                draw.entity.reType=RT_JKA_LINE;draw.entity.customShader=spawn.shader;draw.entity.radius=radius;
+                if(spawn.flags&effectplay::flag::DepthHack)draw.entity.renderfx|=RF_DEPTHHACK;
+                if(spawn.flags&effectplay::flag::SetShaderTime){
+                    volatile float start=static_cast<float>(instance.startTime);draw.entity.shaderTime.f=start*0.001f;
+                }
+                std::memcpy(draw.entity.origin,spawn.origin.data(),sizeof(vec3_t));
+                std::memcpy(draw.entity.oldorigin,end.data(),sizeof(vec3_t));
+                std::memcpy(draw.entity.shader.rgba,look.rgba.data(),4);
+            }else{
+                if(radius==0||!effectplay::LineSide(spawn.origin,end,eye,side)){state.drawWork.pop_back();continue;}
+                draw.vertices.resize(4);
+                for(int n=0;n<4;++n){
+                    const auto &point=n<2?spawn.origin:end;
+                    CL_JKACgameEffectSpan(draw.vertices[n],point,side,(n==0||n==3)?radius:-radius,
+                        n==0||n==3?0.0f:1.0f,n<2?0.0f:1.0f,look.rgba);
+                }
             }
         }else if(spawn.kind==effects::Kind::Electricity){
             const float radius=look.radius;
@@ -788,14 +863,15 @@ static void CL_JKACgameEffectDrawScheduled(bool portal) {
             }
             if(draw.vertices.empty()){state.drawWork.pop_back();continue;}
         }else if(spawn.kind==effects::Kind::Cylinder){
+            const float cylLength=spawn.traceEnd?CL_JKACgameEffectTraceLength(spawn.origin,spawn.axis[0]):look.length;
             constexpr int segments=16;draw.vertices.resize(segments*4);
             for(int n=0;n<segments;++n){
                 const float first=n*0.39269908169872414f,last=(n+1)*0.39269908169872414f;
                 const float c0=std::cos(first),s0=std::sin(first),c1=std::cos(last),s1=std::sin(last);
-                CL_JKACgameEffectVertex(draw.vertices[n*4],spawn,0,spawn.size*c0,spawn.size*s0,float(n)/segments,0,spawn.color);
-                CL_JKACgameEffectVertex(draw.vertices[n*4+1],spawn,0,spawn.size*c1,spawn.size*s1,float(n+1)/segments,0,spawn.color);
-                CL_JKACgameEffectVertex(draw.vertices[n*4+2],spawn,spawn.length,spawn.size2*c1,spawn.size2*s1,float(n+1)/segments,1,spawn.color);
-                CL_JKACgameEffectVertex(draw.vertices[n*4+3],spawn,spawn.length,spawn.size2*c0,spawn.size2*s0,float(n)/segments,1,spawn.color);
+                CL_JKACgameEffectVertex(draw.vertices[n*4],spawn,0,look.radius*c0,look.radius*s0,float(n)/segments,0,look.rgba);
+                CL_JKACgameEffectVertex(draw.vertices[n*4+1],spawn,0,look.radius*c1,look.radius*s1,float(n+1)/segments,0,look.rgba);
+                CL_JKACgameEffectVertex(draw.vertices[n*4+2],spawn,cylLength,look.size2*c1,look.size2*s1,float(n+1)/segments,1,look.rgba);
+                CL_JKACgameEffectVertex(draw.vertices[n*4+3],spawn,cylLength,look.size2*c0,look.size2*s0,float(n)/segments,1,look.rgba);
             }
         }else Com_Error(ERR_DROP,"Invalid Academy effects owned primitive family");
     }

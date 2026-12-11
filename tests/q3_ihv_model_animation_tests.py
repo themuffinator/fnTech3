@@ -147,7 +147,7 @@ int main(){
   for(uint32_t bits:{0u,0x80000000u,1u,0x80000001u,0x3f800000u,0xbf800000u,0x7f7fffffu,0xff7fffffu,0x7f800000u,0xff800000u,0x7fc00123u,0xffc00123u})
   for(unsigned flags:{0u,0x40u,0x440u})for(float requested:{-.13f,.123f,0.0f,.5f,.99f,1.0f,2.0f}){
    memcpy(&control.value,&bits,4);const float fraction=(bits&0x7fffffffu)!=0&&(bits&0x7fffffffu)<=0x7f800000u?requested:0;
-   entity.e.q3IHV.flags=flags;entity.e.backlerp=requested;rtxRtCpuGeometry_t geometry{};
+   entity.e.q3IHV.flags=flags;entity.e.backlerp=requested;vkRtCpuGeometry_t geometry{};
    assert(vk_rt_append_md3_entity_geometry(&geometry,&entity)&&geometry.numVertices==3&&geometry.numTriangles==1);
    float move[3];const auto *axis=(flags&0x400)?backEnd.refdef.viewaxis:entity.e.axis;
    assert(Q3IHV_EntityOriginLerp(flags,entity.e.origin,entity.e.oldorigin,axis,fraction,move));
@@ -155,7 +155,7 @@ int main(){
   }
  }
  r_lerpmodels=nullptr;entity.e.q3IHV.flags=0;entity.e.backlerp=FLT_MAX;memset(model.s.vertices,0,sizeof model.s.vertices);model.s.vertices[5][0]=32767;
- rtxRtCpuGeometry_t failed{};assert(!vk_rt_append_md3_entity_geometry(&failed,&entity)&&!failed.numVertices&&!failed.numTriangles);
+ vkRtCpuGeometry_t failed{};assert(!vk_rt_append_md3_entity_geometry(&failed,&entity)&&!failed.numVertices&&!failed.numTriangles);
  entity.e.backlerp=0;s.ofsEnd=s.ofsXyzNormals+sizeof model.s.vertices-1;
  assert(!vk_rt_append_md3_entity_geometry(&failed,&entity)&&!failed.numVertices);
 }

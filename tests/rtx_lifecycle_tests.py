@@ -55,6 +55,7 @@ class RtxLifecycleTests(unittest.TestCase):
         source = VK_SOURCE.read_text(encoding="utf-8")
         release = function(source, "void vk_release_resources( void ) {")
         fixture = r'''
+#include <stdlib.h>
 #define USE_VULKAN_RT 1
 #define NUM_COMMAND_BUFFERS 3
 #define RENDER_PASS_COUNT 3
@@ -64,15 +65,18 @@ typedef struct { unsigned buf_offset[4], vbo_offset[4]; } command_t;
 static struct {
     VkDevice device; VkDescriptorPool descriptor_pool;
     int pipelines_world_base, pipelines_count, pipeline_create_count, image_chunk_size;
+    struct { unsigned soft_cap; } staging_buffer;
     struct { VkPipeline handle[RENDER_PASS_COUNT]; unsigned key; } pipelines[4];
     struct { unsigned uniform_read_offset, vertex_buffer_offset; } tess[NUM_COMMAND_BUFFERS];
     command_t *cmd;
 } vk;
+typedef struct { VkDeviceMemory allocation; unsigned used; } image_chunk_t;
 static struct {
     int num_image_chunks;
-    struct { VkDeviceMemory allocation; unsigned used; } image_chunks[3];
+    int image_chunks_capacity;
+    image_chunk_t *image_chunks;
 } vk_world;
-static unsigned calls, waits, poolResets, memoryFrees, pipelineFrees;
+static unsigned calls, waits, discards, poolResets, forgotPooled, forgotLuts, memoryFrees, pipelineFrees;
 static unsigned rtShutdowns, stagingCleans, statsResets;
 static VkResult VKAPI_PTR wait_device(VkDevice device) {
     assert(device != VK_NULL_HANDLE); ++calls; ++waits; return VK_SUCCESS;
@@ -82,6 +86,9 @@ static void vk_wait_idle(void) {
     assert(vk.device != VK_NULL_HANDLE && qvkDeviceWaitIdle != NULL);
     VK_CHECK(qvkDeviceWaitIdle(vk.device));
 }
+static void vk_discard_unfinished_frame(void) { ++calls; ++discards; }
+static void vk_forget_pooled_descriptor_sets(void) { ++calls; ++forgotPooled; }
+static void vk_forget_color_grade_luts(void) { ++calls; ++forgotLuts; }
 static void vk_rt_shutdown(void) { ++calls; ++rtShutdowns; }
 static void vk_clean_staging_buffer(void) { ++calls; ++stagingCleans; }
 static void vk_reset_transient_stats(void) { ++calls; ++statsResets; }
@@ -99,9 +106,10 @@ static VkResult qvkResetDescriptorPool(VkDevice device, VkDescriptorPool pool, V
 ''' + release + r'''
 static void configure(void) {
     memset(&vk, 0, sizeof(vk)); memset(&vk_world, 0, sizeof(vk_world));
-    calls = waits = poolResets = memoryFrees = pipelineFrees = 0;
+    calls = waits = discards = poolResets = forgotPooled = forgotLuts = memoryFrees = pipelineFrees = 0;
     rtShutdowns = stagingCleans = statsResets = 0;
     vk.device = (VkDevice)(uintptr_t)1; qvkDeviceWaitIdle = wait_device;
+    vk.staging_buffer.soft_cap = 1234;
     for (unsigned i = 0; i < NUM_COMMAND_BUFFERS; ++i) {
         vk.tess[i].uniform_read_offset = 7; vk.tess[i].vertex_buffer_offset = 9;
     }
@@ -129,16 +137,19 @@ int main(void) {
         if (resources & 1) vk.descriptor_pool = 3;
         if (resources & 2) vk.cmd = &command;
         vk_world.num_image_chunks = 2;
+        vk_world.image_chunks_capacity = 2;
+        vk_world.image_chunks = (image_chunk_t *)calloc(2, sizeof(image_chunk_t));
+        assert(vk_world.image_chunks != NULL);
         vk_world.image_chunks[0].allocation = 4; vk_world.image_chunks[1].allocation = 5;
         vk.pipelines_world_base = 1; vk.pipelines_count = 3; vk.pipeline_create_count = 4;
         vk.pipelines[0].handle[0] = 11; vk.pipelines[1].handle[0] = 12;
         vk.pipelines[1].handle[2] = 13; vk.pipelines[2].handle[1] = 14;
         vk_release_resources();
-        assert(waits == 1 && rtShutdowns == 1 && stagingCleans == 1 && statsResets == 1);
-        assert(poolResets == ((resources & 1) != 0));
-        assert(memoryFrees == 2 && pipelineFrees == 3);
+        assert(waits == 1 && discards == 1 && rtShutdowns == 1 && stagingCleans == 1 && forgotLuts == 1 && statsResets == 1);
+        assert(poolResets == ((resources & 1) != 0) && forgotPooled == ((resources & 1) != 0));
+        assert(memoryFrees == 2 && pipelineFrees == 3 && vk.staging_buffer.soft_cap == 0);
         assert(vk.pipelines_count == 1 && vk.pipeline_create_count == 1);
-        assert(vk.pipelines[0].handle[0] == 11 && vk.image_chunk_size == 2 * IMAGE_CHUNK_SIZE);
+        assert(vk.pipelines[0].handle[0] == 11 && vk.image_chunk_size == IMAGE_CHUNK_SIZE);
         check_zero(&vk_world, sizeof(vk_world)); check_zero(vk.tess, sizeof(vk.tess));
         check_zero(&vk.pipelines[1], 2 * sizeof(vk.pipelines[1]));
         if (resources & 2) check_zero(&command, sizeof(command));

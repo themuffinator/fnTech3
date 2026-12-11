@@ -135,6 +135,17 @@ int main() {
     assert(bvh.numNodes>1);
     validate(bvh,vertices,indices,0);
     RT_BvhFree(&bvh);
+    // Large RT_BvhGrow caps slack to 25% (avoiding 2x power-of-two VA bloat on 32-bit)
+    // and RT_BvhReserveExact allocates the exact count without over-allocating.
+    void *largeBuf = nullptr; uint32_t largeCap = 0;
+    assert(RT_BvhGrow(&largeBuf, &largeCap, 0, 70000u, sizeof(uint32_t)));
+    assert(largeBuf && largeCap == 70000u + (70000u >> 2));
+    assert(RT_BvhGrow(&largeBuf, &largeCap, 0, 140000u, sizeof(uint32_t)));
+    assert(largeBuf && largeCap == 140000u + (140000u >> 2));
+    RT_HostFree(largeBuf); largeBuf = nullptr; largeCap = 0;
+    assert(RT_BvhReserveExact(&largeBuf, &largeCap, 0, 100000u, sizeof(uint32_t)));
+    assert(largeBuf && largeCap == 100000u);
+    RT_HostFree(largeBuf);
     std::puts("BVH refit: translation, deformation, quality, invalid input and cleanup PASS");
 }
 '''

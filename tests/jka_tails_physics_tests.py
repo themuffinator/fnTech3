@@ -64,10 +64,9 @@ int main(){
  for(const Case &item:std::initializer_list<Case>{
   {"Particle\n{\nshader gfx/own/p\nflags ghoul2Collision\n}\n","effects flags are not served yet"},
   {"Particle\n{\nshader gfx/own/p\nflags relative\n}\n","effects flags are not served yet"},
-  {"OrientedParticle\n{\nshader gfx/own/p\nflags setShaderTime\n}\n","effects flags are not served yet"},
-  {"OrientedParticle\n{\nshader gfx/own/p\nflags depthHack\n}\n","effects flags are not served yet"},
+  {"OrientedParticle\n{\nshader gfx/own/p\nflags localizedFlash\n}\n","effects flags are not served yet"},
   {"Tail\n{\nshader gfx/own/t\nflags depthHack\n}\n","effects flags are not served yet"},
-  {"Line\n{\nshader gfx/own/l\nflags depthHack\n}\n","effects flags are not served yet"},
+  {"Line\n{\nshader gfx/own/l\nflags localizedFlash\n}\n","effects flags are not served yet"},
   {"Particle\n{\nshader gfx/own/p\nspawnflags randRotAroundFwd\n}\n","effects spawn controls are not served yet"},
   {"Particle\n{\nshader gfx/own/p\nmin -1 -1 -1\n}\n","effects field is outside the served playback subset"},
   {"Tail\n{\nshader gfx/own/t\nsize2\n{\nflags linear\n}\n}\n","effects curve controls are not served yet"},
