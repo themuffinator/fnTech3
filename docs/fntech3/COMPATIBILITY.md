@@ -4142,9 +4142,13 @@ closing the 2026-10-02 rollback gap) and attached entities inherit their
 parent's cluster count; `global/localization*.txt` (`LV_ConvertString`, 500
 retail entries, `dontlocalize` on menus) is loaded (`tests/mohaa_localization_tests.py`);
 additive `STAT_ADDFADE` screen flashes use the internal `<aliceAdditiveWhite>`
-shader registered once per renderer start; and `R_MOHAAEntityInView` enforces
-`MOHAA_RF_SHADOW_PLANE`/`MOHAA_RF_WRAP_FRAMES` in both GLx and Vulkan
-(`tests/mohaa_compat_gaps_tests.py`). No gate closes.
+shader registered once per renderer start; and `R_MOHAAEntityInView` enforces `MOHAA_RF_SHADOW_PLANE`/`MOHAA_RF_WRAP_FRAMES`
+in both GLx and Vulkan (`tests/mohaa_compat_gaps_tests.py`); and GLx's
+`FinishShader` preserves `TESS_ST1` on `nextBundle` multitexture stages so
+static-VBO world surfaces (such as `DM/mohdm1`'s wood floors, walls, ceilings,
+and stone streets) allocate and bind lightmap UVs instead of rendering solid
+black (`tests/glx_nextbundle_vbo_tests.py`, verified against Vulkan across
+three matched `DM/mohdm1` views). No gate closes.
 
 Medal of Honor: Allied Assault is the tenth title and the fifteenth profile,
 `mohaa`, over one `main/` installation. It runs 2015's engine, a descendant of
