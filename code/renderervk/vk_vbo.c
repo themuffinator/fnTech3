@@ -84,7 +84,6 @@ typedef struct vbo_record_packet_s {
 } vbo_record_packet_t;
 
 typedef struct vbo_s {
-	byte *vbo_buffer;
 	int vbo_offset;
 	int vbo_size;
 
@@ -385,36 +384,38 @@ static void VBO_AddGeometry( vbo_t *vbo, vbo_item_t *vi, shaderCommands_t *input
 
 	offs = input->shader->iboOffset + input->shader->curIndexes * sizeof( input->indexes[0] );
 	size = input->numIndexes * sizeof( input->indexes[ 0 ] );
-	if ( offs + size > vbo->vbo_size ) {
+	if ( offs + size > (uint32_t)vbo->vbo_size ) {
 		ri.Error( ERR_DROP, "Index0 overflow" );
 	}
-	memcpy( vbo->vbo_buffer + offs, input->indexes, size );
+	vk_upload_vbo_data( (int)offs, input->indexes, (int)size );
 
-	// fill soft buffer too
-	if ( vbo->ibo_offset + size > vbo->ibo_size ) {
+	// fill soft buffer too when host copy is active
+	if ( (uint32_t)vbo->ibo_offset + size > (uint32_t)vbo->ibo_size ) {
 		ri.Error( ERR_DROP, "Index1 overflow" );
 	}
-	memcpy( vbo->ibo_buffer + vbo->ibo_offset, input->indexes, size );
+	if ( vbo->ibo_buffer ) {
+		memcpy( vbo->ibo_buffer + vbo->ibo_offset, input->indexes, size );
+	}
 	vbo->ibo_offset += size;
 	//Com_Printf( "i offs=%i size=%i\n", offs, size );
 
 	// vertexes
 	offs = input->shader->vboOffset + input->shader->curVertexes * sizeof( input->xyz[0] );
 	size = input->numVertexes * sizeof( input->xyz[ 0 ] );
-	if ( offs + size > vbo->vbo_size ) {
+	if ( offs + size > (uint32_t)vbo->vbo_size ) {
 		ri.Error( ERR_DROP, "Vertex overflow" );
 	}
 	//Com_Printf( "v offs=%i size=%i\n", offs, size );
-	memcpy( vbo->vbo_buffer + offs, input->xyz, size );
+	vk_upload_vbo_data( (int)offs, input->xyz, (int)size );
 
 	// normals
 	offs = input->shader->normalOffset + input->shader->curVertexes * sizeof( input->normal[0] );
 	size = input->numVertexes * sizeof( input->normal[ 0 ] );
-	if ( offs + size > vbo->vbo_size ) {
+	if ( offs + size > (uint32_t)vbo->vbo_size ) {
 		ri.Error( ERR_DROP, "Normals overflow" );
 	}
 	//Com_Printf( "v offs=%i size=%i\n", offs, size );
-	memcpy( vbo->vbo_buffer + offs, input->normal, size );
+	vk_upload_vbo_data( (int)offs, input->normal, (int)size );
 
 	vi->num_indexes += input->numIndexes;
 	vi->num_vertexes += input->numVertexes;
@@ -425,8 +426,9 @@ static void VBO_AddStageColors( vbo_t *vbo, const int stage, const shaderCommand
 {
 	const int offs = input->xstages[ stage ]->rgb_offset[ bundle ] + input->shader->curVertexes * sizeof( color4ub_t );
 	const int size = input->numVertexes * sizeof( color4ub_t );
+	(void)vbo;
 
-	memcpy( vbo->vbo_buffer + offs, input->svars.colors[bundle], size );
+	vk_upload_vbo_data( offs, input->svars.colors[bundle], size );
 }
 
 
@@ -434,8 +436,9 @@ static void VBO_AddStageTxCoords( vbo_t *vbo, const int stage, const shaderComma
 {
 	const int offs = input->xstages[ stage ]->tex_offset[ bundle ] + input->shader->curVertexes * sizeof( vec2_t );
 	const int size = input->numVertexes * sizeof( vec2_t );
+	(void)vbo;
 
-	memcpy( vbo->vbo_buffer + offs, input->svars.texcoordPtr[ bundle ], size );
+	vk_upload_vbo_data( offs, input->svars.texcoordPtr[ bundle ], size );
 }
 
 
@@ -599,6 +602,51 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 	ibo_size = numStaticIndexes * sizeof( tess.indexes[0] );
 	ibo_size = PAD( ibo_size, 32 );
 
+	ri.Printf( PRINT_ALL, "...found %i VBO surfaces (%i vertexes, %i indexes)\n",
+		numStaticSurfaces, numStaticVertexes, numStaticIndexes );
+
+	//Com_Printf( S_COLOR_CYAN "VBO size: %i\n", vbo_size );
+	//Com_Printf( S_COLOR_CYAN "IBO size: %i\n", ibo_size );
+
+	// Allocate GPU static VBO up front so surfaces stream straight through
+	// vk.staging_buffer with zero hunk spike. The host-side soft index copy is
+	// optional: skip it when large on 32-bit or if host allocation fails, and
+	// draw all runs directly from the device-local static index buffer.
+	vbo_size += ibo_size;
+	if ( sizeof( void * ) > 4 || ibo_size <= 16 * 1024 * 1024 ) {
+		vbo->ibo_buffer = (byte *)malloc( (size_t)ibo_size );
+	}
+	if ( !vk_begin_vbo( vbo_size ) ) {
+		ri.Printf( PRINT_WARNING, "WARNING: Vulkan static world VBO allocation failed; falling back to dynamic geometry\n" );
+		for ( i = 0, sf = surf; i < surfCount; i++, sf++ ) {
+			face = (srfSurfaceFace_t *) sf->data;
+			if ( face->surfaceType == SF_FACE ) {
+				face->vboItemIndex = 0;
+				continue;
+			}
+			tris = (srfTriangles_t *) sf->data;
+			if ( tris->surfaceType == SF_TRIANGLES ) {
+				tris->vboItemIndex = 0;
+				continue;
+			}
+#ifdef USE_VBO_GRID
+			grid = (srfGridMesh_t *) sf->data;
+			if ( grid->surfaceType == SF_GRID ) {
+				grid->vboItemIndex = 0;
+				continue;
+			}
+#endif
+		}
+		vk_release_vbo();
+		VBO_Cleanup();
+		return;
+	}
+
+	vbo->vbo_offset = 0;
+	vbo->vbo_size = vbo_size;
+	vbo->ibo_offset = 0;
+	vbo->ibo_size = ibo_size;
+
 	// 0 item is unused
 	vbo->items = ri.Hunk_Alloc( ( numStaticSurfaces + 1 ) * sizeof( vbo_item_t ), h_low );
 	vbo->items_count = numStaticSurfaces;
@@ -607,28 +655,17 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 	vbo->items_queue = ri.Hunk_Alloc( ( numStaticSurfaces + 1 ) * sizeof( int ), h_low );
 	vbo->items_queue_count = 0;
 
-	ri.Printf( PRINT_ALL, "...found %i VBO surfaces (%i vertexes, %i indexes)\n",
-		numStaticSurfaces, numStaticVertexes, numStaticIndexes );
-
-	//Com_Printf( S_COLOR_CYAN "VBO size: %i\n", vbo_size );
-	//Com_Printf( S_COLOR_CYAN "IBO size: %i\n", ibo_size );
-
-	// vertex buffer
-	vbo_size += ibo_size;
-	vbo->vbo_buffer = ri.Hunk_AllocateTempMemory( vbo_size );
-	vbo->vbo_offset = 0;
-	vbo->vbo_size = vbo_size;
-
-	// index buffer
-	vbo->ibo_buffer = ri.Hunk_Alloc( ibo_size, h_low );
-	vbo->ibo_offset = 0;
-	vbo->ibo_size = ibo_size;
-
 	// ibo runs buffer
-	vbo->ibo_items = ri.Hunk_Alloc( ( (numStaticIndexes / MIN_IBO_RUN) + 1 ) * sizeof( ibo_item_t ), h_low );
-	vbo->ibo_items_count = 0;
-	vbo->record_packet_capacity = ( numStaticIndexes / MIN_IBO_RUN ) + 2;
-	vbo->record_packets = ri.Hunk_Alloc( vbo->record_packet_capacity * sizeof( vbo_record_packet_t ), h_low );
+	{
+		int iboItemsCap = ( numStaticIndexes / MIN_IBO_RUN ) + 1;
+		if ( !vbo->ibo_buffer && iboItemsCap < numStaticSurfaces + 1 ) {
+			iboItemsCap = numStaticSurfaces + 1;
+		}
+		vbo->ibo_items = ri.Hunk_Alloc( iboItemsCap * sizeof( ibo_item_t ), h_low );
+		vbo->ibo_items_count = 0;
+		vbo->record_packet_capacity = iboItemsCap + 1;
+		vbo->record_packets = ri.Hunk_Alloc( vbo->record_packet_capacity * sizeof( vbo_record_packet_t ), h_low );
+	}
 	vbo->record_packet_count = 0;
 	Com_Memset( &vbo->record_stats, 0, sizeof( vbo->record_stats ) );
 
@@ -713,40 +750,7 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 
 	ri.Hunk_FreeTempMemory( surfList );
 
-//__fail:
-	if ( !vk_alloc_vbo( vbo->vbo_buffer, vbo->vbo_size ) ) {
-		ri.Printf( PRINT_WARNING, "WARNING: Vulkan static world VBO allocation failed; falling back to dynamic geometry\n" );
-		for ( i = 0, sf = surf; i < surfCount; i++, sf++ ) {
-			face = (srfSurfaceFace_t *) sf->data;
-			if ( face->surfaceType == SF_FACE ) {
-				face->vboItemIndex = 0;
-				continue;
-			}
-			tris = (srfTriangles_t *) sf->data;
-			if ( tris->surfaceType == SF_TRIANGLES ) {
-				tris->vboItemIndex = 0;
-				continue;
-			}
-#ifdef USE_VBO_GRID
-			grid = (srfGridMesh_t *) sf->data;
-			if ( grid->surfaceType == SF_GRID ) {
-				grid->vboItemIndex = 0;
-				continue;
-			}
-#endif
-		}
-		ri.Hunk_FreeTempMemory( vbo->vbo_buffer );
-		vbo->vbo_buffer = NULL;
-		VBO_Cleanup();
-		return;
-	}
-
-	// release host memory
-	ri.Hunk_FreeTempMemory( vbo->vbo_buffer );
-	vbo->vbo_buffer = NULL;
-
-	// release GPU resources
-	//VBO_Cleanup();
+	vk_end_vbo();
 }
 
 
@@ -754,6 +758,9 @@ void VBO_Cleanup( void )
 {
 	int i;
 
+	if ( world_vbo.ibo_buffer ) {
+		free( world_vbo.ibo_buffer );
+	}
 	memset( &world_vbo, 0, sizeof( world_vbo ) );
 
 	for ( i = 0; i < tr.numShaders; i++ )
@@ -1070,7 +1077,7 @@ void VBO_PrepareQueues( void )
 	while ( i < vbo->items_queue_count )
 	{
 		item_run = run_length( a, i, vbo->items_queue_count, &index_run );
-		if ( index_run < MIN_IBO_RUN )
+		if ( vbo->ibo_buffer && index_run < MIN_IBO_RUN )
 		{
 			for ( n = 0; n < item_run; n++ )
 				VBO_AddItemDataToSoftBuffer( a[ i + n ] );

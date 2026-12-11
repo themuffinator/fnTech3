@@ -173,11 +173,16 @@ class AliceRendererParityTests(unittest.TestCase):
         public = (ROOT / 'code/renderercommon/tr_public.h').read_text(encoding='latin-1')
         imports = public[public.index('typedef struct refimport_s {'):public.index('} refimport_t;')]
         # appended after every earlier entry, so a shorter table is a prefix;
-        # only Medal of Honor's table, appended since, follows it
+        # Medal of Honor's table and large-BSP stream imports follow it
         stage = 'void\t(*AliceLoadingStage)( int stage );'
         after = [line.strip() for line in imports[imports.index(stage) + len(stage):].splitlines()
                  if line.strip() and not line.strip().startswith('//')]
-        self.assertEqual(after, ['const struct mohaaRenderImport_s *MOHAARender;'])
+        self.assertEqual(after, [
+            'const struct mohaaRenderImport_s *MOHAARender;',
+            'void\t*(*FS_OpenLargeFileStream)( const char *qpath, int minBytes, int *outSize, unsigned int *outBlockChecksum );',
+            'qboolean (*FS_ReadTempStreamAt)( void *stream, int offset, void *dst, int length );',
+            'void\t(*FS_CloseTempStream)( void *stream );',
+        ])
         client = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='latin-1')
         self.assertIn('rimp.AliceLoadingStage = Com_AliceLoadingStage;', client)
         for renderer in ('renderer',) + VULKAN:

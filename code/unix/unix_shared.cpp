@@ -352,6 +352,16 @@ FILE *Sys_FOpen( const char *ospath, const char *mode )
 	return fopen( ospath, mode );
 }
 
+/*
+=================
+Sys_OpenTempFile
+=================
+*/
+FILE *Sys_OpenTempFile( void )
+{
+	return tmpfile();
+}
+
 int Sys_Remove( const char *ospath ) {
 	return remove( ospath );
 }

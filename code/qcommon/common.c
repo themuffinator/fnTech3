@@ -2542,6 +2542,16 @@ static void Com_InitHunkMemory( void ) {
 
 /*
 ====================
+Hunk_IsInitialized
+====================
+*/
+qboolean Hunk_IsInitialized( void ) {
+	return s_hunkData != NULL ? qtrue : qfalse;
+}
+
+
+/*
+====================
 Hunk_MemoryRemaining
 ====================
 */
@@ -2578,6 +2588,7 @@ The client calls this before starting a vid_restart or snd_restart
 void Hunk_ClearToMark( void ) {
 	hunk_low.permanent = hunk_low.temp = hunk_low.mark;
 	hunk_high.permanent = hunk_high.temp = hunk_high.mark;
+	FS_FreeHeapFileBuffers();
 }
 
 
@@ -2626,6 +2637,8 @@ static void Hunk_ClearInternal( qboolean preserveGame ) {
 
 	hunk_permanent = &hunk_low;
 	hunk_temp = &hunk_high;
+
+	FS_FreeHeapFileBuffers();
 
 	Com_Printf( "Hunk_Clear: reset the hunk ok\n" );
 	VM_ClearExcept( preserveGame ? VM_GAME : VM_COUNT );

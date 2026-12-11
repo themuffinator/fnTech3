@@ -6409,6 +6409,9 @@ static void CL_InitRef( void ) {
 	rimp.AliceLoadingStage = Com_AliceLoadingStage;
 	// Medal of Honor's renderer asks the engine to pose and skin its models.
 	rimp.MOHAARender = MOHAA_RenderImport();
+	rimp.FS_OpenLargeFileStream = FS_OpenLargeFileStream;
+	rimp.FS_ReadTempStreamAt = FS_ReadTempStreamAt;
+	rimp.FS_CloseTempStream = FS_CloseTempStream;
 	ret = GetRefAPI( REF_API_VERSION, &rimp );
 
 	Com_Printf( "-------------------------------\n");

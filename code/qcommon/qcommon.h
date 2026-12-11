@@ -1040,6 +1040,13 @@ void	FS_ForceFlush( fileHandle_t f );
 
 void	FS_FreeFile( void *buffer );
 // frees the memory returned by FS_ReadFile
+void	FS_FreeHeapFileBuffers( void );
+// releases any heap-backed FS_ReadFile buffers abandoned across hunk clears or shutdown
+
+#define FS_LARGE_FILE_STREAM_THRESHOLD ( 64 * 1024 * 1024 )
+void	*FS_OpenLargeFileStream( const char *qpath, int minBytes, int *outSize, unsigned int *outBlockChecksum );
+qboolean FS_ReadTempStreamAt( void *stream, int offset, void *dst, int length );
+void	FS_CloseTempStream( void *stream );
 
 void	FS_WriteFile( const char *qpath, const void *buffer, int size );
 // writes a complete file, creating any subdirectories needed
@@ -1228,7 +1235,18 @@ int			Com_EventLoop( void );
 int			Com_Milliseconds( void );	// will be journaled properly
 
 // MD4 functions
+typedef struct comBlockChecksumStream_s {
+	uint32_t	A, B, C, D;
+	uint32_t	totalN;
+	byte		tail[64];
+	int			tailLen;
+	qboolean	hadInput;
+} comBlockChecksumStream_t;
+
 unsigned	Com_BlockChecksum( const void *buffer, int length );
+void		Com_BlockChecksumBegin( comBlockChecksumStream_t *ctx );
+void		Com_BlockChecksumUpdate( comBlockChecksumStream_t *ctx, const void *buffer, int length );
+unsigned	Com_BlockChecksumEnd( comBlockChecksumStream_t *ctx );
 
 // MD5 functions
 
@@ -1394,6 +1412,7 @@ qboolean Hunk_CheckMark( void );
 void Hunk_ClearTempMemory( void );
 void *Hunk_AllocateTempMemory( int size );
 void Hunk_FreeTempMemory( void *buf );
+qboolean Hunk_IsInitialized( void );
 int	Hunk_MemoryRemaining( void );
 void Hunk_Log( void);
 
@@ -1703,6 +1722,7 @@ void		Sys_ShowIP(void);
 
 qboolean	Sys_Mkdir( const char *path );
 FILE	*Sys_FOpen( const char *ospath, const char *mode );
+FILE	*Sys_OpenTempFile( void );
 int		Sys_Remove( const char *ospath );
 int		Sys_RemoveDirectory( const char *ospath );
 qboolean	Sys_IsDirectory( const char *ospath );

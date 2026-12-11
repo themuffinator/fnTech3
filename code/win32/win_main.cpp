@@ -41,6 +41,7 @@ extern "C" {
 #include <sys/stat.h>
 #include <errno.h>
 #include <direct.h>
+#include <fcntl.h>
 #include <io.h>
 #include <malloc.h>
 #if defined(_MSC_VER) && defined(_DEBUG)
@@ -320,6 +321,50 @@ FILE *Sys_FOpen( const char *ospath, const char *mode )
 	wchar_t wideMode[32];
 	if ( !path || !fntech3::win::ToWide( mode, wideMode ) ) return NULL;
 	return _wfopen( path.c_str(), wideMode );
+}
+
+/*
+==============
+Sys_OpenTempFile
+
+Opens an auto-deleting binary read/write temporary file backed by the OS file
+cache so large BSP streams stay outside the 32-bit process address space.
+==============
+*/
+FILE *Sys_OpenTempFile( void )
+{
+	wchar_t tempDir[MAX_PATH + 1];
+	wchar_t tempPath[MAX_PATH + 1];
+	const DWORD dirLen = GetTempPathW( (DWORD)ARRAY_LEN( tempDir ), tempDir );
+	if ( dirLen == 0 || dirLen >= (DWORD)ARRAY_LEN( tempDir ) ) {
+		return NULL;
+	}
+	if ( GetTempFileNameW( tempDir, L"fnt", 0, tempPath ) == 0 ) {
+		return NULL;
+	}
+	HANDLE handle = CreateFileW(
+		tempPath,
+		GENERIC_READ | GENERIC_WRITE,
+		0,
+		NULL,
+		CREATE_ALWAYS,
+		FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+		NULL );
+	if ( handle == INVALID_HANDLE_VALUE ) {
+		DeleteFileW( tempPath );
+		return NULL;
+	}
+	const int fd = _open_osfhandle( reinterpret_cast<intptr_t>( handle ), _O_RDWR | _O_BINARY );
+	if ( fd == -1 ) {
+		CloseHandle( handle );
+		return NULL;
+	}
+	FILE *stream = _fdopen( fd, "w+b" );
+	if ( !stream ) {
+		_close( fd );
+		return NULL;
+	}
+	return stream;
 }
 
 int Sys_Remove( const char *ospath ) {

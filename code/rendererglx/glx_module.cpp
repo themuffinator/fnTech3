@@ -3190,6 +3190,10 @@ public:
 	void RecordStaticWorldPacket( const char *shaderName, int sort,
 		int surfaces, int vertexes, int indexes, int firstItem, int itemCount, int vertexOffset, int vertexBytes,
 		int indexOffset, int indexBytes, int shaderStagePasses, int flags );
+	void BeginStaticWorldArena( int vertexBytes, int indexBytes );
+	void UploadStaticWorldArenaVertexRange( int offset, const void *vertexData, int size );
+	void UploadStaticWorldArenaIndexRange( int offset, const void *indexData, int size );
+	void FinishStaticWorldArena( const void *indexData, int indexBytes );
 	void UploadStaticWorldArena( const void *vertexData, int vertexBytes, const void *indexData, int indexBytes );
 	GLuint StaticWorldArenaVertexBuffer();
 	GLuint StaticWorldArenaIndexBuffer();
@@ -5623,6 +5627,30 @@ void RendererModule::RecordStaticWorldPacket( const char *shaderName, int sort,
 	GLX_Executor_ConsumeWorldPacket( &executor_, packet );
 }
 
+void RendererModule::BeginStaticWorldArena( int vertexBytes, int indexBytes )
+{
+	GLX_StaticWorld_BeginArena( &staticWorld_, vertexBytes, indexBytes );
+}
+
+void RendererModule::UploadStaticWorldArenaVertexRange( int offset, const void *vertexData, int size )
+{
+	GLX_StaticWorld_UploadArenaVertexRange( &staticWorld_, offset, vertexData, size );
+}
+
+void RendererModule::UploadStaticWorldArenaIndexRange( int offset, const void *indexData, int size )
+{
+	GLX_StaticWorld_UploadArenaIndexRange( &staticWorld_, offset, indexData, size );
+}
+
+void RendererModule::FinishStaticWorldArena( const void *indexData, int indexBytes )
+{
+	GLX_StaticWorld_FinishArena( &staticWorld_, indexData, indexBytes );
+	GLX_StaticWorld_UploadIndirectCommands( &staticWorld_, caps_.features.drawIndirect );
+	GLX_Debug_LabelObject( debug_, GL_BUFFER, staticWorld_.arenaVertexBuffer, "GLx static world vertex arena" );
+	GLX_Debug_LabelObject( debug_, GL_BUFFER, staticWorld_.arenaIndexBuffer, "GLx static world index arena" );
+	GLX_Debug_LabelObject( debug_, GL_BUFFER, staticWorld_.indirectCommandBuffer, "GLx static world indirect commands" );
+}
+
 void RendererModule::UploadStaticWorldArena( const void *vertexData, int vertexBytes, const void *indexData, int indexBytes )
 {
 	GLX_StaticWorld_UploadArena( &staticWorld_, vertexData, vertexBytes, indexData, indexBytes );
@@ -6666,6 +6694,26 @@ extern "C" void GLX_Renderer_RecordStaticWorldPacket( const char *shaderName, in
 {
 	glx::g_module.RecordStaticWorldPacket( shaderName, sort, surfaces, vertexes, indexes,
 		firstItem, itemCount, vertexOffset, vertexBytes, indexOffset, indexBytes, shaderStagePasses, flags );
+}
+
+extern "C" void GLX_Renderer_BeginStaticWorldArena( int vertexBytes, int indexBytes )
+{
+	glx::g_module.BeginStaticWorldArena( vertexBytes, indexBytes );
+}
+
+extern "C" void GLX_Renderer_UploadStaticWorldArenaVertexRange( int offset, const void *vertexData, int size )
+{
+	glx::g_module.UploadStaticWorldArenaVertexRange( offset, vertexData, size );
+}
+
+extern "C" void GLX_Renderer_UploadStaticWorldArenaIndexRange( int offset, const void *indexData, int size )
+{
+	glx::g_module.UploadStaticWorldArenaIndexRange( offset, indexData, size );
+}
+
+extern "C" void GLX_Renderer_FinishStaticWorldArena( const void *indexData, int indexBytes )
+{
+	glx::g_module.FinishStaticWorldArena( indexData, indexBytes );
 }
 
 extern "C" void GLX_Renderer_UploadStaticWorldArena( const void *vertexData, int vertexBytes,

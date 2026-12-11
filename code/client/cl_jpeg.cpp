@@ -81,7 +81,19 @@ static void CL_JPGOutputMessage(j_common_ptr cinfo)
 }
 
 
-static fntech3::DecodedImageCache cl_jpegCache(192u * 1024u * 1024u);
+#if defined(_WIN64) || defined(__LP64__) || (defined(UINTPTR_MAX) && UINTPTR_MAX > 0xffffffffu)
+static constexpr std::size_t CL_JPEG_CACHE_DEFAULT_MEGS = 192u;
+#define CL_JPEG_CACHE_DEFAULT_STR "192"
+#define CL_JPEG_CACHE_MAX_STR "256"
+#else
+static constexpr std::size_t CL_JPEG_CACHE_DEFAULT_MEGS = 32u;
+#define CL_JPEG_CACHE_DEFAULT_STR "32"
+#define CL_JPEG_CACHE_MAX_STR "64"
+#endif
+
+static constexpr unsigned int CL_JPEG_MAX_DECODE_DIM = 2048u;
+
+static fntech3::DecodedImageCache cl_jpegCache(CL_JPEG_CACHE_DEFAULT_MEGS * 1024u * 1024u);
 
 static void CL_JpegCacheInfo_f(void) {
 	Com_Printf("JPEG cache: %.1f MiB, %u hits, %u misses\n",
@@ -122,8 +134,8 @@ void CL_LoadJPG( const char *filename, unsigned char **pic, int *width, int *hei
 	byte  *buf;
 	static cvar_t *cacheMegs;
 	if (!cacheMegs) {
-		cacheMegs = Cvar_Get("cl_jpegCacheMegs", "192", CVAR_ARCHIVE);
-		Cvar_CheckRange(cacheMegs, "0", "256", CV_INTEGER);
+		cacheMegs = Cvar_Get("cl_jpegCacheMegs", CL_JPEG_CACHE_DEFAULT_STR, CVAR_ARCHIVE);
+		Cvar_CheckRange(cacheMegs, "0", CL_JPEG_CACHE_MAX_STR, CV_INTEGER);
 		Cvar_SetDescription(cacheMegs, "Memory limit for decoded JPEG reuse between maps. 0 disables the cache.");
 		Cmd_AddCommand("jpegcacheinfo", CL_JpegCacheInfo_f);
 	}
@@ -200,6 +212,25 @@ void CL_LoadJPG( const char *filename, unsigned char **pic, int *width, int *hei
    */
 
   /* Step 4: set parameters for decompression */
+
+  /*
+   * Both renderers clamp uploaded textures to MAX_TEXTURE_SIZE (2048).
+   * Use libjpeg's native DCT downscaling when a source image exceeds that bound
+   * so oversized textures (e.g. 8192x8192 = 256 MiB RGBA) decode directly to
+   * upload size instead of pinning a giant multi-segment zone block in VA.
+   */
+  {
+    const unsigned int maxDim = cinfo.image_width > cinfo.image_height
+      ? cinfo.image_width : cinfo.image_height;
+    unsigned int denom = 1;
+    while ( denom < 8u && ( ( maxDim + denom - 1u ) / denom ) > CL_JPEG_MAX_DECODE_DIM ) {
+      denom <<= 1;
+    }
+    if ( denom > 1u ) {
+      cinfo.scale_num = 1;
+      cinfo.scale_denom = denom;
+    }
+  }
 
   /*
    * Make sure it always converts images to RGB color space. This will

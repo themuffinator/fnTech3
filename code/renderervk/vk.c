@@ -2587,8 +2587,27 @@ static void vk_create_render_passes( void )
 }
 
 
+static VkDeviceSize vk_target_image_chunk_size( int existingChunks ) {
+	VkDeviceSize target = vk.image_chunk_size ? (VkDeviceSize)vk.image_chunk_size : (VkDeviceSize)IMAGE_CHUNK_SIZE;
+
+	if ( existingChunks >= 4 && vk.dedicated_memory_size >= (VkDeviceSize)4096 * 1024 * 1024 ) {
+		if ( target < (VkDeviceSize)IMAGE_CHUNK_SIZE * 4 ) {
+			target = (VkDeviceSize)IMAGE_CHUNK_SIZE * 4;
+		}
+	} else if ( existingChunks >= 2 && ( vk.dedicated_memory_size == 0 ||
+		vk.dedicated_memory_size >= (VkDeviceSize)1024 * 1024 * 1024 ) ) {
+		if ( target < (VkDeviceSize)IMAGE_CHUNK_SIZE * 2 ) {
+			target = (VkDeviceSize)IMAGE_CHUNK_SIZE * 2;
+		}
+	}
+
+	return target;
+}
+
+
 static void allocate_and_bind_image_memory(VkImage image) {
 	VkMemoryRequirements memory_requirements;
+	VkDeviceSize target_chunk_size;
 	VkDeviceSize chunk_size;
 	VkDeviceSize min_chunk_size;
 	VkDeviceSize alignment;
@@ -2633,10 +2652,27 @@ static void allocate_and_bind_image_memory(VkImage image) {
 		if (vk_world.num_image_chunks >= MAX_IMAGE_CHUNKS) {
 			ri.Error(ERR_FATAL, "Vulkan: image chunk limit has been reached" );
 		}
+		if ( vk_world.num_image_chunks >= vk_world.image_chunks_capacity ) {
+			int newCapacity = vk_world.image_chunks_capacity ? vk_world.image_chunks_capacity * 2 : 64;
+			ImageChunk *grown;
+
+			if ( newCapacity > MAX_IMAGE_CHUNKS ) {
+				newCapacity = MAX_IMAGE_CHUNKS;
+			}
+			grown = (ImageChunk *)realloc( vk_world.image_chunks, (size_t)newCapacity * sizeof( *grown ) );
+			if ( !grown ) {
+				ri.Error( ERR_FATAL, "Vulkan: failed to grow world image chunk table to %i entries", newCapacity );
+			}
+			Com_Memset( grown + vk_world.image_chunks_capacity, 0,
+				(size_t)( newCapacity - vk_world.image_chunks_capacity ) * sizeof( *grown ) );
+			vk_world.image_chunks = grown;
+			vk_world.image_chunks_capacity = newCapacity;
+		}
 
 		chunk = &vk_world.image_chunks[vk_world.num_image_chunks];
 		min_chunk_size = PAD( memory_requirements.size, alignment );
-		chunk_size = MAX( (VkDeviceSize)vk.image_chunk_size, min_chunk_size );
+		target_chunk_size = vk_target_image_chunk_size( vk_world.num_image_chunks );
+		chunk_size = MAX( target_chunk_size, min_chunk_size );
 		chunk->used = memory_requirements.size;
 		offset = 0;
 
@@ -2658,7 +2694,7 @@ static void allocate_and_bind_image_memory(VkImage image) {
 		}
 
 		if ( !allocated && vk_is_oom_result( res ) ) {
-			chunk_size = MAX( (VkDeviceSize)vk.image_chunk_size / 2, min_chunk_size );
+			chunk_size = MAX( target_chunk_size / 2, min_chunk_size );
 			while ( chunk_size >= min_chunk_size ) {
 				if ( vk_try_allocate_memory_with_properties( &chunk->allocation, chunk_size,
 					memory_requirements.memoryTypeBits, 0,
@@ -2691,7 +2727,7 @@ static void allocate_and_bind_image_memory(VkImage image) {
 				"Vulkan: world image chunk %i fell back to non-device-local memory (%llu KiB)\n",
 				vk_world.num_image_chunks,
 				(unsigned long long)( ( chunk->allocation.size + 1023 ) / 1024 ) );
-		} else if ( chunk->allocation.size < (VkDeviceSize)vk.image_chunk_size ) {
+		} else if ( chunk->allocation.size < target_chunk_size ) {
 			ri.Printf( PRINT_WARNING,
 				"Vulkan: world image chunk %i stepped down to %llu KiB\n",
 				vk_world.num_image_chunks,
@@ -5925,8 +5961,35 @@ static void vk_create_storage_buffer( uint32_t size )
 
 
 #ifdef USE_VBO
+#define VK_VBO_UPLOAD_MAX_COPIES 2048
+static VkDeviceSize vk_vbo_upload_staging_used;
+static VkBufferCopy vk_vbo_upload_copies[VK_VBO_UPLOAD_MAX_COPIES];
+static uint32_t vk_vbo_upload_copy_count;
+
+static void vk_flush_vbo_uploads( void )
+{
+	VkCommandBuffer command_buffer;
+
+	if ( vk_vbo_upload_copy_count == 0 || vk.vbo.vertex_buffer == VK_NULL_HANDLE ) {
+		vk_vbo_upload_staging_used = 0;
+		vk_vbo_upload_copy_count = 0;
+		return;
+	}
+
+	command_buffer = begin_command_buffer();
+	qvkCmdCopyBuffer( command_buffer, vk.staging_buffer.handle, vk.vbo.vertex_buffer,
+		vk_vbo_upload_copy_count, vk_vbo_upload_copies );
+	end_command_buffer( command_buffer, __func__ );
+
+	vk_vbo_upload_staging_used = 0;
+	vk_vbo_upload_copy_count = 0;
+}
+
 void vk_release_vbo( void )
 {
+	vk_vbo_upload_staging_used = 0;
+	vk_vbo_upload_copy_count = 0;
+
 	if ( vk.vbo.vertex_buffer )
 		qvkDestroyBuffer( vk.device, vk.vbo.vertex_buffer, NULL );
 	vk.vbo.vertex_buffer = VK_NULL_HANDLE;
@@ -5935,22 +5998,19 @@ void vk_release_vbo( void )
 }
 
 
-qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )
+qboolean vk_begin_vbo( int vbo_size )
 {
 	VkMemoryRequirements vb_mem_reqs;
 	VkBufferCreateInfo desc;
 	VkDeviceSize vertex_buffer_offset;
 	VkDeviceSize allocationSize;
 	uint32_t memory_type_bits;
-	VkCommandBuffer command_buffer;
-	VkBufferCopy copyRegion[1];
-	VkDeviceSize uploadDone;
 	VkResult res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	qboolean allocated;
 
 	vk_release_vbo();
 
-	if ( vbo_data == NULL || vbo_size <= 0 ) {
+	if ( vbo_size <= 0 ) {
 		return qfalse;
 	}
 
@@ -6003,8 +6063,6 @@ qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )
 		return qfalse;
 	}
 
-	// staging buffers
-
 #ifdef USE_UPLOAD_QUEUE
 	vk_flush_staging_buffer( qfalse );
 #endif
@@ -6018,25 +6076,81 @@ qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )
 		}
 	}
 
-	// utilize existing staging buffer
-	uploadDone = 0;
-	while ( uploadDone < (VkDeviceSize)vbo_size ) {
-		VkDeviceSize uploadSize = vk.staging_buffer.size;
-		if ( uploadDone + uploadSize > (VkDeviceSize)vbo_size ) {
-			uploadSize = (VkDeviceSize)vbo_size - uploadDone;
-		}
-		memcpy( vk.staging_buffer.ptr + 0, vbo_data + uploadDone, (size_t)uploadSize );
-		command_buffer = begin_command_buffer();
-		copyRegion[0].srcOffset = 0;
-		copyRegion[0].dstOffset = uploadDone;
-		copyRegion[0].size = uploadSize;
-		qvkCmdCopyBuffer( command_buffer, vk.staging_buffer.handle, vk.vbo.vertex_buffer, 1, &copyRegion[0] );
-		end_command_buffer( command_buffer, __func__ );
-		uploadDone += uploadSize;
+	vk_vbo_upload_staging_used = 0;
+	vk_vbo_upload_copy_count = 0;
+	return qtrue;
+}
+
+
+void vk_upload_vbo_data( int dst_offset, const void *data, int size )
+{
+	const byte *src = (const byte *)data;
+	VkDeviceSize remaining;
+	VkDeviceSize dst;
+
+	if ( !src || size <= 0 || dst_offset < 0 || vk.vbo.vertex_buffer == VK_NULL_HANDLE ) {
+		return;
 	}
 
-	SET_OBJECT_NAME( vk.vbo.vertex_buffer, "static VBO", VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
+	remaining = (VkDeviceSize)size;
+	dst = (VkDeviceSize)dst_offset;
 
+	while ( remaining > 0 ) {
+		VkDeviceSize avail;
+		VkDeviceSize chunk;
+
+		if ( vk_vbo_upload_staging_used >= vk.staging_buffer.size ||
+			vk_vbo_upload_copy_count >= VK_VBO_UPLOAD_MAX_COPIES ) {
+			vk_flush_vbo_uploads();
+		}
+
+		avail = vk.staging_buffer.size - vk_vbo_upload_staging_used;
+		chunk = MIN( remaining, avail );
+		memcpy( vk.staging_buffer.ptr + vk_vbo_upload_staging_used, src, (size_t)chunk );
+
+		if ( vk_vbo_upload_copy_count > 0 ) {
+			VkBufferCopy *prev = &vk_vbo_upload_copies[vk_vbo_upload_copy_count - 1];
+			if ( prev->srcOffset + prev->size == vk_vbo_upload_staging_used &&
+				prev->dstOffset + prev->size == dst ) {
+				prev->size += chunk;
+			} else {
+				VkBufferCopy *copy = &vk_vbo_upload_copies[vk_vbo_upload_copy_count++];
+				copy->srcOffset = vk_vbo_upload_staging_used;
+				copy->dstOffset = dst;
+				copy->size = chunk;
+			}
+		} else {
+			VkBufferCopy *copy = &vk_vbo_upload_copies[vk_vbo_upload_copy_count++];
+			copy->srcOffset = vk_vbo_upload_staging_used;
+			copy->dstOffset = dst;
+			copy->size = chunk;
+		}
+
+		vk_vbo_upload_staging_used += chunk;
+		dst += chunk;
+		src += chunk;
+		remaining -= chunk;
+	}
+}
+
+
+void vk_end_vbo( void )
+{
+	vk_flush_vbo_uploads();
+	if ( vk.vbo.vertex_buffer != VK_NULL_HANDLE ) {
+		SET_OBJECT_NAME( vk.vbo.vertex_buffer, "static VBO", VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
+	}
+}
+
+
+qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )
+{
+	if ( vbo_data == NULL || !vk_begin_vbo( vbo_size ) ) {
+		return qfalse;
+	}
+
+	vk_upload_vbo_data( 0, vbo_data, vbo_size );
+	vk_end_vbo();
 	return qtrue;
 }
 #endif
@@ -8597,6 +8711,7 @@ void vk_initialize( void )
 			}
 		}
 
+		vk.dedicated_memory_size = maxDedicatedSize;
 		if ( maxDedicatedSize != 0 ) {
 			ri.Printf( PRINT_ALL, "...device memory size: %iMB\n", (int)((maxDedicatedSize + (1024 * 1024) - 1) / (1024 * 1024)) );
 		}
@@ -9551,6 +9666,13 @@ void vk_release_resources( void ) {
 	for (i = 0; i < vk_world.num_image_chunks; i++) {
 		vk_free_memory_allocation( &vk_world.image_chunks[i].allocation );
 	}
+	free( vk_world.image_chunks );
+	vk_world.image_chunks = NULL;
+	vk_world.image_chunks_capacity = 0;
+
+#ifdef USE_VBO
+	vk_release_vbo();
+#endif
 
 	vk_clean_staging_buffer();
 	vk.staging_buffer.soft_cap = 0;
@@ -9575,18 +9697,7 @@ void vk_release_resources( void ) {
 	}
 	vk_forget_color_grade_luts();
 
-	if ( vk_world.num_image_chunks > 1 ) {
-		// if we allocated more than 2 image chunks - use doubled default size
-		vk.image_chunk_size = (IMAGE_CHUNK_SIZE * 2);
-	}
-#if 0 // do not reduce chunk size
-	else if ( vk_world.num_image_chunks == 1 ) {
-		// otherwise set to default if used less than a half
-		if ( vk_world.image_chunks[0].used < ( IMAGE_CHUNK_SIZE - (IMAGE_CHUNK_SIZE / 10) ) ) {
-			vk.image_chunk_size = IMAGE_CHUNK_SIZE;
-		}
-	}
-#endif
+	vk.image_chunk_size = IMAGE_CHUNK_SIZE;
 
 	Com_Memset( &vk_world, 0, sizeof( vk_world ) );
 

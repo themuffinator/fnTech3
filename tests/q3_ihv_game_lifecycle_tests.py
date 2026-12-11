@@ -73,6 +73,7 @@ static Hunk hunk_low,hunk_high,*hunk_permanent,*hunk_temp;
 int Com_GameIsQuake3IHV(){return ihv;}
 void CL_ShutdownCGame(){events.push_back(1);}void CL_ShutdownUI(){events.push_back(2);}
 void SV_ShutdownGameProgs(){events.push_back(3);}void CIN_CloseAllVideos(){events.push_back(4);}
+void FS_FreeHeapFileBuffers(){}
 void QDECL Com_Printf(const char *,...){}
 void VM_Free(vm_t *vm){events.push_back(10+static_cast<int>(vm-vmTable));std::memset(vm,0,sizeof(*vm));}
 intptr_t QDECL Entry(int,...){return 0;}

@@ -207,3 +207,104 @@ unsigned Com_BlockChecksum (const void *buffer, int length)
 
 	return val;
 }
+
+void Com_BlockChecksumBegin( comBlockChecksumStream_t *ctx )
+{
+	struct mdfour md;
+
+	if ( !ctx ) {
+		return;
+	}
+	mdfour_begin( &md );
+	ctx->A = md.A;
+	ctx->B = md.B;
+	ctx->C = md.C;
+	ctx->D = md.D;
+	ctx->totalN = md.totalN;
+	ctx->tailLen = 0;
+	ctx->hadInput = qfalse;
+}
+
+void Com_BlockChecksumUpdate( comBlockChecksumStream_t *ctx, const void *buffer, int length )
+{
+	struct mdfour md;
+	uint32_t M[16];
+	const byte *in;
+
+	if ( !ctx || !buffer || length <= 0 ) {
+		return;
+	}
+
+	ctx->hadInput = qtrue;
+	md.A = ctx->A;
+	md.B = ctx->B;
+	md.C = ctx->C;
+	md.D = ctx->D;
+	md.totalN = ctx->totalN;
+	m = &md;
+	in = (const byte *)buffer;
+
+	if ( ctx->tailLen > 0 ) {
+		int take = 64 - ctx->tailLen;
+		if ( take > length ) {
+			take = length;
+		}
+		Com_Memcpy( ctx->tail + ctx->tailLen, in, take );
+		ctx->tailLen += take;
+		in += take;
+		length -= take;
+		if ( ctx->tailLen == 64 ) {
+			copy64( M, ctx->tail );
+			mdfour64( M );
+			md.totalN += 64;
+			ctx->tailLen = 0;
+		}
+	}
+
+	while ( length >= 64 ) {
+		copy64( M, in );
+		mdfour64( M );
+		in += 64;
+		length -= 64;
+		md.totalN += 64;
+	}
+
+	if ( length > 0 ) {
+		Com_Memcpy( ctx->tail, in, length );
+		ctx->tailLen = length;
+	}
+
+	ctx->A = md.A;
+	ctx->B = md.B;
+	ctx->C = md.C;
+	ctx->D = md.D;
+	ctx->totalN = md.totalN;
+}
+
+unsigned Com_BlockChecksumEnd( comBlockChecksumStream_t *ctx )
+{
+	struct mdfour md;
+	int digest[4];
+	unsigned val;
+
+	if ( !ctx ) {
+		return 0;
+	}
+
+	md.A = ctx->A;
+	md.B = ctx->B;
+	md.C = ctx->C;
+	md.D = ctx->D;
+	md.totalN = ctx->totalN;
+	m = &md;
+
+	// Match mdfour_update()'s historical double-tail behavior for zero-byte input.
+	if ( !ctx->hadInput ) {
+		mdfour_tail( ctx->tail, 0 );
+	}
+	mdfour_tail( ctx->tail, ctx->tailLen );
+	mdfour_result( &md, (byte *)digest );
+
+	val = digest[0] ^ digest[1] ^ digest[2] ^ digest[3];
+	return val;
+}

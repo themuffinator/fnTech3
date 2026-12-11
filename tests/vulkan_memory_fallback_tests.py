@@ -166,8 +166,9 @@ typedef enum {
 #define STAGING_BUFFER_SIZE_HI (24 * 1024 * 1024)
 #define STAGING_BUFFER_SIZE_32BIT (8 * 1024 * 1024)
 #define STAGING_BUFFER_MIN_SIZE (256 * 1024)
+#define IMAGE_CHUNK_SIZE (32 * 1024 * 1024)
 #define MAX_ATTACHMENTS_IN_POOL 26
-#define MAX_IMAGE_CHUNKS 56
+#define MAX_IMAGE_CHUNKS 1024
 
 typedef struct {
     VkMemoryPropertyFlags propertyFlags;
@@ -282,6 +283,7 @@ static struct {
     int physical_device;
     qboolean dedicatedAllocation;
     uint32_t image_chunk_size;
+    VkDeviceSize dedicated_memory_size;
     vk_memory_allocation_t image_memory[MAX_ATTACHMENTS_IN_POOL];
     uint32_t image_memory_count;
     vk_memory_allocation_t geometry_buffer_allocation;
@@ -307,7 +309,8 @@ static struct {
 
 static struct {
     int num_image_chunks;
-    ImageChunk image_chunks[MAX_IMAGE_CHUNKS];
+    int image_chunks_capacity;
+    ImageChunk *image_chunks;
 } vk_world;
 
 static int g_warnings = 0;
@@ -701,12 +704,18 @@ int main(void) {
             COMMON_HARNESS
             + self._extract_allocator_core()
             + "\n\n"
+            + function_text(self.vk_c, "static VkDeviceSize vk_target_image_chunk_size( int existingChunks )")
+            + "\n\n"
             + function_text(self.vk_c, "static void allocate_and_bind_image_memory(VkImage image)")
             + r"""
 int main(void) {
+    int i;
     init_rtx4060_memory_props();
-    vk.image_chunk_size = 32 * 1024 * 1024;
+    vk.image_chunk_size = IMAGE_CHUNK_SIZE;
+    vk.dedicated_memory_size = 8ULL * 1024 * 1024 * 1024;
     vk_world.num_image_chunks = 0;
+    vk_world.image_chunks_capacity = 0;
+    vk_world.image_chunks = NULL;
 
     /* Step down 32 MiB chunk to 8 MiB under VRAM fragmentation */
     g_max_device_alloc = 8ULL * 1024 * 1024;
@@ -715,6 +724,7 @@ int main(void) {
     g_next_image_req.memoryTypeBits = (1u << 0) | (1u << 1);
     allocate_and_bind_image_memory(401);
     assert(vk_world.num_image_chunks == 1);
+    assert(vk_world.image_chunks_capacity == 64);
     assert(vk_world.image_chunks[0].allocation.size == 8ULL * 1024 * 1024);
     assert(vk_world.image_chunks[0].allocation.memory_type_index == 1);
 
@@ -726,6 +736,28 @@ int main(void) {
     assert(vk_world.num_image_chunks == 2);
     assert(vk_world.image_chunks[1].allocation.memory_type_index == 0);
     assert(vk_world.image_chunks[1].allocation.size == 16ULL * 1024 * 1024);
+
+    /* Chunk size ramps 32 -> 64 -> 128 MiB on >=4 GiB VRAM GPUs and grows beyond 64 chunks */
+    g_max_device_alloc = 256ULL * 1024 * 1024;
+    g_next_image_req.size = 64ULL * 1024 * 1024;
+    allocate_and_bind_image_memory(403);
+    assert(vk_world.num_image_chunks == 3);
+    assert(vk_world.image_chunks[2].allocation.size == 64ULL * 1024 * 1024);
+
+    allocate_and_bind_image_memory(404);
+    assert(vk_world.num_image_chunks == 4);
+    assert(vk_world.image_chunks[3].allocation.size == 64ULL * 1024 * 1024);
+
+    g_next_image_req.size = 128ULL * 1024 * 1024;
+    for (i = 0; i < 66; i++) {
+        allocate_and_bind_image_memory((VkImage)(500 + i));
+    }
+    assert(vk_world.num_image_chunks == 70);
+    assert(vk_world.image_chunks_capacity == 128);
+    assert(vk_world.image_chunks[4].allocation.size == 128ULL * 1024 * 1024);
+    assert(vk_world.image_chunks[69].allocation.size == 128ULL * 1024 * 1024);
+
+    free(vk_world.image_chunks);
     return 0;
 }
 """
@@ -869,10 +901,14 @@ int main(void) {
         self.assertIn("vk_try_create_geometry_buffers( requestedSize, &res )", resize_body)
         self.assertIn("vk_create_geometry_buffers( oldSize );", resize_body)
 
-        vbo_body = function_text(self.vk_c, "qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )")
+        vbo_body = function_text(self.vk_c, "qboolean vk_begin_vbo( int vbo_size )")
         self.assertIn("vk_try_allocate_memory_with_properties( &vk.vbo.allocation", vbo_body)
         self.assertIn("vk_try_alloc_staging_buffer(", vbo_body)
-        self.assertIn("if ( !vk_alloc_vbo( vbo->vbo_buffer, vbo->vbo_size ) )", self.vk_vbo_c)
+        self.assertIn("if ( !vk_begin_vbo( vbo_size ) )", self.vk_vbo_c)
+        self.assertIn("if ( vbo->ibo_buffer && index_run < MIN_IBO_RUN )", self.vk_vbo_c)
+        self.assertNotIn("vbo->vbo_buffer", self.vk_vbo_c)
+        self.assertIn("ImageChunk *image_chunks;", self.vk_h)
+        self.assertIn("#define MAX_IMAGE_CHUNKS 1024", self.vk_h)
 
         cube_body = function_text(self.vk_c, "static qboolean vk_create_cubemap_capture( uint32_t faceSize )")
         self.assertIn("vk_try_allocate_memory( &vk.cubemap_capture.readback_allocation", cube_body)

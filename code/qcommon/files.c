@@ -360,6 +360,111 @@ static	int			fs_loadCount;			// total files read
 static	int			fs_loadStack;			// total files in memory
 static	int			fs_packFiles;			// total number of files in all loaded packs
 
+#define FS_HEAP_FILE_THRESHOLD    ( 8 * 1024 * 1024 )
+#define FS_HEAP_FILE_HUNK_RESERVE ( 4 * 1024 * 1024 )
+#define FS_HEAP_FILE_MAGIC        0x46534850u
+
+typedef struct fsHeapFileBlock_s {
+	struct fsHeapFileBlock_s *prev;
+	struct fsHeapFileBlock_s *next;
+	size_t magic;
+	size_t counted;
+} fsHeapFileBlock_t;
+
+static fsHeapFileBlock_t *fs_heapFileHead;
+
+static byte *FS_AllocFileBuffer( int size, const char *qpath ) {
+	qboolean useHeap = qfalse;
+
+	if ( size >= FS_HEAP_FILE_THRESHOLD ) {
+		useHeap = qtrue;
+	} else if ( Hunk_IsInitialized() ) {
+		const int remaining = Hunk_MemoryRemaining();
+		if ( remaining < size || remaining - size < FS_HEAP_FILE_HUNK_RESERVE ) {
+			useHeap = qtrue;
+		}
+	}
+
+	if ( useHeap ) {
+		fsHeapFileBlock_t *block = (fsHeapFileBlock_t *)malloc( sizeof( *block ) + (size_t)size );
+		if ( !block ) {
+			if ( Hunk_IsInitialized() && Hunk_MemoryRemaining() >= size ) {
+				return (byte *)Hunk_AllocateTempMemory( size );
+			}
+			Com_Error( ERR_DROP, "FS_ReadFile: failed to allocate %i bytes for %s",
+				size, qpath ? qpath : "" );
+		}
+		block->prev = NULL;
+		block->next = fs_heapFileHead;
+		block->magic = FS_HEAP_FILE_MAGIC;
+		block->counted = 0;
+		if ( fs_heapFileHead ) {
+			fs_heapFileHead->prev = block;
+		}
+		fs_heapFileHead = block;
+		return (byte *)( block + 1 );
+	}
+
+	return (byte *)Hunk_AllocateTempMemory( size );
+}
+
+static void FS_MarkHeapFileCounted( const void *buffer ) {
+	fsHeapFileBlock_t *block;
+
+	for ( block = fs_heapFileHead; block != NULL; block = block->next ) {
+		if ( (const void *)( block + 1 ) == buffer ) {
+			block->counted = 1;
+			return;
+		}
+	}
+}
+
+static qboolean FS_FreeHeapFileBuffer( void *buffer ) {
+	fsHeapFileBlock_t *block;
+
+	for ( block = fs_heapFileHead; block != NULL; block = block->next ) {
+		if ( (void *)( block + 1 ) == buffer ) {
+			if ( block->prev ) {
+				block->prev->next = block->next;
+			} else {
+				fs_heapFileHead = block->next;
+			}
+			if ( block->next ) {
+				block->next->prev = block->prev;
+			}
+			block->magic = 0;
+			free( block );
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static void FS_FreeFileBuffer( void *buffer ) {
+	if ( !FS_FreeHeapFileBuffer( buffer ) ) {
+		Hunk_FreeTempMemory( buffer );
+	}
+}
+
+static void FS_CloseAllTempStreams( void );
+
+void FS_FreeHeapFileBuffers( void ) {
+	fsHeapFileBlock_t *block = fs_heapFileHead;
+
+	fs_heapFileHead = NULL;
+	while ( block != NULL ) {
+		fsHeapFileBlock_t *next = block->next;
+		if ( block->counted && fs_loadStack > 0 ) {
+			fs_loadStack--;
+		}
+		block->magic = 0;
+		free( block );
+		block = next;
+	}
+
+	FS_CloseAllTempStreams();
+}
+
 static	int			fs_pk3dirCount;			// total number of pk3 directories in searchpath
 static	int			fs_packCount;			// total number of packs in searchpath
 static	int			fs_dirCount;			// total number of directories in searchpath
@@ -3642,7 +3747,7 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 		return len;
 	}
 
-	buf = Hunk_AllocateTempMemory( len + 1 );
+	buf = FS_AllocFileBuffer( len + 1, qpath );
 	*buffer = buf;
 
 	// Validate the complete payload before publishing it or updating load counts.
@@ -3652,7 +3757,7 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 			( !fsh[h].zipFile || FS_ZipPayloadMatches( fsh[h].handleFiles.file.z, buf, len ) );
 		FS_FCloseFile( h );
 		if ( !payloadValid ) {
-			Hunk_FreeTempMemory( buf );
+			FS_FreeFileBuffer( buf );
 			*buffer = NULL;
 			Com_Printf( S_COLOR_YELLOW "FS_ReadFile: incomplete or corrupt file %s\n", qpath );
 			if ( isConfig ) {
@@ -3666,6 +3771,7 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 
 	fs_loadCount++;
 	fs_loadStack++;
+	FS_MarkHeapFileCounted( buf );
 
 	// guarantee that it will have a trailing 0 for string operations
 	buf[ len ] = '\0';
@@ -3827,12 +3933,227 @@ void FS_FreeFile( void *buffer ) {
 	}
 	fs_loadStack--;
 
-	Hunk_FreeTempMemory( buffer );
+	FS_FreeFileBuffer( buffer );
 
 	// if all of our temp files are free, clear all of our space
 	if ( fs_loadStack == 0 ) {
 		Hunk_ClearTempMemory();
 	}
+}
+
+typedef struct fsTempStream_s {
+	struct fsTempStream_s *prev;
+	struct fsTempStream_s *next;
+	FILE *file;
+	int size;
+	int cursor;
+} fsTempStream_t;
+
+static fsTempStream_t *fs_tempStreamHead;
+
+static qboolean FS_SeekTempStream( FILE *file, int offset ) {
+#if defined(_WIN32)
+	return _fseeki64( file, (__int64)offset, SEEK_SET ) == 0 ? qtrue : qfalse;
+#else
+	return fseeko( file, (off_t)offset, SEEK_SET ) == 0 ? qtrue : qfalse;
+#endif
+}
+
+static void FS_CloseAllTempStreams( void ) {
+	fsTempStream_t *stream = fs_tempStreamHead;
+
+	fs_tempStreamHead = NULL;
+	while ( stream != NULL ) {
+		fsTempStream_t *next = stream->next;
+		if ( stream->file ) {
+			fclose( stream->file );
+		}
+		free( stream );
+		stream = next;
+	}
+}
+
+/*
+============
+FS_OpenLargeFileStream
+
+Streams files at or above minBytes into an auto-deleting temporary file so
+large maps can be read lump-by-lump without a single contiguous allocation in
+32-bit virtual address space. Returns NULL for smaller or missing files so
+callers fall back to FS_ReadFile().
+============
+*/
+void *FS_OpenLargeFileStream( const char *qpath, int minBytes, int *outSize, unsigned int *outBlockChecksum ) {
+	fileHandle_t h = FS_INVALID_HANDLE;
+	long len;
+	FILE *tempFile;
+	byte *chunkBuf;
+	const int chunkCap = 256 * 1024;
+	int total = 0;
+	uLong crc = 0;
+	qboolean zipFile;
+	qboolean valid = qtrue;
+	comBlockChecksumStream_t md4;
+	fsTempStream_t *stream;
+
+	if ( outSize ) {
+		*outSize = -1;
+	}
+	if ( outBlockChecksum ) {
+		*outBlockChecksum = 0;
+	}
+	if ( !fs_searchpaths || qpath == NULL || qpath[0] == '\0' || minBytes <= 0 ) {
+		return NULL;
+	}
+
+	len = FS_FOpenFileRead( qpath, &h, qfalse );
+	if ( h == FS_INVALID_HANDLE ) {
+		return NULL;
+	}
+	if ( len < minBytes || len >= INT_MAX ) {
+		FS_FCloseFile( h );
+		return NULL;
+	}
+
+	tempFile = Sys_OpenTempFile();
+	if ( !tempFile ) {
+		FS_FCloseFile( h );
+		return NULL;
+	}
+
+	chunkBuf = (byte *)malloc( (size_t)chunkCap );
+	if ( !chunkBuf ) {
+		fclose( tempFile );
+		FS_FCloseFile( h );
+		return NULL;
+	}
+
+	zipFile = fsh[h].zipFile;
+	if ( zipFile ) {
+		crc = crc32( 0L, Z_NULL, 0 );
+	}
+	if ( outBlockChecksum ) {
+		Com_BlockChecksumBegin( &md4 );
+	}
+
+	while ( total < (int)len ) {
+		int remaining = (int)len - total;
+		int want = remaining < chunkCap ? remaining : chunkCap;
+		int got = FS_Read( chunkBuf, want, h );
+		if ( got <= 0 ) {
+			valid = qfalse;
+			break;
+		}
+		if ( fwrite( chunkBuf, 1, (size_t)got, tempFile ) != (size_t)got ) {
+			valid = qfalse;
+			break;
+		}
+		if ( zipFile ) {
+			crc = crc32( crc, chunkBuf, (uInt)got );
+		}
+		if ( outBlockChecksum ) {
+			Com_BlockChecksumUpdate( &md4, chunkBuf, got );
+		}
+		total += got;
+	}
+
+	free( chunkBuf );
+
+	if ( valid && total != (int)len ) {
+		valid = qfalse;
+	}
+	if ( valid && zipFile ) {
+		unz_file_info info;
+		if ( unzGetCurrentFileInfo( fsh[h].handleFiles.file.z, &info, NULL, 0, NULL, 0, NULL, 0 ) != UNZ_OK
+			|| info.uncompressed_size != (unsigned long)len
+			|| info.crc != crc ) {
+			valid = qfalse;
+		}
+	}
+
+	FS_FCloseFile( h );
+
+	if ( !valid || fflush( tempFile ) != 0 || !FS_SeekTempStream( tempFile, 0 ) ) {
+		fclose( tempFile );
+		if ( !valid ) {
+			Com_Printf( S_COLOR_YELLOW "FS_OpenLargeFileStream: incomplete or corrupt file %s\n", qpath );
+		}
+		return NULL;
+	}
+
+	stream = (fsTempStream_t *)malloc( sizeof( *stream ) );
+	if ( !stream ) {
+		fclose( tempFile );
+		return NULL;
+	}
+	stream->prev = NULL;
+	stream->next = fs_tempStreamHead;
+	stream->file = tempFile;
+	stream->size = (int)len;
+	stream->cursor = 0;
+	if ( fs_tempStreamHead ) {
+		fs_tempStreamHead->prev = stream;
+	}
+	fs_tempStreamHead = stream;
+
+	fs_loadCount++;
+	if ( outSize ) {
+		*outSize = (int)len;
+	}
+	if ( outBlockChecksum ) {
+		*outBlockChecksum = Com_BlockChecksumEnd( &md4 );
+	}
+	return stream;
+}
+
+qboolean FS_ReadTempStreamAt( void *handle, int offset, void *dst, int length ) {
+	fsTempStream_t *stream = (fsTempStream_t *)handle;
+
+	if ( !stream || !stream->file || offset < 0 || length < 0 ) {
+		return qfalse;
+	}
+	if ( offset > stream->size || length > stream->size - offset ) {
+		return qfalse;
+	}
+	if ( length == 0 ) {
+		return qtrue;
+	}
+	if ( !dst ) {
+		return qfalse;
+	}
+	if ( stream->cursor != offset ) {
+		if ( !FS_SeekTempStream( stream->file, offset ) ) {
+			stream->cursor = -1;
+			return qfalse;
+		}
+		stream->cursor = offset;
+	}
+	if ( fread( dst, 1, (size_t)length, stream->file ) != (size_t)length ) {
+		stream->cursor = -1;
+		return qfalse;
+	}
+	stream->cursor = offset + length;
+	return qtrue;
+}
+
+void FS_CloseTempStream( void *handle ) {
+	fsTempStream_t *stream = (fsTempStream_t *)handle;
+
+	if ( !stream ) {
+		return;
+	}
+	if ( stream->prev ) {
+		stream->prev->next = stream->next;
+	} else if ( fs_tempStreamHead == stream ) {
+		fs_tempStreamHead = stream->next;
+	}
+	if ( stream->next ) {
+		stream->next->prev = stream->prev;
+	}
+	if ( stream->file ) {
+		fclose( stream->file );
+	}
+	free( stream );
 }
 
 
@@ -6814,6 +7135,8 @@ void FS_Shutdown( qboolean closemfp )
 {
 	searchpath_t	*p, *next;
 	int i;
+
+	FS_FreeHeapFileBuffers();
 
 	// close opened files
 	if ( closemfp ) 

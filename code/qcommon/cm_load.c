@@ -865,6 +865,363 @@ static void CM_FreeTranslatedMap( void ) {
 	}
 }
 
+#ifndef BSPC
+static byte cm_emptyStreamLump[1];
+static void *cm_streamBufA;
+static void *cm_streamBufB;
+
+static void CM_FreeStreamBuffers( void ) {
+	if ( cm_streamBufA ) {
+		free( cm_streamBufA );
+		cm_streamBufA = NULL;
+	}
+	if ( cm_streamBufB ) {
+		free( cm_streamBufB );
+		cm_streamBufB = NULL;
+	}
+}
+
+static lump_t CM_ReadStreamLump( void *stream, const lump_t *src, const char *mapName ) {
+	lump_t local;
+
+	if ( cm_streamBufA ) {
+		free( cm_streamBufA );
+		cm_streamBufA = NULL;
+	}
+	local.fileofs = 0;
+	local.filelen = src->filelen;
+	if ( src->filelen == 0 ) {
+		cmod_base = cm_emptyStreamLump;
+		return local;
+	}
+	cm_streamBufA = malloc( (size_t)src->filelen );
+	if ( !cm_streamBufA ) {
+		Com_Error( ERR_DROP, "CM_LoadMap: out of memory reading %i-byte lump from %s",
+			src->filelen, mapName );
+	}
+	if ( !FS_ReadTempStreamAt( stream, src->fileofs, cm_streamBufA, src->filelen ) ) {
+		Com_Error( ERR_DROP, "CM_LoadMap: failed to read lump from %s", mapName );
+	}
+	cmod_base = (byte *)cm_streamBufA;
+	return local;
+}
+
+static void CMod_LoadPlanesStreamed( void *stream, const lump_t *l, const char *mapName ) {
+	const int chunkRecords = ( 1024 * 1024 ) / (int)sizeof( dplane_t );
+	int count, loaded = 0;
+	cplane_t *out;
+
+	if ( l->filelen % sizeof( dplane_t ) ) {
+		Com_Error( ERR_DROP, "CMod_LoadPlanes: funny lump size" );
+	}
+	count = l->filelen / (int)sizeof( dplane_t );
+	if ( count < 1 ) {
+		Com_Error( ERR_DROP, "CMod_LoadPlanes: map with no planes" );
+	}
+
+	cm.planes = Hunk_Alloc( ( BOX_PLANES + count ) * sizeof( *cm.planes ), h_high );
+	cm.numPlanes = count;
+	out = cm.planes;
+
+	CM_FreeStreamBuffers();
+	cm_streamBufA = malloc( (size_t)chunkRecords * sizeof( dplane_t ) );
+	if ( !cm_streamBufA ) {
+		Com_Error( ERR_DROP, "CM_LoadMap: out of memory streaming planes from %s", mapName );
+	}
+
+	while ( loaded < count ) {
+		int batch = count - loaded;
+		const dplane_t *in;
+		int i, j;
+
+		if ( batch > chunkRecords ) {
+			batch = chunkRecords;
+		}
+		if ( !FS_ReadTempStreamAt( stream, l->fileofs + loaded * (int)sizeof( dplane_t ),
+			cm_streamBufA, batch * (int)sizeof( dplane_t ) ) ) {
+			Com_Error( ERR_DROP, "CM_LoadMap: failed to read planes from %s", mapName );
+		}
+		in = (const dplane_t *)cm_streamBufA;
+		for ( i = 0; i < batch; i++, in++, out++ ) {
+			int bits = 0;
+			for ( j = 0; j < 3; j++ ) {
+				out->normal[j] = LittleFloat( in->normal[j] );
+				if ( out->normal[j] < 0 ) {
+					bits |= 1 << j;
+				}
+			}
+			out->dist = LittleFloat( in->dist );
+			out->type = PlaneTypeForNormal( out->normal );
+			out->signbits = (byte)bits;
+		}
+		loaded += batch;
+	}
+
+	CM_FreeStreamBuffers();
+}
+
+static void CMod_LoadBrushSidesStreamed( void *stream, const lump_t *l, const char *mapName ) {
+	const int chunkRecords = ( 1024 * 1024 ) / (int)sizeof( dbrushside_t );
+	int count, loaded = 0;
+	cbrushside_t *out;
+
+	if ( l->filelen % sizeof( dbrushside_t ) ) {
+		Com_Error( ERR_DROP, "CMod_LoadBrushSides: funny lump size" );
+	}
+	count = l->filelen / (int)sizeof( dbrushside_t );
+
+	cm.brushsides = Hunk_Alloc( ( BOX_SIDES + count ) * sizeof( *cm.brushsides ), h_high );
+	cm.numBrushSides = count;
+	out = cm.brushsides;
+
+	if ( count == 0 ) {
+		return;
+	}
+
+	CM_FreeStreamBuffers();
+	cm_streamBufA = malloc( (size_t)chunkRecords * sizeof( dbrushside_t ) );
+	if ( !cm_streamBufA ) {
+		Com_Error( ERR_DROP, "CM_LoadMap: out of memory streaming brush sides from %s", mapName );
+	}
+
+	while ( loaded < count ) {
+		int batch = count - loaded;
+		const dbrushside_t *in;
+		int i;
+
+		if ( batch > chunkRecords ) {
+			batch = chunkRecords;
+		}
+		if ( !FS_ReadTempStreamAt( stream, l->fileofs + loaded * (int)sizeof( dbrushside_t ),
+			cm_streamBufA, batch * (int)sizeof( dbrushside_t ) ) ) {
+			Com_Error( ERR_DROP, "CM_LoadMap: failed to read brush sides from %s", mapName );
+		}
+		in = (const dbrushside_t *)cm_streamBufA;
+		for ( i = 0; i < batch; i++, in++, out++ ) {
+			const int num = LittleLong( in->planeNum );
+			if ( !BSP_IndexInside( num, cm.numPlanes ) ) {
+				Com_Error( ERR_DROP, "CMod_LoadBrushSides: brush side %i has a bad plane", loaded + i );
+			}
+			out->plane = &cm.planes[num];
+			out->shaderNum = LittleLong( in->shaderNum );
+			if ( out->shaderNum < 0 || out->shaderNum >= cm.numShaders ) {
+				Com_Error( ERR_DROP, "CMod_LoadBrushSides: bad shaderNum: %i", out->shaderNum );
+			}
+			out->surfaceFlags = cm.shaders[out->shaderNum].surfaceFlags;
+		}
+		loaded += batch;
+	}
+
+	CM_FreeStreamBuffers();
+}
+
+static void CMod_LoadPatchesStreamed( void *stream, const lump_t *surfs, const lump_t *verts, const char *mapName ) {
+	lump_t localSurfs;
+	const dsurface_t *in;
+	const drawVert_t *dv_p;
+	int count;
+	int i, j;
+	int c;
+	cPatch_t *patch;
+	vec3_t points[MAX_PATCH_VERTS];
+	int width, height;
+	int shaderNum;
+	int firstVert;
+	int numDrawVerts;
+
+	if ( surfs->filelen % sizeof( *in ) ) {
+		Com_Error( ERR_DROP, "%s: funny lump size", __func__ );
+	}
+	if ( verts->filelen % sizeof( drawVert_t ) ) {
+		Com_Error( ERR_DROP, "%s: funny lump size", __func__ );
+	}
+
+	localSurfs = CM_ReadStreamLump( stream, surfs, mapName );
+	in = (const dsurface_t *)( cmod_base + localSurfs.fileofs );
+	cm.numSurfaces = count = localSurfs.filelen / (int)sizeof( *in );
+	cm.surfaces = Hunk_Alloc( cm.numSurfaces * sizeof( cm.surfaces[0] ), h_high );
+	numDrawVerts = verts->filelen / (int)sizeof( drawVert_t );
+
+	for ( i = 0; i < count; i++, in++ ) {
+		if ( LittleLong( in->surfaceType ) != MST_PATCH ) {
+			continue;
+		}
+
+		shaderNum = LittleLong( in->shaderNum );
+		if ( shaderNum < 0 || shaderNum >= cm.numShaders ) {
+			Com_Error( ERR_DROP, "%s: bad shaderNum: %i", __func__, shaderNum );
+		}
+
+		cm.surfaces[i] = patch = Hunk_Alloc( sizeof( *patch ), h_high );
+
+		width = LittleLong( in->patchWidth );
+		height = LittleLong( in->patchHeight );
+		c = width * height;
+		if ( c > MAX_PATCH_VERTS ) {
+			Com_Error( ERR_DROP, "%s: MAX_PATCH_VERTS", __func__ );
+		}
+
+		firstVert = LittleLong( in->firstVert );
+		if ( width < 0 || height < 0 || c < 0 || firstVert < 0
+			|| firstVert > numDrawVerts || c > numDrawVerts - firstVert ) {
+			Com_Error( ERR_DROP, "%s: bad patch vertex range", __func__ );
+		}
+
+		if ( c > 0 ) {
+			if ( !cm_streamBufB ) {
+				cm_streamBufB = malloc( MAX_PATCH_VERTS * sizeof( drawVert_t ) );
+				if ( !cm_streamBufB ) {
+					Com_Error( ERR_DROP, "%s: out of memory reading patch vertices for %s", __func__, mapName );
+				}
+			}
+			if ( !FS_ReadTempStreamAt( stream, verts->fileofs + firstVert * (int)sizeof( drawVert_t ),
+				cm_streamBufB, c * (int)sizeof( drawVert_t ) ) ) {
+				Com_Error( ERR_DROP, "%s: failed to read patch vertices from %s", __func__, mapName );
+			}
+			dv_p = (const drawVert_t *)cm_streamBufB;
+			for ( j = 0; j < c; j++, dv_p++ ) {
+				points[j][0] = LittleFloat( dv_p->xyz[0] );
+				points[j][1] = LittleFloat( dv_p->xyz[1] );
+				points[j][2] = LittleFloat( dv_p->xyz[2] );
+			}
+		}
+
+		patch->contents = cm.shaders[shaderNum].contentFlags;
+		patch->surfaceFlags = cm.shaders[shaderNum].surfaceFlags;
+		patch->pc = CM_GeneratePatchCollide( width, height, points, (float)SUBDIVIDE_DISTANCE );
+	}
+
+	CM_FreeStreamBuffers();
+	cmod_base = NULL;
+}
+
+static qboolean CM_LoadMapStreamed( const char *name, qboolean clientload, int *checksum ) {
+	void *stream;
+	int length = -1;
+	unsigned int rawChecksum = 0;
+	byte headerBytes[sizeof( dheader_t ) + sizeof( lump_t )];
+	int headerReadLen;
+	dheader_t header;
+	lump_t localLump;
+	lump_t qlAdvertisementsLump;
+	comGameBspFormat_t bspFormat;
+	int i;
+
+	stream = FS_OpenLargeFileStream( name, FS_LARGE_FILE_STREAM_THRESHOLD, &length, &rawChecksum );
+	if ( !stream ) {
+		return qfalse;
+	}
+
+	if ( length < (int)sizeof( dheader_t ) ) {
+		FS_CloseTempStream( stream );
+		Com_Error( ERR_DROP, "CM_LoadMap: %s has truncated header", name );
+	}
+
+	headerReadLen = length >= (int)sizeof( headerBytes )
+		? (int)sizeof( headerBytes )
+		: (int)sizeof( dheader_t );
+	if ( !FS_ReadTempStreamAt( stream, 0, headerBytes, headerReadLen ) ) {
+		FS_CloseTempStream( stream );
+		Com_Error( ERR_DROP, "CM_LoadMap: couldn't read header from %s", name );
+	}
+
+	bspFormat = Com_GameBspFormat( (int32_t)QLBSP_ReadLE32( headerBytes + 4 ) );
+	if ( bspFormat == COM_GAME_BSP_UNSUPPORTED ) {
+		FS_CloseTempStream( stream );
+		Com_Error( ERR_DROP, "CM_LoadMap: %s has BSP version %i unsupported by the selected game",
+			name, (int32_t)QLBSP_ReadLE32( headerBytes + 4 ) );
+	}
+	if ( bspFormat != COM_GAME_BSP_QUAKE3
+		&& bspFormat != COM_GAME_BSP_QUAKELIVE
+		&& bspFormat != COM_GAME_BSP_RTCW
+		&& bspFormat != COM_GAME_BSP_WOLFET ) {
+		FS_CloseTempStream( stream );
+		return qfalse;
+	}
+
+	Com_Memcpy( &header, headerBytes, sizeof( header ) );
+	for ( i = 0; i < (int)( sizeof( dheader_t ) / sizeof( int32_t ) ); i++ ) {
+		( (int32_t *)&header )[i] = LittleLong( ( (int32_t *)&header )[i] );
+	}
+
+	if ( header.version != BSP_VERSION && header.version != BSP_VERSION_QL ) {
+		FS_CloseTempStream( stream );
+		Com_Error( ERR_DROP, "CM_LoadMap: %s has wrong version number (%i should be %i or %i)",
+			name, header.version, BSP_VERSION, BSP_VERSION_QL );
+	}
+	if ( header.ident != BSP_IDENT ) {
+		FS_CloseTempStream( stream );
+		Com_Error( ERR_DROP, "CM_LoadMap: %s has wrong file identifier", name );
+	}
+
+	for ( i = 0; i < HEADER_LUMPS; i++ ) {
+		if ( !QLBSP_LumpRangeValid( &header.lumps[i], (size_t)length ) ) {
+			FS_CloseTempStream( stream );
+			Com_Error( ERR_DROP, "CM_LoadMap: %s has wrong lump[%i] size/offset", name, i );
+		}
+	}
+
+	if ( bspFormat == COM_GAME_BSP_QUAKELIVE ) {
+		const qlBspLumpResult_t lumpResult =
+			QLBSP_ReadAdvertisementLump( headerBytes, (size_t)length, &qlAdvertisementsLump );
+		if ( lumpResult == QL_BSP_LUMP_TRUNCATED_HEADER ) {
+			FS_CloseTempStream( stream );
+			Com_Error( ERR_DROP, "CM_LoadMap: %s has truncated QL extra lump header", name );
+		}
+		if ( lumpResult != QL_BSP_LUMP_OK
+			|| !QLBSP_AdvertisementLumpShapeValid( &qlAdvertisementsLump ) ) {
+			FS_CloseTempStream( stream );
+			Com_Error( ERR_DROP, "CM_LoadMap: %s has invalid QL advertisement lump", name );
+		}
+	}
+
+	*checksum = cm.checksum = LittleLong( rawChecksum );
+
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_SHADERS], name );
+	CMod_LoadShaders( &localLump );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_LEAFS], name );
+	CMod_LoadLeafs( &localLump );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_LEAFBRUSHES], name );
+	CMod_LoadLeafBrushes( &localLump );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_LEAFSURFACES], name );
+	CMod_LoadLeafSurfaces( &localLump, &header.lumps[LUMP_SURFACES] );
+	CMod_LoadPlanesStreamed( stream, &header.lumps[LUMP_PLANES], name );
+	CMod_LoadBrushSidesStreamed( stream, &header.lumps[LUMP_BRUSHSIDES], name );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_BRUSHES], name );
+	CMod_LoadBrushes( &localLump );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_MODELS], name );
+	CMod_LoadSubmodels( &localLump, &header.lumps[LUMP_SURFACES] );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_NODES], name );
+	CMod_LoadNodes( &localLump );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_ENTITIES], name );
+	CMod_LoadEntityString( &localLump );
+	localLump = CM_ReadStreamLump( stream, &header.lumps[LUMP_VISIBILITY], name );
+	CMod_LoadVisibility( &localLump );
+
+	CMod_LoadPatchesStreamed( stream, &header.lumps[LUMP_SURFACES], &header.lumps[LUMP_DRAWVERTS], name );
+
+	if ( bspFormat == COM_GAME_BSP_RTCW ) {
+		cm.brushSolidKeepsContents = qtrue;
+		cm.curveInsideKeepsContents = qtrue;
+		cm.tempModelsAreBoxes = Com_GameIsRTCWSP() ? qtrue : qfalse;
+	}
+
+	CMod_CheckLeafBrushes();
+
+	CM_FreeStreamBuffers();
+	cmod_base = NULL;
+	FS_CloseTempStream( stream );
+
+	CM_InitBoxHull();
+	CM_FloodAreaConnections();
+
+	if ( !clientload ) {
+		Q_strncpyz( cm.name, name, sizeof( cm.name ) );
+	}
+	return qtrue;
+}
+#endif
+
 
 /*
 ==================
@@ -916,6 +1273,12 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	// free old stuff
 	CM_ClearMap();
 	CM_FreeTranslatedMap();
+
+#ifndef BSPC
+	if ( CM_LoadMapStreamed( name, clientload, checksum ) ) {
+		return;
+	}
+#endif
 
 #if 0
 	if ( !name[0] ) {
@@ -1189,6 +1552,9 @@ CM_ClearMap
 ==================
 */
 void CM_ClearMap( void ) {
+#ifndef BSPC
+	CM_FreeStreamBuffers();
+#endif
 	Com_Memset( &cm, 0, sizeof( cm ) );
 	CM_ClearLevelPatches();
 }

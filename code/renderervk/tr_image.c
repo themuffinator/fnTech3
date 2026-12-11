@@ -653,9 +653,43 @@ static void generate_image_upload_data( image_t *image, byte *data, Image_Upload
 		scaled_height = MAX( 1, scaled_height >> 1 );
 	}
 
-	upload_data->buffer = (byte*) ri.Hunk_AllocateTempMemory( 2 * 4 * scaled_width * scaled_height );
-	if ( data == NULL ) {
-		Com_Memset( upload_data->buffer, 0, 2 * 4 * scaled_width * scaled_height );
+	{
+		int base_w = scaled_width;
+		int base_h = scaled_height;
+		int buffer_capacity;
+
+		if ( picmip && ( tr.mapLoading || r_nomip->integer == 0 ) ) {
+			base_w >>= R_ImagePicMipLevel( image->flags );
+			base_h >>= R_ImagePicMipLevel( image->flags );
+		}
+		if ( base_w < 1 ) {
+			base_w = 1;
+		}
+		if ( base_h < 1 ) {
+			base_h = 1;
+		}
+
+		buffer_capacity = base_w * base_h * 4;
+		if ( mipmap ) {
+			int mw = base_w;
+			int mh = base_h;
+			while ( mw > 1 || mh > 1 ) {
+				mw = MAX( 1, mw >> 1 );
+				mh = MAX( 1, mh >> 1 );
+				buffer_capacity += mw * mh * 4;
+			}
+		}
+		if ( data == NULL ) {
+			int src_bytes = scaled_width * scaled_height * 4;
+			if ( buffer_capacity < src_bytes ) {
+				buffer_capacity = src_bytes;
+			}
+		}
+
+		upload_data->buffer = (byte*) ri.Hunk_AllocateTempMemory( buffer_capacity );
+		if ( data == NULL ) {
+			Com_Memset( upload_data->buffer, 0, buffer_capacity );
+		}
 	}
 
 	if ( ( scaled_width != width || scaled_height != height ) && data ) {

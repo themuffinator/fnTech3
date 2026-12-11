@@ -4253,6 +4253,11 @@ static void RE_Shutdown( refShutdownCode_t code ) {
 		R_DeleteTextures();
 	//}
 
+#ifdef USE_VBO
+	VBO_Cleanup();
+#endif
+	R_FreeWorldStreamBuffers();
+
 #ifdef USE_VULKAN
 	vk_release_resources();
 #endif

@@ -1462,6 +1462,211 @@ void GLX_StaticWorld_RecordPacket( StaticWorldStats *stats, const char *shaderNa
 	stats->packetCount++;
 }
 
+void GLX_StaticWorld_BeginArena( StaticWorldStats *stats, int vertexBytes, int indexBytes )
+{
+	GLint oldArrayBuffer = 0;
+	GLint oldElementArrayBuffer = 0;
+	GLenum err;
+
+	if ( !stats ) {
+		return;
+	}
+
+	if ( !GLX_StaticWorld_ArenaUploadEnabled( *stats ) ) {
+		stats->arenaSkips++;
+		return;
+	}
+
+	// On 32-bit processes, duplicating a huge (>128 MiB) static world VBO/IBO
+	// alongside the legacy GL buffer objects doubles the OpenGL driver's 32-bit
+	// address-space footprint. Skip the mirror arena and draw from the primary
+	// VBO_world_data / VBO_world_indexes buffers instead.
+	if ( sizeof( void * ) <= 4 && vertexBytes > 0 && indexBytes > 0 &&
+		static_cast<size_t>( vertexBytes ) + static_cast<size_t>( indexBytes ) > 128u * 1024u * 1024u ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaSkips++;
+		return;
+	}
+
+	GLX_StaticWorld_DeleteArena( stats );
+
+	if ( !GLX_StaticWorld_ResolveFns() || !s_fns.BufferSubData ||
+		vertexBytes <= 0 || indexBytes <= 0 ) {
+		stats->arenaFailures++;
+		return;
+	}
+
+	s_fns.GetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &oldArrayBuffer );
+	s_fns.GetIntegerv( GL_ELEMENT_ARRAY_BUFFER_BINDING_ARB, &oldElementArrayBuffer );
+	GLX_StaticWorld_ClearGLErrors();
+
+	s_fns.GenBuffers( 1, &stats->arenaVertexBuffer );
+	err = s_fns.GetError();
+	if ( err != GL_NO_ERROR || !stats->arenaVertexBuffer ) {
+		stats->arenaFailures++;
+		goto restore_binding;
+	}
+
+	s_fns.BindBuffer( GL_ARRAY_BUFFER_ARB, stats->arenaVertexBuffer );
+	s_fns.BufferData( GL_ARRAY_BUFFER_ARB, vertexBytes, nullptr, GL_STATIC_DRAW_ARB );
+	err = s_fns.GetError();
+	if ( err != GL_NO_ERROR ) {
+		s_fns.DeleteBuffers( 1, &stats->arenaVertexBuffer );
+		stats->arenaVertexBuffer = 0;
+		stats->arenaFailures++;
+		goto restore_binding;
+	}
+
+	s_fns.GenBuffers( 1, &stats->arenaIndexBuffer );
+	err = s_fns.GetError();
+	if ( err != GL_NO_ERROR || !stats->arenaIndexBuffer ) {
+		s_fns.DeleteBuffers( 1, &stats->arenaVertexBuffer );
+		stats->arenaVertexBuffer = 0;
+		stats->arenaFailures++;
+		goto restore_binding;
+	}
+
+	s_fns.BindBuffer( GL_ELEMENT_ARRAY_BUFFER_ARB, stats->arenaIndexBuffer );
+	s_fns.BufferData( GL_ELEMENT_ARRAY_BUFFER_ARB, indexBytes, nullptr, GL_STATIC_DRAW_ARB );
+	err = s_fns.GetError();
+	if ( err != GL_NO_ERROR ) {
+		s_fns.DeleteBuffers( 1, &stats->arenaIndexBuffer );
+		s_fns.DeleteBuffers( 1, &stats->arenaVertexBuffer );
+		stats->arenaIndexBuffer = 0;
+		stats->arenaVertexBuffer = 0;
+		stats->arenaFailures++;
+		goto restore_binding;
+	}
+
+	stats->arenaVertexBytes = vertexBytes;
+	stats->arenaIndexBytes = indexBytes;
+	stats->arenaReady = qfalse;
+
+restore_binding:
+	s_fns.BindBuffer( GL_ARRAY_BUFFER_ARB, (GLuint)oldArrayBuffer );
+	s_fns.BindBuffer( GL_ELEMENT_ARRAY_BUFFER_ARB, (GLuint)oldElementArrayBuffer );
+}
+
+void GLX_StaticWorld_UploadArenaVertexRange( StaticWorldStats *stats, int offset, const void *vertexData, int size )
+{
+	GLint oldArrayBuffer = 0;
+	GLenum err;
+
+	if ( !stats || !stats->arenaVertexBuffer || !vertexData || size <= 0 ) {
+		return;
+	}
+	if ( offset < 0 || offset > stats->arenaVertexBytes || size > stats->arenaVertexBytes - offset ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+		return;
+	}
+	if ( !s_fns.BindBuffer || !s_fns.BufferSubData ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+		return;
+	}
+
+	s_fns.GetIntegerv( GL_ARRAY_BUFFER_BINDING_ARB, &oldArrayBuffer );
+	GLX_StaticWorld_ClearGLErrors();
+
+	s_fns.BindBuffer( GL_ARRAY_BUFFER_ARB, stats->arenaVertexBuffer );
+	s_fns.BufferSubData( GL_ARRAY_BUFFER_ARB, offset, size, vertexData );
+	err = s_fns.GetError();
+	s_fns.BindBuffer( GL_ARRAY_BUFFER_ARB, (GLuint)oldArrayBuffer );
+
+	if ( err != GL_NO_ERROR ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+	}
+}
+
+void GLX_StaticWorld_UploadArenaIndexRange( StaticWorldStats *stats, int offset, const void *indexData, int size )
+{
+	GLint oldElementArrayBuffer = 0;
+	GLenum err;
+
+	if ( !stats || !stats->arenaIndexBuffer || !indexData || size <= 0 ) {
+		return;
+	}
+	if ( offset < 0 || offset > stats->arenaIndexBytes || size > stats->arenaIndexBytes - offset ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+		return;
+	}
+	if ( !s_fns.BindBuffer || !s_fns.BufferSubData ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+		return;
+	}
+
+	s_fns.GetIntegerv( GL_ELEMENT_ARRAY_BUFFER_BINDING_ARB, &oldElementArrayBuffer );
+	GLX_StaticWorld_ClearGLErrors();
+
+	s_fns.BindBuffer( GL_ELEMENT_ARRAY_BUFFER_ARB, stats->arenaIndexBuffer );
+	s_fns.BufferSubData( GL_ELEMENT_ARRAY_BUFFER_ARB, offset, size, indexData );
+	err = s_fns.GetError();
+	s_fns.BindBuffer( GL_ELEMENT_ARRAY_BUFFER_ARB, (GLuint)oldElementArrayBuffer );
+
+	if ( err != GL_NO_ERROR ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+	}
+}
+
+void GLX_StaticWorld_FinishArena( StaticWorldStats *stats, const void *indexData, int indexBytes )
+{
+	GLint oldElementArrayBuffer = 0;
+	GLenum err;
+
+	if ( !stats || !stats->arenaVertexBuffer ) {
+		return;
+	}
+	if ( !indexData ) {
+		if ( !stats->arenaIndexBuffer || indexBytes != stats->arenaIndexBytes ) {
+			GLX_StaticWorld_DeleteArena( stats );
+			stats->arenaFailures++;
+			return;
+		}
+		stats->arenaBuilds++;
+		stats->arenaReady = qtrue;
+		return;
+	}
+	if ( indexBytes <= 0 || !GLX_StaticWorld_ResolveFns() ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+		return;
+	}
+
+	s_fns.GetIntegerv( GL_ELEMENT_ARRAY_BUFFER_BINDING_ARB, &oldElementArrayBuffer );
+	GLX_StaticWorld_ClearGLErrors();
+
+	if ( !stats->arenaIndexBuffer ) {
+		s_fns.GenBuffers( 1, &stats->arenaIndexBuffer );
+		err = s_fns.GetError();
+		if ( err != GL_NO_ERROR || !stats->arenaIndexBuffer ) {
+			s_fns.BindBuffer( GL_ELEMENT_ARRAY_BUFFER_ARB, (GLuint)oldElementArrayBuffer );
+			GLX_StaticWorld_DeleteArena( stats );
+			stats->arenaFailures++;
+			return;
+		}
+	}
+
+	s_fns.BindBuffer( GL_ELEMENT_ARRAY_BUFFER_ARB, stats->arenaIndexBuffer );
+	s_fns.BufferData( GL_ELEMENT_ARRAY_BUFFER_ARB, indexBytes, indexData, GL_STATIC_DRAW_ARB );
+	err = s_fns.GetError();
+	s_fns.BindBuffer( GL_ELEMENT_ARRAY_BUFFER_ARB, (GLuint)oldElementArrayBuffer );
+
+	if ( err != GL_NO_ERROR ) {
+		GLX_StaticWorld_DeleteArena( stats );
+		stats->arenaFailures++;
+		return;
+	}
+
+	stats->arenaIndexBytes = indexBytes;
+	stats->arenaBuilds++;
+	stats->arenaReady = qtrue;
+}
+
 void GLX_StaticWorld_UploadArena( StaticWorldStats *stats, const void *vertexData, int vertexBytes,
 	const void *indexData, int indexBytes )
 {
@@ -1474,6 +1679,17 @@ void GLX_StaticWorld_UploadArena( StaticWorldStats *stats, const void *vertexDat
 	}
 
 	if ( !GLX_StaticWorld_ArenaUploadEnabled( *stats ) ) {
+		stats->arenaSkips++;
+		return;
+	}
+
+	// On 32-bit processes, duplicating a huge (>128 MiB) static world VBO/IBO
+	// alongside the legacy GL buffer objects doubles the OpenGL driver's 32-bit
+	// address-space footprint. Skip the mirror arena and draw from the primary
+	// VBO_world_data / VBO_world_indexes buffers instead.
+	if ( sizeof( void * ) <= 4 && vertexBytes > 0 && indexBytes > 0 &&
+		static_cast<size_t>( vertexBytes ) + static_cast<size_t>( indexBytes ) > 128u * 1024u * 1024u ) {
+		GLX_StaticWorld_DeleteArena( stats );
 		stats->arenaSkips++;
 		return;
 	}

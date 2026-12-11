@@ -431,6 +431,13 @@ typedef struct refimport_s {
 	// NULL.
 	const struct mohaaRenderImport_s *MOHAARender;
 
+	// Streamed random-access reads for large BSP files backed by an
+	// auto-deleting temporary file so 32-bit clients do not need a single
+	// contiguous allocation for the whole map. May be NULL in unit fixtures.
+	void	*(*FS_OpenLargeFileStream)( const char *qpath, int minBytes, int *outSize, unsigned int *outBlockChecksum );
+	qboolean (*FS_ReadTempStreamAt)( void *stream, int offset, void *dst, int length );
+	void	(*FS_CloseTempStream)( void *stream );
+
 } refimport_t;
 
 extern	refimport_t	ri;
