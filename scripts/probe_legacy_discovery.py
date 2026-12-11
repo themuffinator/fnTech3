@@ -464,8 +464,9 @@ def run_case(output, profile_key, server_kind, runtime, args):
                                 net_ip='127.0.0.1', net_port='0', net_enabled='1', cl_allowDownload='0',
                                 sv_master1='127.0.0.1' + port_text, sv_master2='', sv_master3='',
                                 sv_master4='', sv_master5='', com_steamIntegration='0', cl_motd='0')
+                master_arg = 0 if profile_key == 'stvef-mp' else 1
                 lines = ['wait 30', f'ping 127.0.0.1:{port}', 'wait 90',
-                         f'globalservers 1 {profile["protocol"]} full empty', 'wait 120', 'quit']
+                         f'globalservers {master_arg} {profile["protocol"]} full empty', 'wait 120', 'quit']
                 text = run_client(run, 'fntech3Client', exe, args.client_runtime, settings, client_home,
                                   profile['game'], lines, 90, 'qconsole.log', client_home)
                 result['fntech3ClientPing'] = ping_verdict(text, port)

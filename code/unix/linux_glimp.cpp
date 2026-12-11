@@ -186,6 +186,8 @@ cvar_t *in_forceCharset;
 cvar_t   *in_joystick      = NULL;
 cvar_t   *in_joystickDebug = NULL;
 cvar_t   *joy_threshold    = NULL;
+cvar_t   *joy_xbutton      = NULL;
+cvar_t   *joy_ybutton      = NULL;
 #endif
 
 static int mouse_accel_numerator;
@@ -3670,6 +3672,15 @@ void IN_Init( void )
 	joy_threshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE_ND ); // FIXME: in_joythreshold
 	Cvar_CheckRange( joy_threshold, "0", "1", CV_FLOAT );
 	Cvar_SetDescription( joy_threshold, "Threshold of joystick moving distance." );
+	if ( Com_GameIsSTVEF() ) {
+		joy_xbutton = Cvar_Get( "joy_xbutton", "1", CVAR_ARCHIVE );
+		joy_ybutton = Cvar_Get( "joy_ybutton", "0", CVAR_ARCHIVE );
+		Cvar_SetDescription( joy_xbutton, "Elite Force: 1 makes the joystick's X axis two direction keys, 0 an analog turn (a strafe while +strafe is held)." );
+		Cvar_SetDescription( joy_ybutton, "Elite Force: 1 makes the joystick's Y axis two direction keys, 0 analog forward movement (a look while +mlook is held)." );
+	} else {
+		joy_xbutton = NULL;
+		joy_ybutton = NULL;
+	}
 
 	IN_StartupJoystick(); // bk001130 - from cvs1.17 (mkv)
 #endif

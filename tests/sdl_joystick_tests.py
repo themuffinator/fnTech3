@@ -230,7 +230,9 @@ static const char *Key_GetBinding( int key ) {
 	return it == bindings.end() ? "" : it->second.c_str();
 }
 static qboolean quakeLiveProfile;
+static int stvefProfile;
 static qboolean CL_ModulesTakeGamepadKeys( void ) { return quakeLiveProfile; }
+static int Com_GameIsSTVEF( void ) { return stvefProfile; }
 struct QueuedEvent { int type, value, value2; };
 static std::vector<QueuedEvent> events;
 static void Com_QueueEvent( int, sysEventType_t type, int value, int value2, int, void * ) {
@@ -480,6 +482,132 @@ int main() {
 	IN_ShutdownJoystick();
 	assert( joystickRefs == 0 && gamepadRefs == 0 );
 
+	// Elite Force's joy_xbutton (default 1) and joy_ybutton (default 0) work on
+	// both recognised gamepads and raw sticks, without affecting other profiles.
+	joy_xbutton = Cvar_Get( "joy_xbutton", "1", CVAR_ARCHIVE );
+	joy_ybutton = Cvar_Get( "joy_ybutton", "0", CVAR_ARCHIVE );
+	devices = { { 7, "Arcade stick", false }, { 9, "Pad", true } };
+	SetCvar( "in_joystickNo", "1" );
+	SetCvar( "in_joystickUseAnalog", "0" );
+
+	// Non-STVEF profiles ignore joy_xbutton / joy_ybutton even if both are 0.
+	stvefProfile = 0;
+	SetCvar( "joy_xbutton", "0" );
+	SetCvar( "joy_ybutton", "0" );
+	OpenDevices( qfalse );
+	Clear();
+	padAxes[SDL_GAMEPAD_AXIS_LEFTX] = -32768;
+	padAxes[SDL_GAMEPAD_AXIS_LEFTY] = -32768;
+	Poll();
+	ExpectKeys( { { K_LEFTARROW, qtrue }, { K_UPARROW, qtrue } } );
+	Clear();
+	IN_ShutdownJoystick();
+
+	// STVEF recognised gamepad: default X=button (1), Y=analog (0).
+	stvefProfile = 1;
+	SetCvar( "joy_xbutton", "1" );
+	SetCvar( "joy_ybutton", "0" );
+	OpenDevices( qfalse );
+	Clear();
+	padAxes[SDL_GAMEPAD_AXIS_LEFTX] = 32767;
+	padAxes[SDL_GAMEPAD_AXIS_LEFTY] = -32768;
+	Poll();
+	assert( events.size() == 2 );
+	assert( events[0].type == SE_KEY && events[0].value == K_RIGHTARROW && events[0].value2 == qtrue );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_FORWARD && events[1].value2 == 127 );
+	// Held analog axis re-queues every frame (matching retail/WinMM); key does not repeat.
+	Poll();
+	assert( events.size() == 1 );
+	assert( events[0].type == SE_JOYSTICK_AXIS && events[0].value == AXIS_FORWARD && events[0].value2 == 127 );
+	// Live toggle joy_xbutton 1 -> 0 while held: releases arrow key and emits AXIS_SIDE.
+	SetCvar( "joy_xbutton", "0" );
+	Poll();
+	assert( events.size() == 3 );
+	assert( events[0].type == SE_KEY && events[0].value == K_RIGHTARROW && events[0].value2 == qfalse );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_SIDE && events[1].value2 == -127 );
+	assert( events[2].type == SE_JOYSTICK_AXIS && events[2].value == AXIS_FORWARD && events[2].value2 == 127 );
+	// Live toggle joy_xbutton 0 -> 1 while held: presses arrow key and zeroes AXIS_SIDE once.
+	SetCvar( "joy_xbutton", "1" );
+	Poll();
+	assert( events.size() == 3 );
+	assert( events[0].type == SE_KEY && events[0].value == K_RIGHTARROW && events[0].value2 == qtrue );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_SIDE && events[1].value2 == 0 );
+	assert( events[2].type == SE_JOYSTICK_AXIS && events[2].value == AXIS_FORWARD && events[2].value2 == 127 );
+	// Next frame does not re-queue the zeroed AXIS_SIDE.
+	Poll();
+	assert( events.size() == 1 );
+	assert( events[0].type == SE_JOYSTICK_AXIS && events[0].value == AXIS_FORWARD && events[0].value2 == 127 );
+	// Raising threshold to 1.0 releases both arrow and analog axis cleanly.
+	threshold.value = 1.0f;
+	Poll();
+	assert( events.size() == 2 );
+	assert( events[0].type == SE_KEY && events[0].value == K_RIGHTARROW && events[0].value2 == qfalse );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_FORWARD && events[1].value2 == 0 );
+	Poll();
+	assert( events.empty() );
+	threshold.value = 0.15f;
+	// Input reset drops stick_state; held Y re-emits immediately on next poll.
+	padAxes[SDL_GAMEPAD_AXIS_LEFTX] = 0;
+	padAxes[SDL_GAMEPAD_AXIS_LEFTY] = -32768;
+	Poll();
+	assert( events.size() == 1 && events[0].type == SE_JOYSTICK_AXIS && events[0].value2 == 127 );
+	stick_state = {};
+	Poll();
+	assert( events.size() == 1 && events[0].type == SE_JOYSTICK_AXIS && events[0].value2 == 127 );
+	Clear();
+	// Releasing to center queues 0 once, then stays silent.
+	padAxes[SDL_GAMEPAD_AXIS_LEFTY] = 32767;
+	Poll();
+	assert( events.size() == 1 && events[0].type == SE_JOYSTICK_AXIS && events[0].value2 == -127 );
+	padAxes[SDL_GAMEPAD_AXIS_LEFTY] = 0;
+	Poll();
+	assert( events.size() == 1 && events[0].type == SE_JOYSTICK_AXIS && events[0].value2 == 0 );
+	Poll();
+	assert( events.empty() );
+	IN_ShutdownJoystick();
+
+	// STVEF raw joystick (unrecognised device): same switch behavior on axes 0/1.
+	devices = { { 7, "Arcade stick", false } };
+	SetCvar( "in_joystickNo", "0" );
+	SetCvar( "joy_xbutton", "1" );
+	SetCvar( "joy_ybutton", "0" );
+	rawButtonCount = 2;
+	rawAxisCount = 2;
+	memset( rawButtons, 0, sizeof( rawButtons ) );
+	memset( rawAxes, 0, sizeof( rawAxes ) );
+	OpenDevices( qfalse );
+	assert( openedStick == 7 && !gamepad );
+	rawAxes[0] = -32768;
+	rawAxes[1] = -32768;
+	Poll();
+	assert( events.size() == 2 );
+	assert( events[0].type == SE_KEY && events[0].value == K_LEFTARROW && events[0].value2 == qtrue );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_FORWARD && events[1].value2 == 127 );
+	// Live toggle joy_ybutton 0 -> 1: presses K_UPARROW and zeroes AXIS_FORWARD once.
+	SetCvar( "joy_ybutton", "1" );
+	Poll();
+	assert( events.size() == 2 );
+	assert( events[0].type == SE_KEY && events[0].value == K_UPARROW && events[0].value2 == qtrue );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_FORWARD && events[1].value2 == 0 );
+	// Toggle back to 0: releases K_UPARROW and resumes AXIS_FORWARD.
+	SetCvar( "joy_ybutton", "0" );
+	Poll();
+	assert( events.size() == 2 );
+	assert( events[0].type == SE_KEY && events[0].value == K_UPARROW && events[0].value2 == qfalse );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_FORWARD && events[1].value2 == 127 );
+	// Deadzone 1.0 releases raw AXIS_FORWARD to 0 once.
+	threshold.value = 1.0f;
+	Poll();
+	assert( events.size() == 2 );
+	assert( events[0].type == SE_KEY && events[0].value == K_LEFTARROW && events[0].value2 == qfalse );
+	assert( events[1].type == SE_JOYSTICK_AXIS && events[1].value == AXIS_FORWARD && events[1].value2 == 0 );
+	Poll();
+	assert( events.empty() );
+	threshold.value = 0.15f;
+	stvefProfile = 0;
+	IN_ShutdownJoystick();
+	assert( joystickRefs == 0 && gamepadRefs == 0 );
+
 	puts( "sdl joystick checks passed" );
 	return 0;
 }
@@ -506,6 +634,8 @@ def build_source() -> str:
         'static void IN_InitJoystick( void )\n{',
         'static void IN_ShutdownJoystick( void )\n{',
         'static qboolean KeyToAxisAndSign(int keynum, int *outAxis, int *outSign)\n{',
+        'static qboolean IN_JoyEliteForceAxisEnabled( int index )\n{',
+        'static void IN_JoyEliteForceAxis( int index, Sint16 rawAxis, float deadzone )\n{',
         'static void IN_GamepadMove( void )\n{',
         'static void IN_QueueHatKeys( Uint8 hat, int hatIndex, qboolean down )\n{',
         'static Uint8 IN_GetPackedHat( unsigned int hats, int index )\n{',
@@ -553,6 +683,93 @@ class SDLJoystickProducerTests(unittest.TestCase):
         self.assertIn('return Com_GameIsQuakeLive() ? qtrue : qfalse;', predicate)
         self.assertIn('qboolean CL_ModulesTakeGamepadKeys( void );',
                       (ROOT / 'code/client/client.h').read_text(encoding='utf-8'))
+
+    def test_linux_joystick_elite_force_axis_switches(self) -> None:
+        cxx = compiler()
+        if not cxx:
+            self.skipTest('No C++ compiler')
+        common = (ROOT / 'code/qcommon/qcommon.h').read_text(encoding='utf-8')
+        source = (ROOT / 'code/unix/linux_joystick.cpp').read_text(encoding='utf-8')
+        harness = ''.join([
+            PRELUDE,
+            block(common, 'typedef enum {\n\tAXIS_SIDE,', '} joystickAxis_t;'),
+            block(common, 'typedef enum {\n  // bk001129', '} sysEventType_t;'),
+            r'''
+struct cvar_t { int integer; float value; };
+static cvar_t xbuttonValue{ 1, 1.0f }, ybuttonValue{ 0, 0.0f };
+cvar_t *joy_xbutton = &xbuttonValue;
+cvar_t *joy_ybutton = &ybuttonValue;
+static int stvefProfile = 1;
+static int Com_GameIsSTVEF( void ) { return stvefProfile; }
+static int axes_state[8];
+static unsigned int old_axes;
+static int old_eliteforce_axes[2];
+struct QueuedEvent { int type, value, value2; };
+static std::vector<QueuedEvent> events;
+static void Sys_QueEvent( int, sysEventType_t type, int value, int value2, int, void * ) {
+	events.push_back( { type, value, value2 } );
+}
+''',
+            function(source, 'void IN_ResetJoystickState( void )\n{'),
+            function(source, 'static qboolean IN_JoyEliteForceAxisEnabled( int index )\n{'),
+            function(source, 'static void IN_JoyEliteForceAxes( float deadzone )\n{'),
+            r'''
+int main() {
+	// Default STVEF: X=button (1), Y=analog (0).
+	axes_state[0] = 32767;
+	axes_state[1] = -32768;
+	assert( !IN_JoyEliteForceAxisEnabled( 0 ) && IN_JoyEliteForceAxisEnabled( 1 ) );
+	IN_JoyEliteForceAxes( 0.15f );
+	assert( events.size() == 1 && events[0].type == SE_JOYSTICK_AXIS );
+	assert( events[0].value == AXIS_FORWARD && events[0].value2 == 127 );
+	// Steady held stick re-queues every frame.
+	events.clear();
+	IN_JoyEliteForceAxes( 0.15f );
+	assert( events.size() == 1 && events[0].value == AXIS_FORWARD && events[0].value2 == 127 );
+	// Toggle Y back to button while held -> zeroes AXIS_FORWARD once.
+	ybuttonValue.integer = 1;
+	events.clear();
+	IN_JoyEliteForceAxes( 0.15f );
+	assert( events.size() == 1 && events[0].value == AXIS_FORWARD && events[0].value2 == 0 );
+	events.clear();
+	IN_JoyEliteForceAxes( 0.15f );
+	assert( events.empty() );
+	// Toggle X to analog -> emits AXIS_SIDE = -127; deadzone 1.0 zeroes once.
+	xbuttonValue.integer = 0;
+	events.clear();
+	IN_JoyEliteForceAxes( 0.15f );
+	assert( events.size() == 1 && events[0].value == AXIS_SIDE && events[0].value2 == -127 );
+	events.clear();
+	IN_JoyEliteForceAxes( 1.0f );
+	assert( events.size() == 1 && events[0].value == AXIS_SIDE && events[0].value2 == 0 );
+	// Reset clears cached axis state; non-STVEF disables both switches.
+	IN_ResetJoystickState();
+	stvefProfile = 0;
+	assert( !IN_JoyEliteForceAxisEnabled( 0 ) && !IN_JoyEliteForceAxisEnabled( 1 ) );
+	events.clear();
+	IN_JoyEliteForceAxes( 0.15f );
+	assert( events.empty() );
+	puts( "linux joystick checks passed" );
+	return 0;
+}
+'''
+        ])
+        (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='linux-joystick-', dir=ROOT / '.tmp') as temp:
+            folder = Path(temp)
+            cpp = folder / 'probe.cpp'
+            exe = folder / ('probe.exe' if os.name == 'nt' else 'probe')
+            cpp.write_text(harness, encoding='utf-8')
+            build = subprocess.run(
+                [cxx, *compiler_target_args(cxx), '-std=c++17', '-O1',
+                 '-Wall', '-Werror', '-I', str(ROOT), str(cpp), '-o', str(exe)],
+                cwd=folder, capture_output=True, text=True, timeout=120)
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            run = subprocess.run(
+                [str(exe)], cwd=folder, capture_output=True, text=True, timeout=30,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn('linux joystick checks passed', run.stdout)
 
 
 if __name__ == '__main__':

@@ -392,6 +392,7 @@ static void Raw(int x,int y,int w,int h,int cols,int rows,const byte *data,float
 static void Legacy(int x,int y,int w,int h,int cols,int rows,const byte *data,int,bool) {
  Raw(x,y,w,h,cols,rows,data,1);
 }
+static void CL_UIAdjustStretchedRect(std::int32_t*,std::int32_t*,std::int32_t*,std::int32_t*){}
 static struct {
  decltype(&Legacy) DrawStretchRaw=Legacy;
  decltype(&Raw) DrawSTVEFRaw=Raw;

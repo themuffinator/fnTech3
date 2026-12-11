@@ -24,7 +24,7 @@ qboolean SV_ReadGameClient(int n,playerState_t *out){
 static void SV_SnapshotViewOrigin(const client_t*,const playerState_t&,vec3_t origin){
  VectorCopy(viewOrigin,origin);
 }
-static void SV_AddAudioReachableEntities(const vec3_t,int,clientSnapshot_t*,SnapshotEntityNumbers&){}
+static void SV_AddAudioReachableEntities(const vec3_t,int,clientSnapshot_t*,SnapshotEntityNumbers&,int){}
 // The Ritual engines walk their own entity list (tests/alice_snapshot_source_tests.py);
 // none of the profiles here is one.
 int Com_GameIsRitual(){return profile==COM_GAME_ALICE||profile==COM_GAME_FAKK2;}
@@ -115,7 +115,11 @@ class STVEFSPSnapshotTests(unittest.TestCase):
 #include <cstdlib>
 #undef assert
 #define assert(x) do { if(!(x)){std::fprintf(stderr,"line %d profile %d: %s\n",__LINE__,int(profile),#x);std::exit(1);} } while(0)''')
-        text = host + body + EXTRA + function(source, 'static void SV_BuildClientSnapshot(') + CHECKS
+        text = host + r'''
+enum class SnapshotGameVisibility{Normal,Forced,Suppressed};
+static int SV_SnapshotSingleClientNum(const clientSnapshot_t *f,int){return f->ps.clientNum;}
+static SnapshotGameVisibility SV_GameSnapshotVisibility(int,int){return SnapshotGameVisibility::Normal;}
+''' + body + EXTRA + function(source, 'static void SV_BuildClientSnapshot(') + CHECKS
         target = compiler_target_args(compiler)
         if not target:
             target = ['-DFNTECH3_Q3_ONLY'] if os.name == 'nt' else ['-m32']

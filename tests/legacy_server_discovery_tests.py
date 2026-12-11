@@ -450,10 +450,12 @@ int main() {
         source = '#include <array>\n#include <cstdarg>\n#include <cstdio>\n#include <cstring>\n#include <string>\n' + \
             PREDICATES + r'''
 #define MAX_STRING_CHARS 1024
+#define MAX_CLIENTS 64
 struct cvar_t { int integer; };
 struct client_t;
 static cvar_t dedicatedValue{1}, runningValue{1};
 static cvar_t *com_dedicated = &dedicatedValue, *com_sv_running = &runningValue;
+static bool SV_GameQueryExportsAvailable(void) { return false; }
 static std::string args, printed, sent;
 static int argc;
 static int Cmd_Argc(void) { return argc; }

@@ -760,6 +760,42 @@ bool IsRegularFile( const std::filesystem::path &path )
 	return regular && !error;
 }
 
+bool IsDirectory( const std::filesystem::path &path )
+{
+	std::error_code error;
+	const bool directory = std::filesystem::is_directory( path, error );
+	return directory && !error;
+}
+
+/* Resolve one path component case-insensitively on case-sensitive filesystems
+ * (for example, retail Elite Force's BaseEF/ against baseEF). An exact match
+ * wins without scanning; otherwise a unique case-insensitive match is used. */
+std::filesystem::path ResolveCaseInsensitiveEntry(
+	const std::filesystem::path &parent, const char *name, bool wantDirectory )
+{
+	if ( !name || !name[0] ) return {};
+	const auto exact = parent / name;
+	if ( wantDirectory ? IsDirectory( exact ) : IsRegularFile( exact ) ) {
+		return exact;
+	}
+	if ( !IsDirectory( parent ) ) return {};
+	std::error_code error;
+	std::filesystem::path matched;
+	for ( const auto &entry : std::filesystem::directory_iterator( parent, error ) ) {
+		if ( error ) break;
+		const auto entryName = entry.path().filename().u8string();
+		if ( !EqualsIgnoreCase( entryName.c_str(), name ) ) continue;
+		if ( !( wantDirectory ? IsDirectory( entry.path() ) : IsRegularFile( entry.path() ) ) ) {
+			continue;
+		}
+		if ( !matched.empty() ) {
+			return {};
+		}
+		matched = entry.path();
+	}
+	return matched;
+}
+
 bool HasPakPrefix( const char *name, const char *prefix )
 {
 	if ( !name || !prefix ) return false;
@@ -1483,8 +1519,10 @@ unsigned Com_ProbeGameProfileMarkers( const char *rootPath )
 		std::vector<ProbedPak> probed;
 		for ( const auto &profile : profiles ) {
 			if ( !profile.basePakName ) continue;
-			const auto pak = root / profile.baseGame / profile.basePakName;
-			if ( !IsRegularFile( pak ) ) continue;
+			const auto gameDir = ResolveCaseInsensitiveEntry( root, profile.baseGame, true );
+			if ( gameDir.empty() ) continue;
+			const auto pak = ResolveCaseInsensitiveEntry( gameDir, profile.basePakName, false );
+			if ( pak.empty() ) continue;
 			ProbedPak *entry = nullptr;
 			for ( auto &candidate : probed ) {
 				std::error_code error;

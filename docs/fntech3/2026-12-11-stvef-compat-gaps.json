@@ -1,0 +1,163 @@
+{
+  "record": "2026-12-11-stvef-compat-gaps.md",
+  "date": "2026-12-11",
+  "profiles": [
+    "stvef-sp",
+    "stvef-mp"
+  ],
+  "evidence": [
+    "Source",
+    "Unit",
+    "Fixture",
+    "Build",
+    "Live subset"
+  ],
+  "gatesClosed": [],
+  "baseCommit": "8eb9b2b7e84be57b8aff45cc89d889332a6c34c1",
+  "platform": "Windows x86 (MSVC 32-bit, /W4 /WX)",
+  "installation": {
+    "path": "E:\\Games\\Star Trek Voyager Elite Force",
+    "readOnlyUnchanged": true
+  },
+  "runtime": {
+    "client": ".tmp/runtime/stvef-compat-after3/fntech3.exe",
+    "clientSha256": "74E761271314DC3C15F4CDE5D60EEA3CABD3F34701056E3B0CC04073E052693D",
+    "glxDllSha256": "F2C55C5B8CC362014868817A2338F2721D55ACAF851E8F65193111B44939502C",
+    "vkDllSha256": "D46FB641FA0E32B52C60B8067C0A47E8F7EFF8EA3B841E5D661382544F8A3FAB",
+    "note": "Linked from freshly compiled meson/build/win32-dev object files into .tmp/runtime/stvef-compat-after3 while a parallel Alice test session held meson/build/win32-dev/fntech3.exe open."
+  },
+  "fixes": [
+    {
+      "id": "stvef-menu-aspect",
+      "summary": "Fix double-stretched cl_menuAspect 0 clipping and ignored cl_menuAspect 1 for STVEF SP and MP menus, 3D menu viewports, and SP DrawStretchRaw previews.",
+      "retailEvidence": [
+        "efuix86.dll UI_Init 0x4000619d..0x400061fa, UI_AdjustFrom640 0x40006340, DrawStretchRaw caller 0x400122c4..0x40012305 (xscale=vidWidth/640, yscale=vidHeight/480, no biasX)",
+        "BaseEF/pak2.pk3 vm/ui.qvm insns 6620..6676 (uis.xscale=vidWidth/640, uis.yscale=vidHeight/480, no biasX)"
+      ],
+      "files": [
+        "code/client/cl_ui.cpp",
+        "code/client/client_stvef_sp_ui.hpp",
+        "tests/ui_viewport_tests.py",
+        "tests/stvef_sp_raw_image_tests.py"
+      ]
+    },
+    {
+      "id": "stvef-globalservers-index",
+      "summary": "Honour retail 0-based globalservers <master# 0-4> -> sv_master1..sv_master5 for stvef-mp, use STEF1 on IPv6 getserversExt, and append ' demo' when fs_restrict is non-zero.",
+      "retailEvidence": [
+        "BaseEF/pak2.pk3 vm/ui.qvm ArenaServers_DoRefresh insns 61643..61770 (CONST 1; SUB at 61658..61659 maps INTERNET1..5 to globalservers 0..4)",
+        "stvoyHM.exe 1.20 CL_GlobalServers_f 0x4101d0 (usage 0-4 at 0x4c2ca8, inc esi at 0x41021b, fs_restrict demo suffix at 0x4102b4)"
+      ],
+      "files": [
+        "code/client/cl_main.cpp",
+        "scripts/probe_legacy_discovery.py",
+        "tests/stvef_master_list_tests.py"
+      ]
+    },
+    {
+      "id": "stvef-sdl3-linux-joystick-switches",
+      "summary": "Register and honour Elite Force's joy_xbutton and joy_ybutton switches in SDL3 (gamepad and raw stick) and native Linux joystick backends.",
+      "retailEvidence": [
+        "stvoyHM.exe 0x43ece0/0x43ecf6, 0x43f66f/0x43f6d1",
+        "stvoy.exe 0x42d5a3/0x42d5bc, 0x42da67/0x42dad5"
+      ],
+      "files": [
+        "code/sdl/sdl_input.cpp",
+        "code/unix/linux_glimp.cpp",
+        "code/unix/linux_joystick.cpp",
+        "tests/sdl_joystick_tests.py",
+        "tests/input_system_source_tests.py"
+      ]
+    },
+    {
+      "id": "stvef-case-insensitive-baseef",
+      "summary": "Resolve retail BaseEF/ directory case-insensitively during profile marker probing and filesystem directory mounting while keeping canonical baseEF for pure checks and wire names.",
+      "files": [
+        "code/qcommon/game_profile.cpp",
+        "code/qcommon/files.c",
+        "tests/profile_marker_filesystem_tests.py"
+      ]
+    },
+    {
+      "id": "stvef-regression-test-repairs",
+      "summary": "Repair three broken STVEF/Raven test harnesses drifted by upstream FnQL helper signature changes.",
+      "files": [
+        "tests/stvef_sp_cadence_tests.py",
+        "tests/stvef_sp_snapshot_tests.py",
+        "tests/legacy_server_discovery_tests.py"
+      ]
+    }
+  ],
+  "tests": {
+    "stvefPythonDiscover": {
+      "command": "python -m unittest discover -s tests -p '*stvef*tests.py' -v",
+      "passed": 167,
+      "failed": 0
+    },
+    "mesonNative": {
+      "targets": [
+        "fntech3_demo_wire_profile",
+        "fntech3_game_profiles",
+        "fntech3_stvef_mp3_frames",
+        "fntech3_stvef_abi_layouts",
+        "fntech3_stvef_vm_rounding",
+        "fntech3_stvef_client_wire",
+        "fntech3_stvef_render_records",
+        "fnql_input_compat",
+        "fntech3_stvef_server_policy",
+        "fntech3_rtx_mdr_geometry",
+        "fntech3_runtime_mdr"
+      ],
+      "passed": 11,
+      "failed": 0
+    },
+    "additionalPythonSuites": {
+      "ui_viewport_tests": "ok",
+      "sdl_joystick_tests": "ok",
+      "winmm_joystick_tests": "ok",
+      "input_system_source_tests": "ok",
+      "legacy_server_discovery_tests": "ok",
+      "profile_marker_filesystem_tests": "ok",
+      "workshop_source_tests": "ok",
+      "jka_render_host_tests": "ok",
+      "render_record_adapter_tests": "ok",
+      "jk2_ui_render_tests": "ok",
+      "launch_and_transition_source_tests": "ok"
+    }
+  },
+  "liveProbes": {
+    "resolution": "1280x720 windowed (r_fullscreen 0)",
+    "menuAspect": [
+      "sp_menu_aspect0 (vk): full 16:9, zero edge clipping",
+      "sp_menu_aspect1 (vk, glx): centered 4:3 (960x720, 160 px pillarboxes)",
+      "mp_menu_aspect0 (vk): full 16:9, HOLOMATCH / HOLODECK 1 / copyright unclipped",
+      "mp_menu_aspect1 (vk, glx): centered 4:3 (960x720, 160 px pillarboxes)"
+    ],
+    "globalserversLoopback": {
+      "master1Received": [
+        "getservers 24 full empty"
+      ],
+      "master2Received": [
+        "getservers 24 full empty"
+      ],
+      "parsedServerCounts": [
+        1,
+        2
+      ],
+      "usage0To4Printed": true
+    },
+    "gameplay": [
+      "stvef-sp voy2 (glx): exit 0",
+      "stvef-sp voy2 (vk r_rt_mode 1 r_rt_backend 2): exit 0, compute BVH 42962 tris, 3094 lights",
+      "stvef-mp hm_borg1 (glx): exit 0",
+      "stvef-mp hm_borg1 (vk r_rt_mode 1 r_rt_backend 2): exit 0, compute BVH 14525 tris, 909 lights"
+    ]
+  },
+  "remainingOpen": [
+    "Physical keyboard, mouse, and joystick hardware checks",
+    "Subjective audio codec and German language listening checks",
+    "Live Holomatch internet source selection driven through the menu UI",
+    "Verification of a public fnTech3 server listing on efmaster.tjps.eu",
+    "Additional retail Elite Force installations beyond the proof copy"
+  ]
+}

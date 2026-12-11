@@ -81,6 +81,7 @@ const char *Com_GameHeartbeatName() { return HEARTBEAT_FOR_MASTER; }
 int Com_GameIsSTVEFSP() { return profile == COM_GAME_STVEF_SP; }
 int Com_GameIsSTVEF() { return profile == COM_GAME_STVEF_SP || profile == COM_GAME_STVEF_MP; }
 int Com_GameIsSTVEFMP() { return profile == COM_GAME_STVEF_MP; }
+int Com_GameIsMOHAA() { return profile == COM_GAME_MOHAA; }
 // Q3Test and IHV use private snapshot callbacks; tick checks below observe
 // their production loop while their own tests cover the packet payloads.
 int Com_GameIsQ3Test() { return profile == COM_GAME_Q3TEST; }
@@ -110,7 +111,10 @@ static void SV_TrackCvarChanges() {}
 static void Zmq_UpdatePasswords() {}
 static void Zmq_PumpRcon() {}
 static void SV_MOHAAGameSpyFrame() {}
+static bool SV_MOHAAAllowPaused() { return true; }
 static void SV_SteamP2PFrame() {}
+static void SV_SteamPublishServerInfo() {}
+static void SV_ExecutePendingAdminCommands() {}
 static void SV_BotFrame(int time) { botFrames.push_back(time); }
 static void SV_SetConfigstring(int, const char *) {}
 static void SV_UpdateQLCvarConfigstrings(bool) {}

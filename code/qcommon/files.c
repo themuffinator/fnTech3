@@ -312,6 +312,7 @@ typedef struct pack_s {
 typedef struct {
 	char		*path;		// c:\quake3
 	char		*gamedir;	// baseq3
+	char		*osGamedir;	// on-disk case variant (e.g. BaseEF) when different from gamedir
 	uint64_t	workshopItemId;
 	qboolean	rawPath;	// path is already the virtual game root
 } directory_t;
@@ -820,7 +821,7 @@ static char *FS_BuildSearchPathOSPath( const directory_t *dir, const char *qpath
 		return FS_BuildRawOSPath( dir->path, qpath );
 	}
 
-	return FS_BuildOSPath( dir->path, dir->gamedir, qpath );
+	return FS_BuildOSPath( dir->path, dir->osGamedir ? dir->osGamedir : dir->gamedir, qpath );
 }
 
 
@@ -6604,6 +6605,45 @@ static void FS_SortProfilePaks( char **names, int count )
 	}
 }
 
+/* Resolve a single game directory component case-insensitively on disk when
+ * the canonical name (for example, baseEF vs retail's BaseEF) does not match
+ * exact case on a case-sensitive filesystem. Logical search-path and pure pak
+ * names always keep the canonical `dir`. */
+static const char *FS_ResolveGameDirOnDisk( const char *path, const char *dir, char *out, size_t outSize )
+{
+	char **subdirs;
+	int numdirs = 0;
+	int i;
+	int matchIndex = -1;
+
+	if ( !path || !path[0] || !dir || !dir[0] || strchr( dir, '/' ) || strchr( dir, '\\' ) ) {
+		return dir;
+	}
+	if ( Sys_IsDirectory( FS_BuildOSPath( path, dir, NULL ) ) || !Sys_IsDirectory( path ) ) {
+		return dir;
+	}
+	subdirs = Sys_ListFiles( path, "/", NULL, &numdirs, 0 );
+	if ( !subdirs ) {
+		return dir;
+	}
+	for ( i = 0; i < numdirs; i++ ) {
+		if ( !Q_stricmp( subdirs[i], dir ) ) {
+			if ( matchIndex >= 0 ) {
+				matchIndex = -1;
+				break;
+			}
+			matchIndex = i;
+		}
+	}
+	if ( matchIndex >= 0 && strlen( subdirs[matchIndex] ) < outSize ) {
+		Q_strncpyz( out, subdirs[matchIndex], (int)outSize );
+		Sys_FreeFileList( subdirs );
+		return out;
+	}
+	Sys_FreeFileList( subdirs );
+	return dir;
+}
+
 static void FS_AddGameDirectoryInternal(
 	const char *path,
 	const char *dir,
@@ -6614,6 +6654,8 @@ static void FS_AddGameDirectoryInternal(
 	int				len;
 	searchpath_t	*search;
 	const char		*gamedir;
+	const char		*osDir;
+	char			resolvedDir[MAX_QPATH];
 	pack_t			*pak;
 	char			curpath[MAX_WORKSHOP_OSPATH];
 	char			*pakfile;
@@ -6626,6 +6668,7 @@ static void FS_AddGameDirectoryInternal(
 	int				pakwhich;
 	int				path_len;
 	int				dir_len;
+	int				osdir_len;
 
 	for ( sp = fs_searchpaths ; sp ; sp = sp->next ) {
 		if ( sp->dir && sp->dir->rawPath == rawPath
@@ -6639,6 +6682,8 @@ static void FS_AddGameDirectoryInternal(
 		Q_strncpyz( fs_gamedir, dir, sizeof( fs_gamedir ) );
 	}
 
+	osDir = rawPath ? dir : FS_ResolveGameDirOnDisk( path, dir, resolvedDir, sizeof( resolvedDir ) );
+
 	//
 	// add the directory to the search path
 	//
@@ -6646,7 +6691,8 @@ static void FS_AddGameDirectoryInternal(
 	path_len = PAD( path_len, sizeof( int ) );
 	dir_len = (int) strlen( dir ) + 1;
 	dir_len = PAD( dir_len, sizeof( int ) );
-	len = sizeof( *search ) + sizeof( *search->dir ) + path_len + dir_len;
+	osdir_len = ( osDir != dir ) ? PAD( (int) strlen( osDir ) + 1, sizeof( int ) ) : 0;
+	len = sizeof( *search ) + sizeof( *search->dir ) + path_len + dir_len + osdir_len;
 
 	search = Z_TagMalloc( len, TAG_SEARCH_PATH );
 	Com_Memset( search, 0, len );
@@ -6656,6 +6702,12 @@ static void FS_AddGameDirectoryInternal(
 
 	strcpy( search->dir->path, path );
 	strcpy( search->dir->gamedir, dir );
+	if ( osdir_len > 0 ) {
+		search->dir->osGamedir = (char*)( search->dir->gamedir + dir_len );
+		strcpy( search->dir->osGamedir, osDir );
+	} else {
+		search->dir->osGamedir = search->dir->gamedir;
+	}
 	search->dir->workshopItemId = workshopItemId;
 	search->dir->rawPath = rawPath;
 	search->policy = workshopItemId != 0 ? DIR_ALLOW : DIR_STATIC;
@@ -6675,7 +6727,7 @@ static void FS_AddGameDirectoryInternal(
 	if ( rawPath ) {
 		Q_strncpyz( curpath, FS_BuildRawOSPath( path, NULL ), sizeof( curpath ) );
 	} else {
-		Q_strncpyz( curpath, FS_BuildOSPath( path, dir, NULL ), sizeof( curpath ) );
+		Q_strncpyz( curpath, FS_BuildOSPath( path, search->dir->osGamedir, NULL ), sizeof( curpath ) );
 	}
 
 	// Get package files
@@ -6730,7 +6782,7 @@ static void FS_AddGameDirectoryInternal(
 			if ( rawPath ) {
 				pakfile = FS_BuildRawOSPath( path, pakfiles[pakfilesi] );
 			} else {
-				pakfile = FS_BuildOSPath( path, dir, pakfiles[pakfilesi] );
+				pakfile = FS_BuildOSPath( path, osDir, pakfiles[pakfilesi] );
 			}
 			if ( pakfile[0] == '\0' ) {
 				pakfilesi++;
@@ -6813,6 +6865,7 @@ static void FS_AddGameDirectoryInternal(
 
 			strcpy( search->dir->path, directoryPath );
 			strcpy( search->dir->gamedir, directoryGame );
+			search->dir->osGamedir = search->dir->gamedir;
 			search->dir->workshopItemId = workshopItemId;
 			search->dir->rawPath = directoryRawPath;
 

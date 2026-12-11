@@ -500,7 +500,7 @@ long play are still to be checked. See the
 
 ## Star Trek Voyager: Elite Force (`stvef-sp`, `stvef-mp`)
 
-**What you need:** Elite Force version 1.20, with its `baseEF` folder. Single
+**What you need:** Elite Force version 1.20, with its `baseEF` (or `BaseEF`) folder. Single
 player and Holomatch share it, so always name the mode.
 
 **Status:** experimental, in the normal download.
@@ -546,8 +546,8 @@ See the [Elite Force details](fntech3/COMPATIBILITY.md#elite-force-gate-matrix).
   and keys, if they stop responding.
 - The controls menus keep their settings as the original does, turn speed
   included. Their joystick switch and threshold work
-  ([Joysticks and gamepads](#joysticks-and-gamepads)). In the Windows
-  download, so do "X axis as button" and "Y axis as button": with the first
+  ([Joysticks and gamepads](#joysticks-and-gamepads)), and so do "X axis as
+  button" and "Y axis as button": with the first
   off, the stick's left and right turn you smoothly instead of acting as
   arrow keys, and with the second off, its forward and back move you
   smoothly. As in the original, the second starts off, and a full stick
@@ -558,8 +558,9 @@ See the [Elite Force details](fntech3/COMPATIBILITY.md#elite-force-gate-matrix).
   `sv_cheats 1` in the console turns on cheats in the middle of a level. The
   single-player voice volume slider does nothing, as in the original.
 - On a widescreen display the LCARS gauges keep their shape in the lower
-  corners and the view widens, and the brackets single player draws around a
-  target stay on it ([Widescreen guide](ASPECT_CORRECTION.md)).
+  corners and the view widens, the brackets single player draws around a
+  target stay on it, and `cl_menuAspect 1` centers the menus in a 4:3 frame
+  ([Widescreen guide](ASPECT_CORRECTION.md)).
 
 ## Star Wars Jedi Knight: Jedi Academy (`jka-sp`, `jka-mp`)
 
