@@ -289,6 +289,10 @@ void GLX_StaticWorld_RecordBatches( StaticWorldStats *stats, int batches, int la
 void GLX_StaticWorld_RecordPacket( StaticWorldStats *stats, const char *shaderName, int sort,
 	int surfaces, int vertexes, int indexes, int firstItem, int itemCount, int vertexOffset, int vertexBytes,
 	int indexOffset, int indexBytes, int shaderStagePasses, int flags );
+void GLX_StaticWorld_BeginArena( StaticWorldStats *stats, int vertexBytes, int indexBytes );
+void GLX_StaticWorld_UploadArenaVertexRange( StaticWorldStats *stats, int offset, const void *vertexData, int size );
+void GLX_StaticWorld_UploadArenaIndexRange( StaticWorldStats *stats, int offset, const void *indexData, int size );
+void GLX_StaticWorld_FinishArena( StaticWorldStats *stats, const void *indexData, int indexBytes );
 void GLX_StaticWorld_UploadArena( StaticWorldStats *stats, const void *vertexData, int vertexBytes,
 	const void *indexData, int indexBytes );
 void GLX_StaticWorld_UploadIndirectCommands( StaticWorldStats *stats, qboolean drawIndirectAvailable );

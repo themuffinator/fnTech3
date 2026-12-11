@@ -22,7 +22,7 @@
 #define STAGING_BUFFER_MIN_SIZE   (256 * 1024)
 
 #define IMAGE_CHUNK_SIZE (32 * 1024 * 1024)
-#define MAX_IMAGE_CHUNKS 56
+#define MAX_IMAGE_CHUNKS 1024
 
 #define NUM_COMMAND_BUFFERS 2	// number of command buffers / render semaphores / framebuffer sets
 
@@ -442,6 +442,10 @@ void vk_draw_world_cel_outline( void );
 void vk_draw_global_fog( void );
 qboolean vk_draw_underwater( void );
 
+qboolean vk_begin_vbo( int vbo_size );
+void vk_upload_vbo_data( int dst_offset, const void *data, int size );
+void vk_end_vbo( void );
+void vk_release_vbo( void );
 qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size );
 void vk_update_mvp( const float *m );
 
@@ -1051,6 +1055,7 @@ typedef struct {
 	uint32_t liquidSnapshotHeight;
 
 	uint32_t image_chunk_size;
+	VkDeviceSize dedicated_memory_size;
 
 	uint32_t maxBoundDescriptorSets;
 	uint32_t mainLayoutSetCount;	// sets in vk.pipeline_layout: VK_DESC_COUNT, or 4 on devices bound to 4
@@ -1100,7 +1105,8 @@ typedef struct {
 	// Memory allocations.
 	//
 	int num_image_chunks;
-	ImageChunk image_chunks[MAX_IMAGE_CHUNKS];
+	int image_chunks_capacity;
+	ImageChunk *image_chunks;
 
 	//
 	// State.

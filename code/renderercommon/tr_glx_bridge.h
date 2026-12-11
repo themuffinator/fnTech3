@@ -1034,6 +1034,50 @@ static ID_INLINE void GLX_CompatRecordStaticWorldPacket( const char *shaderName,
 #endif
 }
 
+static ID_INLINE void GLX_CompatBeginStaticWorldArena( int vertexBytes, int indexBytes )
+{
+#ifdef RENDERER_GLX
+	GLX_Renderer_BeginStaticWorldArena( vertexBytes, indexBytes );
+#else
+	(void)vertexBytes;
+	(void)indexBytes;
+#endif
+}
+
+static ID_INLINE void GLX_CompatUploadStaticWorldArenaVertexRange( int offset,
+	const void *vertexData, int size )
+{
+#ifdef RENDERER_GLX
+	GLX_Renderer_UploadStaticWorldArenaVertexRange( offset, vertexData, size );
+#else
+	(void)offset;
+	(void)vertexData;
+	(void)size;
+#endif
+}
+
+static ID_INLINE void GLX_CompatUploadStaticWorldArenaIndexRange( int offset,
+	const void *indexData, int size )
+{
+#ifdef RENDERER_GLX
+	GLX_Renderer_UploadStaticWorldArenaIndexRange( offset, indexData, size );
+#else
+	(void)offset;
+	(void)indexData;
+	(void)size;
+#endif
+}
+
+static ID_INLINE void GLX_CompatFinishStaticWorldArena( const void *indexData, int indexBytes )
+{
+#ifdef RENDERER_GLX
+	GLX_Renderer_FinishStaticWorldArena( indexData, indexBytes );
+#else
+	(void)indexData;
+	(void)indexBytes;
+#endif
+}
+
 static ID_INLINE void GLX_CompatUploadStaticWorldArena( const void *vertexData,
 	int vertexBytes, const void *indexData, int indexBytes )
 {

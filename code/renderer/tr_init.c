@@ -3838,6 +3838,7 @@ static void RE_Shutdown( refShutdownCode_t code ) {
 #ifdef USE_VBO
 		VBO_Cleanup();
 #endif
+		R_FreeWorldStreamBuffers();
 
 		R_ClearSymTables();
 

@@ -285,7 +285,8 @@ typedef char GLchar;
 	GLE( void, glGenBuffersARB, GLsizei n, GLuint *buffers ) \
 	GLE( void, glDeleteBuffersARB, GLsizei n, const GLuint *buffers ) \
 	GLE( void, glBindBufferARB, GLenum target, GLuint buffer ) \
-	GLE( void, glBufferDataARB, GLenum target, GLsizeiptrARB size, const GLvoid *data, GLenum usage )
+	GLE( void, glBufferDataARB, GLenum target, GLsizeiptrARB size, const GLvoid *data, GLenum usage ) \
+	GLE( void, glBufferSubDataARB, GLenum target, GLintptrARB offset, GLsizeiptrARB size, const GLvoid *data )
 
 #define QGL_OCCLUSION_QUERY_PROCS \
 	GLE( void, glGenQueriesARB, GLsizei n, GLuint *ids ) \

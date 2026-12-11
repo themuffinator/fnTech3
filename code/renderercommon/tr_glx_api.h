@@ -168,6 +168,10 @@ void GLX_Renderer_RecordStaticWorldBatches( int batches, int largestBatchSurface
 void GLX_Renderer_RecordStaticWorldPacket( const char *shaderName, int sort,
 	int surfaces, int vertexes, int indexes, int firstItem, int itemCount, int vertexOffset, int vertexBytes,
 	int indexOffset, int indexBytes, int shaderStagePasses, int flags );
+void GLX_Renderer_BeginStaticWorldArena( int vertexBytes, int indexBytes );
+void GLX_Renderer_UploadStaticWorldArenaVertexRange( int offset, const void *vertexData, int size );
+void GLX_Renderer_UploadStaticWorldArenaIndexRange( int offset, const void *indexData, int size );
+void GLX_Renderer_FinishStaticWorldArena( const void *indexData, int indexBytes );
 void GLX_Renderer_UploadStaticWorldArena( const void *vertexData, int vertexBytes,
 	const void *indexData, int indexBytes );
 unsigned int GLX_Renderer_StaticWorldArenaVertexBuffer( void );

@@ -3645,28 +3645,50 @@ static void R_SetParent( mnode_t *node, mnode_t *parent )
 }
 
 
+typedef struct {
+	int planeNum;
+	int nodeIndex;
+} nodePlaneRef_t;
+
+static int R_CompareNodePlaneRef( const void *a, const void *b ) {
+	const nodePlaneRef_t *pa = (const nodePlaneRef_t *)a;
+	const nodePlaneRef_t *pb = (const nodePlaneRef_t *)b;
+	if ( pa->planeNum < pb->planeNum ) {
+		return -1;
+	}
+	if ( pa->planeNum > pb->planeNum ) {
+		return 1;
+	}
+	return ( pa->nodeIndex < pb->nodeIndex ) ? -1 : ( pa->nodeIndex > pb->nodeIndex ? 1 : 0 );
+}
+
+
 /*
 =================
 R_LoadNodesAndLeafs
 =================
 */
-static void R_LoadNodesAndLeafs( const lump_t *nodeLump, const lump_t *leafLump ) {
+static void R_LoadNodesAndLeafs( const lump_t *nodeLump, const lump_t *leafLump, const lump_t *planeLump ) {
 	int			i, j, p;
-	const dnode_t		*in;
+	const dnode_t		*in, *inNodes;
+	const dplane_t		*inPlanes;
 	dleaf_t		*inLeaf;
 	mnode_t 	*out;
-	int			numNodes, numLeafs;
+	int			numNodes, numLeafs, numRawPlanes;
 	int			node, child;
 	void		*scratch;
 	bspTreeFault_t	fault;
 
-	in = (void *)(fileBase + nodeLump->fileofs);
+	inNodes = in = (void *)(fileBase + nodeLump->fileofs);
 	if (nodeLump->filelen % sizeof(dnode_t) ||
-		leafLump->filelen % sizeof(dleaf_t) ) {
+		leafLump->filelen % sizeof(dleaf_t) ||
+		planeLump->filelen % sizeof(dplane_t) ) {
 		ri.Error( ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name );
 	}
 	numNodes = nodeLump->filelen / sizeof(dnode_t);
 	numLeafs = leafLump->filelen / sizeof(dleaf_t);
+	numRawPlanes = planeLump->filelen / sizeof(dplane_t);
+	inPlanes = (const dplane_t *)(fileBase + planeLump->fileofs);
 
 	out = ri.Hunk_Alloc ( (numNodes + numLeafs) * sizeof(*out), h_low);	
 
@@ -3684,10 +3706,9 @@ static void R_LoadNodesAndLeafs( const lump_t *nodeLump, const lump_t *leafLump 
 		}
 	
 		p = LittleLong(in->planeNum);
-		if ( !BSP_IndexInside( p, s_worldData.numplanes ) ) {
+		if ( !BSP_IndexInside( p, numRawPlanes ) ) {
 			ri.Error( ERR_DROP, "%s(): node %i has a bad plane in %s", __func__, i, s_worldData.name );
 		}
-		out->plane = s_worldData.planes + p;
 
 		out->contents = CONTENTS_NODE;	// differentiate from leafs
 
@@ -3737,12 +3758,73 @@ static void R_LoadNodesAndLeafs( const lump_t *nodeLump, const lump_t *leafLump 
 
 	// every descent of the tree from node 0 must end, R_SetParent's first
 	scratch = ri.Hunk_AllocateTempMemory( BSP_NodeTreeScratchSize( numNodes ) );
-	fault = BSP_NodeTreeFault( (const dnode_t *)( fileBase + nodeLump->fileofs ), numNodes, numLeafs, scratch,
+	fault = BSP_NodeTreeFault( inNodes, numNodes, numLeafs, scratch,
 		&node, &child );
 	ri.Hunk_FreeTempMemory( scratch );
 	if ( fault != BSP_TREE_VALID ) {
 		ri.Error( ERR_DROP, "%s(): child %i of node %i %s in %s", __func__, child, node,
 			BSP_NodeTreeFaultText( fault ), s_worldData.name );
+	}
+
+	// Only planes referenced by BSP decision nodes survive map load in the
+	// renderer; compacting them avoids keeping millions of collision-only
+	// brush planes on the permanent hunk.
+	if ( numNodes > 0 ) {
+		nodePlaneRef_t *planeRefs;
+		cplane_t *planesOut;
+		int uniquePlanes;
+		int prevPlaneNum;
+		int outIdx;
+
+		planeRefs = (nodePlaneRef_t *)ri.Hunk_AllocateTempMemory( numNodes * (int)sizeof( *planeRefs ) );
+		for ( i = 0; i < numNodes; i++ ) {
+			planeRefs[i].planeNum = LittleLong( inNodes[i].planeNum );
+			planeRefs[i].nodeIndex = i;
+		}
+		qsort( planeRefs, (size_t)numNodes, sizeof( *planeRefs ), R_CompareNodePlaneRef );
+
+		uniquePlanes = 0;
+		prevPlaneNum = -1;
+		for ( i = 0; i < numNodes; i++ ) {
+			if ( planeRefs[i].planeNum != prevPlaneNum ) {
+				prevPlaneNum = planeRefs[i].planeNum;
+				uniquePlanes++;
+			}
+		}
+
+		planesOut = ri.Hunk_Alloc( uniquePlanes * (int)sizeof( *planesOut ), h_low );
+		s_worldData.planes = planesOut;
+		s_worldData.numplanes = uniquePlanes;
+
+		outIdx = -1;
+		prevPlaneNum = -1;
+		for ( i = 0; i < numNodes; i++ ) {
+			if ( planeRefs[i].planeNum != prevPlaneNum ) {
+				const dplane_t *srcPlane;
+				cplane_t *dstPlane;
+				int bits = 0;
+
+				prevPlaneNum = planeRefs[i].planeNum;
+				outIdx++;
+				srcPlane = &inPlanes[prevPlaneNum];
+				dstPlane = &planesOut[outIdx];
+				for ( j = 0; j < 3; j++ ) {
+					dstPlane->normal[j] = LittleFloat( srcPlane->normal[j] );
+					if ( dstPlane->normal[j] < 0 ) {
+						bits |= 1 << j;
+					}
+				}
+				dstPlane->dist = LittleFloat( srcPlane->dist );
+				dstPlane->type = PlaneTypeForNormal( dstPlane->normal );
+				dstPlane->signbits = (byte)bits;
+			}
+			s_worldData.nodes[planeRefs[i].nodeIndex].plane = &planesOut[outIdx];
+		}
+
+		ri.Hunk_FreeTempMemory( planeRefs );
+	} else {
+		s_worldData.planes = NULL;
+		s_worldData.numplanes = 0;
 	}
 
 	// chain descendants
@@ -3837,34 +3919,13 @@ R_LoadPlanes
 =================
 */
 static	void R_LoadPlanes( const lump_t *l ) {
-	int			i, j;
-	cplane_t	*out;
-	const dplane_t 	*in;
-	int			count;
-	int			bits;
-
-	in = (void *)(fileBase + l->fileofs);
-	if (l->filelen % sizeof(*in))
+	if (l->filelen % sizeof(dplane_t))
 		ri.Error( ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name );
-	count = l->filelen / sizeof(*in);
-	out = ri.Hunk_Alloc( count*2*sizeof(*out), h_low );
 
-	s_worldData.planes = out;
-	s_worldData.numplanes = count;
-
-	for ( i=0 ; i<count ; i++, in++, out++) {
-		bits = 0;
-		for (j=0 ; j<3 ; j++) {
-			out->normal[j] = LittleFloat (in->normal[j]);
-			if (out->normal[j] < 0) {
-				bits |= 1<<j;
-			}
-		}
-
-		out->dist = LittleFloat (in->dist);
-		out->type = PlaneTypeForNormal( out->normal );
-		out->signbits = bits;
-	}
+	// Node planes are compacted in R_LoadNodesAndLeafs() and fog planes are read
+	// directly from LUMP_PLANES in R_LoadFogs().
+	s_worldData.planes = NULL;
+	s_worldData.numplanes = 0;
 }
 
 
@@ -3887,13 +3948,14 @@ static void R_PreLoadFogs( const lump_t *l ) {
 R_LoadFogs
 =================
 */
-static void R_LoadFogs( const lump_t *l, const lump_t *brushesLump, const lump_t *sidesLump ) {
+static void R_LoadFogs( const lump_t *l, const lump_t *brushesLump, const lump_t *sidesLump, const lump_t *planesLump ) {
 	int			i, n;
 	fog_t		*out;
 	const dfog_t		*fogs;
 	const dbrush_t 	*brushes, *brush;
 	const dbrushside_t	*sides;
-	int			count, brushesCount, sidesCount;
+	const dplane_t		*planes;
+	int			count, brushesCount, sidesCount, planesCount;
 	int			sideNum;
 	int			planeNum;
 	shader_t	*shader;
@@ -3928,6 +3990,12 @@ static void R_LoadFogs( const lump_t *l, const lump_t *brushesLump, const lump_t
 	}
 	sidesCount = sidesLump->filelen / sizeof(*sides);
 
+	planes = (void *)(fileBase + planesLump->fileofs);
+	if (planesLump->filelen % sizeof(*planes)) {
+		ri.Error( ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name );
+	}
+	planesCount = planesLump->filelen / sizeof(*planes);
+
 	for ( i=0 ; i<count ; i++, fogs++) {
 		out->originalBrushNumber = LittleLong( fogs->brushNum );
 
@@ -3951,7 +4019,7 @@ static void R_LoadFogs( const lump_t *l, const lump_t *brushesLump, const lump_t
 				ri.Error( ERR_DROP, "fog brush sideNumber out of range" );
 			}
 			for ( sideNum = firstSide; sideNum < firstSide + 6; sideNum++ ) {
-				if ( !BSP_IndexInside( LittleLong( sides[ sideNum ].planeNum ), s_worldData.numplanes ) ) {
+				if ( !BSP_IndexInside( LittleLong( sides[ sideNum ].planeNum ), planesCount ) ) {
 					ri.Error( ERR_DROP, "fog brush side planeNum out of range" );
 				}
 			}
@@ -3959,27 +4027,27 @@ static void R_LoadFogs( const lump_t *l, const lump_t *brushesLump, const lump_t
 			// brushes are always sorted with the axial sides first
 			sideNum = firstSide + 0;
 			planeNum = LittleLong( sides[ sideNum ].planeNum );
-			out->bounds[0][0] = -s_worldData.planes[ planeNum ].dist;
+			out->bounds[0][0] = -LittleFloat( planes[ planeNum ].dist );
 
 			sideNum = firstSide + 1;
 			planeNum = LittleLong( sides[ sideNum ].planeNum );
-			out->bounds[1][0] = s_worldData.planes[ planeNum ].dist;
+			out->bounds[1][0] = LittleFloat( planes[ planeNum ].dist );
 
 			sideNum = firstSide + 2;
 			planeNum = LittleLong( sides[ sideNum ].planeNum );
-			out->bounds[0][1] = -s_worldData.planes[ planeNum ].dist;
+			out->bounds[0][1] = -LittleFloat( planes[ planeNum ].dist );
 
 			sideNum = firstSide + 3;
 			planeNum = LittleLong( sides[ sideNum ].planeNum );
-			out->bounds[1][1] = s_worldData.planes[ planeNum ].dist;
+			out->bounds[1][1] = LittleFloat( planes[ planeNum ].dist );
 
 			sideNum = firstSide + 4;
 			planeNum = LittleLong( sides[ sideNum ].planeNum );
-			out->bounds[0][2] = -s_worldData.planes[ planeNum ].dist;
+			out->bounds[0][2] = -LittleFloat( planes[ planeNum ].dist );
 
 			sideNum = firstSide + 5;
 			planeNum = LittleLong( sides[ sideNum ].planeNum );
-			out->bounds[1][2] = s_worldData.planes[ planeNum ].dist;
+			out->bounds[1][2] = LittleFloat( planes[ planeNum ].dist );
 		}
 
 		// get information from the shader for fog parameters
@@ -4038,14 +4106,16 @@ static void R_LoadFogs( const lump_t *l, const lump_t *brushesLump, const lump_t
 			if ( (unsigned)sideOffset >= sidesCount ) {
 				ri.Printf( PRINT_WARNING, "bad fog side offset %i\n", sideOffset );
 				out->hasSurface = qfalse;
-			} else if ( !BSP_IndexInside( LittleLong( sides[ sideOffset ].planeNum ), s_worldData.numplanes ) ) {
+			} else if ( !BSP_IndexInside( LittleLong( sides[ sideOffset ].planeNum ), planesCount ) ) {
 				ri.Printf( PRINT_WARNING, "bad fog side plane %i\n", LittleLong( sides[ sideOffset ].planeNum ) );
 				out->hasSurface = qfalse;
 			} else {
 				out->hasSurface = qtrue;
 				planeNum = LittleLong( sides[ sideOffset ].planeNum );
-				VectorSubtract( vec3_origin, s_worldData.planes[ planeNum ].normal, out->surface );
-				out->surface[3] = -s_worldData.planes[ planeNum ].dist;
+				out->surface[0] = -LittleFloat( planes[ planeNum ].normal[0] );
+				out->surface[1] = -LittleFloat( planes[ planeNum ].normal[1] );
+				out->surface[2] = -LittleFloat( planes[ planeNum ].normal[2] );
+				out->surface[3] = -LittleFloat( planes[ planeNum ].dist );
 			}
 		}
 
@@ -4296,6 +4366,800 @@ Called directly from cgame
 #include "../renderercommon/tr_raven_light_styles.h"
 #include "../renderercommon/tr_map_shader_flags.h"
 
+#define R_LARGE_BSP_STREAM_THRESHOLD  ( 64 * 1024 * 1024 )
+#define R_STREAM_VERTS_WINDOW_BYTES   ( 4 * 1024 * 1024 )
+#define R_STREAM_INDEXES_WINDOW_BYTES ( 4 * 1024 * 1024 )
+
+static byte s_emptyStreamLump[1];
+static const drawVert_t s_emptyStreamVert = { { 0 } };
+static int s_emptyStreamIndex;
+static void *s_streamLumpBuf;
+static void *s_streamSurfsBuf;
+static void *s_streamIndexesBuf;
+static void *s_streamVertsBuf;
+
+void R_FreeWorldStreamBuffers( void ) {
+	if ( s_streamLumpBuf ) {
+		free( s_streamLumpBuf );
+		s_streamLumpBuf = NULL;
+	}
+	if ( s_streamSurfsBuf ) {
+		free( s_streamSurfsBuf );
+		s_streamSurfsBuf = NULL;
+	}
+	if ( s_streamIndexesBuf ) {
+		free( s_streamIndexesBuf );
+		s_streamIndexesBuf = NULL;
+	}
+	if ( s_streamVertsBuf ) {
+		free( s_streamVertsBuf );
+		s_streamVertsBuf = NULL;
+	}
+}
+
+static void R_LoadStreamLumpPack( void *stream, const lump_t * const *srcLumps, lump_t *dstLumps,
+	int numLumps, const char *mapName ) {
+	size_t total = 0;
+	int i;
+
+	if ( s_streamLumpBuf ) {
+		free( s_streamLumpBuf );
+		s_streamLumpBuf = NULL;
+	}
+
+	for ( i = 0; i < numLumps; i++ ) {
+		total = ( total + 7u ) & ~(size_t)7u;
+		if ( srcLumps[i]->filelen < 0 || (size_t)srcLumps[i]->filelen > (size_t)INT_MAX - total ) {
+			ri.Error( ERR_DROP, "RE_LoadWorldMap: packed lump size overflow in %s", mapName );
+		}
+		dstLumps[i].fileofs = (int)total;
+		dstLumps[i].filelen = srcLumps[i]->filelen;
+		total += (size_t)srcLumps[i]->filelen;
+	}
+
+	if ( total == 0 ) {
+		fileBase = s_emptyStreamLump;
+		return;
+	}
+
+	s_streamLumpBuf = malloc( total );
+	if ( !s_streamLumpBuf ) {
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: out of memory reading %u-byte lump pack from %s",
+			(unsigned)total, mapName );
+	}
+	for ( i = 0; i < numLumps; i++ ) {
+		if ( srcLumps[i]->filelen > 0
+			&& !ri.FS_ReadTempStreamAt( stream, srcLumps[i]->fileofs,
+				(byte *)s_streamLumpBuf + dstLumps[i].fileofs, srcLumps[i]->filelen ) ) {
+			ri.Error( ERR_DROP, "RE_LoadWorldMap: failed to read lump from %s", mapName );
+		}
+	}
+	fileBase = (byte *)s_streamLumpBuf;
+}
+
+static lump_t R_LoadStreamSingleLump( void *stream, const lump_t *src, const char *mapName ) {
+	const lump_t *srcPtr = src;
+	lump_t dst;
+
+	R_LoadStreamLumpPack( stream, &srcPtr, &dst, 1, mapName );
+	return dst;
+}
+
+static void R_EnsureStreamVertsWindow( void *stream, const lump_t *verts, int lumpVerts,
+	int firstVert, int needVerts, drawVert_t **windowBuf, int *windowStart, int *windowCount, int *windowCap ) {
+	int toRead;
+
+	if ( needVerts <= 0 ) {
+		return;
+	}
+	if ( *windowBuf && firstVert >= *windowStart && firstVert + needVerts <= *windowStart + *windowCount ) {
+		return;
+	}
+	if ( needVerts > *windowCap ) {
+		int newCap = R_STREAM_VERTS_WINDOW_BYTES / (int)sizeof( drawVert_t );
+		if ( newCap < needVerts ) {
+			newCap = needVerts;
+		}
+		if ( s_streamVertsBuf ) {
+			free( s_streamVertsBuf );
+			s_streamVertsBuf = NULL;
+		}
+		s_streamVertsBuf = malloc( (size_t)newCap * sizeof( drawVert_t ) );
+		if ( !s_streamVertsBuf ) {
+			ri.Error( ERR_DROP, "R_LoadSurfacesStreamed: out of memory allocating %i-vertex window for %s",
+				newCap, s_worldData.name );
+		}
+		*windowBuf = (drawVert_t *)s_streamVertsBuf;
+		*windowCap = newCap;
+	}
+	*windowStart = firstVert;
+	toRead = lumpVerts - firstVert;
+	if ( toRead > *windowCap ) {
+		toRead = *windowCap;
+	}
+	if ( !ri.FS_ReadTempStreamAt( stream, verts->fileofs + firstVert * (int)sizeof( drawVert_t ),
+		*windowBuf, toRead * (int)sizeof( drawVert_t ) ) ) {
+		ri.Error( ERR_DROP, "R_LoadSurfacesStreamed: failed to read vertices from %s", s_worldData.name );
+	}
+	*windowCount = toRead;
+}
+
+static void R_EnsureStreamIndexesWindow( void *stream, const lump_t *indexLump, int lumpIndexes,
+	int firstIndex, int needIndexes, int **windowBuf, int *windowStart, int *windowCount, int *windowCap ) {
+	int toRead;
+
+	if ( needIndexes <= 0 ) {
+		return;
+	}
+	if ( *windowBuf && firstIndex >= *windowStart && firstIndex + needIndexes <= *windowStart + *windowCount ) {
+		return;
+	}
+	if ( needIndexes > *windowCap ) {
+		int newCap = R_STREAM_INDEXES_WINDOW_BYTES / (int)sizeof( int );
+		if ( newCap < needIndexes ) {
+			newCap = needIndexes;
+		}
+		if ( s_streamIndexesBuf ) {
+			free( s_streamIndexesBuf );
+			s_streamIndexesBuf = NULL;
+		}
+		s_streamIndexesBuf = malloc( (size_t)newCap * sizeof( int ) );
+		if ( !s_streamIndexesBuf ) {
+			ri.Error( ERR_DROP, "R_LoadSurfacesStreamed: out of memory allocating %i-index window for %s",
+				newCap, s_worldData.name );
+		}
+		*windowBuf = (int *)s_streamIndexesBuf;
+		*windowCap = newCap;
+	}
+	*windowStart = firstIndex;
+	toRead = lumpIndexes - firstIndex;
+	if ( toRead > *windowCap ) {
+		toRead = *windowCap;
+	}
+	if ( !ri.FS_ReadTempStreamAt( stream, indexLump->fileofs + firstIndex * (int)sizeof( int ),
+		*windowBuf, toRead * (int)sizeof( int ) ) ) {
+		ri.Error( ERR_DROP, "R_LoadSurfacesStreamed: failed to read draw indexes from %s", s_worldData.name );
+	}
+	*windowCount = toRead;
+}
+
+static void R_LoadFogsStreamed( void *stream, const lump_t *l, const lump_t *brushesLump,
+	const lump_t *sidesLump, const lump_t *planesLump, const char *mapName ) {
+	lump_t localFogs;
+	const dfog_t *fogs;
+	fog_t *out;
+	int count, brushesCount, sidesCount, planesCount;
+	int i, n;
+
+	if ( l->filelen % sizeof( dfog_t ) ) {
+		ri.Error( ERR_DROP, "R_LoadFogs(): funny lump size in %s", s_worldData.name );
+	}
+	count = l->filelen / (int)sizeof( dfog_t );
+
+	s_worldData.numfogs = count + 1;
+	s_worldData.fogs = ri.Hunk_Alloc( s_worldData.numfogs * sizeof( *out ), h_low );
+	out = s_worldData.fogs + 1;
+
+	if ( !count ) {
+		return;
+	}
+
+	if ( brushesLump->filelen % sizeof( dbrush_t )
+		|| sidesLump->filelen % sizeof( dbrushside_t )
+		|| planesLump->filelen % sizeof( dplane_t ) ) {
+		ri.Error( ERR_DROP, "R_LoadFogs(): funny lump size in %s", s_worldData.name );
+	}
+	brushesCount = brushesLump->filelen / (int)sizeof( dbrush_t );
+	sidesCount = sidesLump->filelen / (int)sizeof( dbrushside_t );
+	planesCount = planesLump->filelen / (int)sizeof( dplane_t );
+
+	localFogs = R_LoadStreamSingleLump( stream, l, mapName );
+	fogs = (const dfog_t *)( fileBase + localFogs.fileofs );
+
+	for ( i = 0; i < count; i++, fogs++ ) {
+		int firstSide;
+		int sideNum;
+		shader_t *shader;
+		float d;
+		vec3_t fogColor;
+
+		out->originalBrushNumber = LittleLong( fogs->brushNum );
+		if ( out->originalBrushNumber == -1 ) {
+			VectorSet( out->bounds[0], MIN_WORLD_COORD, MIN_WORLD_COORD, MIN_WORLD_COORD );
+			VectorSet( out->bounds[1], MAX_WORLD_COORD, MAX_WORLD_COORD, MAX_WORLD_COORD );
+			firstSide = 0;
+		} else {
+			dbrush_t brush;
+			dbrushside_t axialSides[6];
+			dplane_t axialPlane;
+
+			if ( (unsigned)out->originalBrushNumber >= (unsigned)brushesCount ) {
+				ri.Error( ERR_DROP, "fog brushNumber out of range" );
+			}
+			if ( !ri.FS_ReadTempStreamAt( stream,
+				brushesLump->fileofs + out->originalBrushNumber * (int)sizeof( dbrush_t ),
+				&brush, (int)sizeof( brush ) ) ) {
+				ri.Error( ERR_DROP, "R_LoadFogs(): failed to read fog brush from %s", s_worldData.name );
+			}
+			firstSide = LittleLong( brush.firstSide );
+			if ( !BSP_RangeInside( firstSide, 6, sidesCount ) ) {
+				ri.Error( ERR_DROP, "fog brush sideNumber out of range" );
+			}
+			if ( !ri.FS_ReadTempStreamAt( stream,
+				sidesLump->fileofs + firstSide * (int)sizeof( dbrushside_t ),
+				axialSides, 6 * (int)sizeof( dbrushside_t ) ) ) {
+				ri.Error( ERR_DROP, "R_LoadFogs(): failed to read fog brush sides from %s", s_worldData.name );
+			}
+			for ( n = 0; n < 6; n++ ) {
+				const int planeNum = LittleLong( axialSides[n].planeNum );
+				if ( !BSP_IndexInside( planeNum, planesCount ) ) {
+					ri.Error( ERR_DROP, "fog brush side planeNum out of range" );
+				}
+				if ( !ri.FS_ReadTempStreamAt( stream,
+					planesLump->fileofs + planeNum * (int)sizeof( dplane_t ),
+					&axialPlane, (int)sizeof( axialPlane ) ) ) {
+					ri.Error( ERR_DROP, "R_LoadFogs(): failed to read fog plane from %s", s_worldData.name );
+				}
+				if ( ( n & 1 ) == 0 ) {
+					out->bounds[0][n >> 1] = -LittleFloat( axialPlane.dist );
+				} else {
+					out->bounds[1][n >> 1] = LittleFloat( axialPlane.dist );
+				}
+			}
+		}
+
+		shader = R_FindShader( fogs->shader, LIGHTMAP_NONE, qtrue );
+		VectorCopy( shader->fogParms.color, fogColor );
+
+		if ( r_mapGreyScale->value > 0 ) {
+			const float luminance = LUMA( fogColor[0], fogColor[1], fogColor[2] );
+			fogColor[0] = LERP( fogColor[0], luminance, r_mapGreyScale->value );
+			fogColor[1] = LERP( fogColor[1], luminance, r_mapGreyScale->value );
+			fogColor[2] = LERP( fogColor[2], luminance, r_mapGreyScale->value );
+		}
+
+		out->parms = shader->fogParms;
+		if ( ( ri.gameId == COM_GAME_QUAKE3 || ri.gameId == COM_GAME_QUAKE3_IHV ) && out->parms.ihv.enabled && !s_worldData.q3IHVFog ) {
+			s_worldData.q3IHVFog = qtrue;
+			ri.Printf( PRINT_ALL, "IHV vertex fog: using classic dynamic lighting\n" );
+		}
+
+		{
+			const float scale = ( ri.gameId == COM_GAME_QUAKE3 || ri.gameId == COM_GAME_QUAKE3_IHV ) && out->parms.ihv.enabled ? 1.0f : tr.identityLight;
+			out->colorInt.rgba[0] = (byte)( ( fogColor[0] * scale ) * 255.0f );
+			out->colorInt.rgba[1] = (byte)( ( fogColor[1] * scale ) * 255.0f );
+			out->colorInt.rgba[2] = (byte)( ( fogColor[2] * scale ) * 255.0f );
+		}
+		out->colorInt.rgba[3] = 255;
+
+		for ( n = 0; n < 4; n++ ) {
+			out->color[n] = (float)out->colorInt.rgba[n] / 255.0f;
+		}
+
+		d = shader->fogParms.depthForOpaque < 1 ? 1 : shader->fogParms.depthForOpaque;
+		out->tcScale = 1.0f / ( d * 8 );
+
+		if ( out->originalBrushNumber == -1 ) {
+			FnWolfET_GlobalFogAuthored( &s_worldData.wolfetGlobalFog,
+				(int)( out - s_worldData.fogs ), shader->fogParms.color,
+				shader->fogParms.depthForOpaque );
+		}
+
+		sideNum = LittleLong( fogs->visibleSide );
+		if ( ri.gameId == COM_GAME_Q3TEST ) {
+			sideNum = shader->fogParms.q3testType > 0 ? 5 : shader->fogParms.q3testType < 0 ? 4 : -1;
+		}
+
+		if ( sideNum == -1 ) {
+			out->hasSurface = qfalse;
+		} else {
+			const int sideOffset = firstSide + sideNum;
+			dbrushside_t visSide;
+			if ( (unsigned)sideOffset >= (unsigned)sidesCount ) {
+				ri.Printf( PRINT_WARNING, "bad fog side offset %i\n", sideOffset );
+				out->hasSurface = qfalse;
+			} else if ( !ri.FS_ReadTempStreamAt( stream,
+				sidesLump->fileofs + sideOffset * (int)sizeof( dbrushside_t ),
+				&visSide, (int)sizeof( visSide ) ) ) {
+				ri.Error( ERR_DROP, "R_LoadFogs(): failed to read fog visible side from %s", s_worldData.name );
+			} else {
+				const int planeNum = LittleLong( visSide.planeNum );
+				dplane_t visPlane;
+				if ( !BSP_IndexInside( planeNum, planesCount ) ) {
+					ri.Printf( PRINT_WARNING, "bad fog side plane %i\n", planeNum );
+					out->hasSurface = qfalse;
+				} else if ( !ri.FS_ReadTempStreamAt( stream,
+					planesLump->fileofs + planeNum * (int)sizeof( dplane_t ),
+					&visPlane, (int)sizeof( visPlane ) ) ) {
+					ri.Error( ERR_DROP, "R_LoadFogs(): failed to read fog surface plane from %s", s_worldData.name );
+				} else {
+					out->hasSurface = qtrue;
+					out->surface[0] = -LittleFloat( visPlane.normal[0] );
+					out->surface[1] = -LittleFloat( visPlane.normal[1] );
+					out->surface[2] = -LittleFloat( visPlane.normal[2] );
+					out->surface[3] = -LittleFloat( visPlane.dist );
+				}
+			}
+		}
+
+		out++;
+	}
+}
+
+static void R_LoadNodesAndLeafsStreamed( void *stream, const lump_t *nodeLump, const lump_t *leafLump,
+	const lump_t *planeLump, const char *mapName ) {
+	const lump_t *srcTree[2] = { nodeLump, leafLump };
+	lump_t dstTree[2];
+	int i, j, p;
+	const dnode_t *in, *inNodes;
+	const dleaf_t *inLeaf;
+	mnode_t *out;
+	int numNodes, numLeafs, numRawPlanes;
+	void *scratch;
+	int node, child;
+	bspTreeFault_t fault;
+
+	if ( nodeLump->filelen % sizeof( dnode_t )
+		|| leafLump->filelen % sizeof( dleaf_t )
+		|| planeLump->filelen % sizeof( dplane_t ) ) {
+		ri.Error( ERR_DROP, "R_LoadNodesAndLeafs(): funny lump size in %s", s_worldData.name );
+	}
+	numNodes = nodeLump->filelen / (int)sizeof( dnode_t );
+	numLeafs = leafLump->filelen / (int)sizeof( dleaf_t );
+	numRawPlanes = planeLump->filelen / (int)sizeof( dplane_t );
+
+	R_LoadStreamLumpPack( stream, srcTree, dstTree, 2, mapName );
+	inNodes = in = (const dnode_t *)( fileBase + dstTree[0].fileofs );
+
+	out = ri.Hunk_Alloc( ( numNodes + numLeafs ) * sizeof( *out ), h_low );
+	s_worldData.nodes = out;
+	s_worldData.numnodes = numNodes + numLeafs;
+	s_worldData.numDecisionNodes = numNodes;
+
+	for ( i = 0; i < numNodes; i++, in++, out++ ) {
+		for ( j = 0; j < 3; j++ ) {
+			out->mins[j] = (float)LittleLong( in->mins[j] );
+			out->maxs[j] = (float)LittleLong( in->maxs[j] );
+		}
+		p = LittleLong( in->planeNum );
+		if ( !BSP_IndexInside( p, numRawPlanes ) ) {
+			ri.Error( ERR_DROP, "R_LoadNodesAndLeafs(): node %i has a bad plane in %s", i, s_worldData.name );
+		}
+		out->contents = CONTENTS_NODE;
+		for ( j = 0; j < 2; j++ ) {
+			p = LittleLong( in->children[j] );
+			if ( !BSP_ChildInside( p, numNodes, numLeafs ) ) {
+				ri.Error( ERR_DROP, "R_LoadNodesAndLeafs(): node %i has a bad child in %s", i, s_worldData.name );
+			}
+			if ( p >= 0 ) {
+				out->children[j] = s_worldData.nodes + p;
+			} else {
+				out->children[j] = s_worldData.nodes + numNodes + ( -1 - p );
+			}
+		}
+	}
+
+	inLeaf = (const dleaf_t *)( fileBase + dstTree[1].fileofs );
+	for ( i = 0; i < numLeafs; i++, inLeaf++, out++ ) {
+		for ( j = 0; j < 3; j++ ) {
+			out->mins[j] = (float)LittleLong( inLeaf->mins[j] );
+			out->maxs[j] = (float)LittleLong( inLeaf->maxs[j] );
+		}
+		out->cluster = LittleLong( inLeaf->cluster );
+		out->area = LittleLong( inLeaf->area );
+		if ( !BSP_LeafAreaValid( out->area ) || !BSP_LeafClusterValid( out->cluster )
+			|| !BSP_RangeInside( LittleLong( inLeaf->firstLeafSurface ), LittleLong( inLeaf->numLeafSurfaces ),
+				s_worldData.nummarksurfaces ) ) {
+			ri.Error( ERR_DROP, "R_LoadNodesAndLeafs(): leaf %i has a bad area, cluster or surface range in %s",
+				i, s_worldData.name );
+		}
+		if ( out->cluster >= s_worldData.numClusters ) {
+			s_worldData.numClusters = out->cluster + 1;
+		}
+		out->firstmarksurface = s_worldData.marksurfaces + LittleLong( inLeaf->firstLeafSurface );
+		out->nummarksurfaces = LittleLong( inLeaf->numLeafSurfaces );
+	}
+
+	scratch = ri.Hunk_AllocateTempMemory( BSP_NodeTreeScratchSize( numNodes ) );
+	fault = BSP_NodeTreeFault( inNodes, numNodes, numLeafs, scratch, &node, &child );
+	ri.Hunk_FreeTempMemory( scratch );
+	if ( fault != BSP_TREE_VALID ) {
+		ri.Error( ERR_DROP, "R_LoadNodesAndLeafs(): child %i of node %i %s in %s", child, node,
+			BSP_NodeTreeFaultText( fault ), s_worldData.name );
+	}
+
+	if ( numNodes > 0 ) {
+		nodePlaneRef_t *planeRefs;
+		cplane_t *planesOut;
+		int uniquePlanes = 0;
+		int prevPlaneNum = -1;
+		int outIdx = -1;
+
+		planeRefs = (nodePlaneRef_t *)ri.Hunk_AllocateTempMemory( numNodes * (int)sizeof( *planeRefs ) );
+		for ( i = 0; i < numNodes; i++ ) {
+			planeRefs[i].planeNum = LittleLong( inNodes[i].planeNum );
+			planeRefs[i].nodeIndex = i;
+		}
+		qsort( planeRefs, (size_t)numNodes, sizeof( *planeRefs ), R_CompareNodePlaneRef );
+
+		for ( i = 0; i < numNodes; i++ ) {
+			if ( planeRefs[i].planeNum != prevPlaneNum ) {
+				prevPlaneNum = planeRefs[i].planeNum;
+				uniquePlanes++;
+			}
+		}
+
+		planesOut = ri.Hunk_Alloc( uniquePlanes * (int)sizeof( *planesOut ), h_low );
+		s_worldData.planes = planesOut;
+		s_worldData.numplanes = uniquePlanes;
+
+		prevPlaneNum = -1;
+		for ( i = 0; i < numNodes; i++ ) {
+			if ( planeRefs[i].planeNum != prevPlaneNum ) {
+				dplane_t srcPlane;
+				cplane_t *dstPlane;
+				int bits = 0;
+
+				prevPlaneNum = planeRefs[i].planeNum;
+				outIdx++;
+				if ( !ri.FS_ReadTempStreamAt( stream,
+					planeLump->fileofs + prevPlaneNum * (int)sizeof( dplane_t ),
+					&srcPlane, (int)sizeof( srcPlane ) ) ) {
+					ri.Hunk_FreeTempMemory( planeRefs );
+					ri.Error( ERR_DROP, "R_LoadNodesAndLeafs(): failed to read plane %i from %s",
+						prevPlaneNum, s_worldData.name );
+				}
+				dstPlane = &planesOut[outIdx];
+				for ( j = 0; j < 3; j++ ) {
+					dstPlane->normal[j] = LittleFloat( srcPlane.normal[j] );
+					if ( dstPlane->normal[j] < 0 ) {
+						bits |= 1 << j;
+					}
+				}
+				dstPlane->dist = LittleFloat( srcPlane.dist );
+				dstPlane->type = PlaneTypeForNormal( dstPlane->normal );
+				dstPlane->signbits = (byte)bits;
+			}
+			s_worldData.nodes[planeRefs[i].nodeIndex].plane = &planesOut[outIdx];
+		}
+
+		ri.Hunk_FreeTempMemory( planeRefs );
+	} else {
+		s_worldData.planes = NULL;
+		s_worldData.numplanes = 0;
+	}
+
+	R_SetParent( s_worldData.nodes, NULL );
+}
+
+static void R_LoadSurfacesStreamed( void *stream, const lump_t *surfs, const lump_t *verts, const lump_t *indexLump ) {
+	const dsurface_t *surfsBuf = NULL;
+	drawVert_t *windowBuf = NULL;
+	int windowStart = 0;
+	int windowCount = 0;
+	int windowCap = 0;
+	int *idxWindowBuf = NULL;
+	int idxWindowStart = 0;
+	int idxWindowCount = 0;
+	int idxWindowCap = 0;
+	msurface_t *out;
+	int count;
+	int lumpVerts, lumpIndexes;
+	int numFaces = 0, numMeshes = 0, numTriSurfs = 0, numFlares = 0, numFoliage = 0;
+	int i;
+
+	if ( surfs->filelen % sizeof( dsurface_t ) ) {
+		ri.Error( ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name );
+	}
+	if ( verts->filelen % sizeof( drawVert_t ) ) {
+		ri.Error( ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name );
+	}
+	if ( indexLump->filelen % sizeof( int ) ) {
+		ri.Error( ERR_DROP, "%s(): funny lump size in %s", __func__, s_worldData.name );
+	}
+
+	count = surfs->filelen / (int)sizeof( dsurface_t );
+	lumpVerts = verts->filelen / (int)sizeof( drawVert_t );
+	lumpIndexes = indexLump->filelen / (int)sizeof( int );
+
+	if ( surfs->filelen > 0 ) {
+		s_streamSurfsBuf = malloc( (size_t)surfs->filelen );
+		if ( !s_streamSurfsBuf ) {
+			ri.Error( ERR_DROP, "%s(): out of memory reading surfaces for %s", __func__, s_worldData.name );
+		}
+		if ( !ri.FS_ReadTempStreamAt( stream, surfs->fileofs, s_streamSurfsBuf, surfs->filelen ) ) {
+			ri.Error( ERR_DROP, "%s(): failed to read surfaces from %s", __func__, s_worldData.name );
+		}
+		surfsBuf = (const dsurface_t *)s_streamSurfsBuf;
+	}
+
+	out = ri.Hunk_Alloc( count * sizeof( *out ), h_low );
+	s_worldData.surfaces = out;
+	s_worldData.numsurfaces = count;
+
+	for ( i = 0; i < count; i++, out++ ) {
+		const dsurface_t *src = &surfsBuf[i];
+		const int surfType = LittleLong( src->surfaceType );
+		dsurface_t shifted;
+		int firstVert, needVerts;
+		int firstIndex, needIndexes;
+
+		switch ( surfType ) {
+		case MST_PATCH: {
+			const int shaderNum = LittleLong( src->shaderNum );
+			if ( shaderNum < 0 || shaderNum >= s_worldData.numShaders
+				|| ( s_worldData.shaders[shaderNum].surfaceFlags & SURF_NODRAW ) ) {
+				ParseMesh( src, &s_emptyStreamVert, 0, out );
+			} else {
+				const int width = LittleLong( src->patchWidth );
+				const int height = LittleLong( src->patchHeight );
+				firstVert = LittleLong( src->firstVert );
+				if ( width < 1 || height < 1 || width > MAX_GRID_SIZE || height > MAX_GRID_SIZE
+					|| width * height > MAX_PATCH_SIZE * MAX_PATCH_SIZE
+					|| !BSP_RangeInside( firstVert, width * height, lumpVerts ) ) {
+					ri.Error( ERR_DROP, "ParseMesh: surface %i has a bad size or vertex range", i );
+				}
+				needVerts = width * height;
+				R_EnsureStreamVertsWindow( stream, verts, lumpVerts, firstVert, needVerts,
+					&windowBuf, &windowStart, &windowCount, &windowCap );
+				shifted = *src;
+				shifted.firstVert = LittleLong( firstVert - windowStart );
+				ParseMesh( &shifted, windowBuf, windowCount, out );
+			}
+			numMeshes++;
+			break;
+		}
+		case MST_TRIANGLE_SOUP:
+			firstVert = LittleLong( src->firstVert );
+			needVerts = LittleLong( src->numVerts );
+			firstIndex = LittleLong( src->firstIndex );
+			needIndexes = LittleLong( src->numIndexes );
+			if ( !BSP_RangeInside( firstVert, needVerts, lumpVerts )
+				|| !BSP_RangeInside( firstIndex, needIndexes, lumpIndexes ) ) {
+				ri.Error( ERR_DROP, "ParseTriSurf: surface %i has a bad vertex or index range", i );
+			}
+			R_EnsureStreamVertsWindow( stream, verts, lumpVerts, firstVert, needVerts,
+				&windowBuf, &windowStart, &windowCount, &windowCap );
+			R_EnsureStreamIndexesWindow( stream, indexLump, lumpIndexes, firstIndex, needIndexes,
+				&idxWindowBuf, &idxWindowStart, &idxWindowCount, &idxWindowCap );
+			shifted = *src;
+			shifted.firstVert = LittleLong( needVerts > 0 ? ( firstVert - windowStart ) : 0 );
+			shifted.firstIndex = LittleLong( needIndexes > 0 ? ( firstIndex - idxWindowStart ) : 0 );
+			ParseTriSurf( &shifted, needVerts > 0 ? windowBuf : &s_emptyStreamVert,
+				needVerts > 0 ? windowCount : 0, out,
+				needIndexes > 0 ? idxWindowBuf : &s_emptyStreamIndex,
+				needIndexes > 0 ? idxWindowCount : 0 );
+			numTriSurfs++;
+			break;
+		case MST_PLANAR:
+			firstVert = LittleLong( src->firstVert );
+			needVerts = LittleLong( src->numVerts );
+			firstIndex = LittleLong( src->firstIndex );
+			needIndexes = LittleLong( src->numIndexes );
+			if ( !BSP_RangeInside( firstVert, needVerts, lumpVerts )
+				|| !BSP_RangeInside( firstIndex, needIndexes, lumpIndexes ) ) {
+				ri.Error( ERR_DROP, "ParseFace: surface %i has a bad vertex or index range", i );
+			}
+			R_EnsureStreamVertsWindow( stream, verts, lumpVerts, firstVert, needVerts,
+				&windowBuf, &windowStart, &windowCount, &windowCap );
+			R_EnsureStreamIndexesWindow( stream, indexLump, lumpIndexes, firstIndex, needIndexes,
+				&idxWindowBuf, &idxWindowStart, &idxWindowCount, &idxWindowCap );
+			shifted = *src;
+			shifted.firstVert = LittleLong( needVerts > 0 ? ( firstVert - windowStart ) : 0 );
+			shifted.firstIndex = LittleLong( needIndexes > 0 ? ( firstIndex - idxWindowStart ) : 0 );
+			ParseFace( &shifted, needVerts > 0 ? windowBuf : &s_emptyStreamVert,
+				needVerts > 0 ? windowCount : 0, out,
+				needIndexes > 0 ? idxWindowBuf : &s_emptyStreamIndex,
+				needIndexes > 0 ? idxWindowCount : 0 );
+			numFaces++;
+			break;
+		case MST_FLARE:
+			ParseFlare( src, &s_emptyStreamVert, out, &s_emptyStreamIndex );
+			numFlares++;
+			break;
+		case MST_FOLIAGE: {
+			fnWolfETFoliageCounts_t counts;
+			if ( ri.gameId != COM_GAME_WOLFET ) {
+				ri.Error( ERR_DROP, "Bad surfaceType %i", surfType );
+			}
+			firstVert = LittleLong( src->firstVert );
+			firstIndex = LittleLong( src->firstIndex );
+			if ( !FnWolfET_FoliageCounts( LittleLong( src->patchWidth ), LittleLong( src->patchHeight ),
+				LittleLong( src->numIndexes ), firstVert, firstIndex,
+				lumpVerts, lumpIndexes, SHADER_MAX_VERTEXES, SHADER_MAX_INDEXES, &counts ) ) {
+				ri.Error( ERR_DROP, "Bad foliage surface in %s", s_worldData.name );
+			}
+			needVerts = counts.meshVerts + counts.instances;
+			needIndexes = counts.indexes;
+			R_EnsureStreamVertsWindow( stream, verts, lumpVerts, firstVert, needVerts,
+				&windowBuf, &windowStart, &windowCount, &windowCap );
+			R_EnsureStreamIndexesWindow( stream, indexLump, lumpIndexes, firstIndex, needIndexes,
+				&idxWindowBuf, &idxWindowStart, &idxWindowCount, &idxWindowCap );
+			shifted = *src;
+			shifted.firstVert = LittleLong( needVerts > 0 ? ( firstVert - windowStart ) : 0 );
+			shifted.firstIndex = LittleLong( needIndexes > 0 ? ( firstIndex - idxWindowStart ) : 0 );
+			ParseWolfETFoliage( &shifted, needVerts > 0 ? windowBuf : &s_emptyStreamVert,
+				needVerts > 0 ? windowCount : 0, out,
+				needIndexes > 0 ? idxWindowBuf : &s_emptyStreamIndex,
+				needIndexes > 0 ? idxWindowCount : 0 );
+			numFoliage++;
+			break;
+		}
+		default:
+			ri.Error( ERR_DROP, "Bad surfaceType %i", surfType );
+		}
+	}
+
+	if ( s_streamSurfsBuf ) {
+		free( s_streamSurfsBuf );
+		s_streamSurfsBuf = NULL;
+	}
+	if ( s_streamIndexesBuf ) {
+		free( s_streamIndexesBuf );
+		s_streamIndexesBuf = NULL;
+	}
+	if ( s_streamVertsBuf ) {
+		free( s_streamVertsBuf );
+		s_streamVertsBuf = NULL;
+	}
+
+#ifdef PATCH_STITCHING
+	R_StitchAllPatches();
+#endif
+
+	R_FixSharedVertexLodError();
+
+#ifdef PATCH_STITCHING
+	R_MovePatchSurfacesToHunk();
+#endif
+
+	ri.Printf( PRINT_ALL, "...loaded %d faces, %i meshes, %i trisurfs, %i flares\n",
+		numFaces, numMeshes, numTriSurfs, numFlares );
+	if ( numFoliage ) {
+		ri.Printf( PRINT_ALL, "...loaded %i foliage surfaces\n", numFoliage );
+	}
+}
+
+static qboolean R_LoadWorldMapStreamed( const char *name, byte **outStartMarker ) {
+	void *stream;
+	int size = -1;
+	byte headerBytes[sizeof( dheader_t ) + sizeof( lump_t )];
+	int headerReadLen;
+	dheader_t header;
+	lump_t localLump;
+	lump_t qlAdvertisementsLump = { 0, 0 };
+	comGameBspFormat_t bspFormat;
+	int i;
+
+	R_FreeWorldStreamBuffers();
+
+	stream = ri.FS_OpenLargeFileStream( name, R_LARGE_BSP_STREAM_THRESHOLD, &size, NULL );
+	if ( !stream ) {
+		return qfalse;
+	}
+
+	if ( size < (int)sizeof( dheader_t ) ) {
+		ri.FS_CloseTempStream( stream );
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: %s has truncated header", name );
+	}
+	if ( !ri.GameBspFormat ) {
+		ri.FS_CloseTempStream( stream );
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: game BSP contract unavailable" );
+	}
+
+	headerReadLen = size >= (int)sizeof( headerBytes )
+		? (int)sizeof( headerBytes )
+		: (int)sizeof( dheader_t );
+	if ( !ri.FS_ReadTempStreamAt( stream, 0, headerBytes, headerReadLen ) ) {
+		ri.FS_CloseTempStream( stream );
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: couldn't read header from %s", name );
+	}
+
+	bspFormat = ri.GameBspFormat( (int32_t)QLBSP_ReadLE32( headerBytes + 4 ) );
+	if ( bspFormat == COM_GAME_BSP_UNSUPPORTED ) {
+		ri.FS_CloseTempStream( stream );
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: %s has BSP version %i unsupported by the selected game",
+			name, (int32_t)QLBSP_ReadLE32( headerBytes + 4 ) );
+	}
+	if ( bspFormat != COM_GAME_BSP_QUAKE3
+		&& bspFormat != COM_GAME_BSP_QUAKELIVE
+		&& bspFormat != COM_GAME_BSP_RTCW
+		&& bspFormat != COM_GAME_BSP_WOLFET ) {
+		ri.FS_CloseTempStream( stream );
+		return qfalse;
+	}
+
+	tr.mapLoading = qtrue;
+	tr.world = NULL;
+
+	Com_Memset( &s_worldData, 0, sizeof( s_worldData ) );
+	Q_strncpyz( s_worldData.name, name, sizeof( s_worldData.name ) );
+	Q_strncpyz( s_worldData.baseName, COM_SkipPath( s_worldData.name ), sizeof( s_worldData.baseName ) );
+	COM_StripExtension( s_worldData.baseName, s_worldData.baseName, sizeof( s_worldData.baseName ) );
+
+	*outStartMarker = ri.Hunk_Alloc( 0, h_low );
+	c_gridVerts = 0;
+
+	Com_Memcpy( &header, headerBytes, sizeof( header ) );
+	for ( i = 0; i < (int)( sizeof( dheader_t ) / 4 ); i++ ) {
+		( (int32_t *)&header )[i] = LittleLong( ( (int32_t *)&header )[i] );
+	}
+
+	if ( header.version != BSP_VERSION && header.version != BSP_VERSION_QL ) {
+		ri.FS_CloseTempStream( stream );
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i or %i)",
+			name, header.version, BSP_VERSION, BSP_VERSION_QL );
+	}
+	for ( i = 0; i < HEADER_LUMPS; i++ ) {
+		if ( !QLBSP_LumpRangeValid( &header.lumps[i], (size_t)size ) ) {
+			ri.FS_CloseTempStream( stream );
+			ri.Error( ERR_DROP, "RE_LoadWorldMap: %s has wrong lump[%i] size/offset", name, i );
+		}
+	}
+	if ( header.ident != BSP_IDENT ) {
+		ri.FS_CloseTempStream( stream );
+		ri.Error( ERR_DROP, "RE_LoadWorldMap: %s has wrong file identifier", name );
+	}
+
+	if ( bspFormat == COM_GAME_BSP_QUAKELIVE ) {
+		const qlBspLumpResult_t lumpResult =
+			QLBSP_ReadAdvertisementLump( headerBytes, (size_t)size, &qlAdvertisementsLump );
+		if ( lumpResult == QL_BSP_LUMP_TRUNCATED_HEADER ) {
+			ri.FS_CloseTempStream( stream );
+			ri.Error( ERR_DROP, "RE_LoadWorldMap: %s has truncated QL extra lump header", name );
+		}
+		if ( lumpResult != QL_BSP_LUMP_OK
+			|| !QLBSP_AdvertisementLumpShapeValid( &qlAdvertisementsLump ) ) {
+			ri.FS_CloseTempStream( stream );
+			ri.Error( ERR_DROP, "RE_LoadWorldMap: %s has wrong QL advertisement lump size/offset", name );
+		}
+	}
+
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_LIGHTMAPS], name );
+	R_LoadLightmaps( &localLump );
+	if ( ri.gameId == COM_GAME_WOLFET && !r_vertexLight->integer && glConfig.hardwareType != GLHW_PERMEDIA2 ) {
+		localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_SURFACES], name );
+		R_LoadWolfETExternalLightmaps( &localLump );
+	}
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_FOGS], name );
+	R_PreLoadFogs( &localLump );
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_SHADERS], name );
+	R_LoadShaders( &localLump );
+	R_MapShaderFlagsToFn( bspFormat, s_worldData.shaders, s_worldData.numShaders );
+	R_LoadPlanes( &header.lumps[LUMP_PLANES] );
+	R_LoadFogsStreamed( stream, &header.lumps[LUMP_FOGS], &header.lumps[LUMP_BRUSHES],
+		&header.lumps[LUMP_BRUSHSIDES], &header.lumps[LUMP_PLANES], name );
+
+	R_FreeWorldStreamBuffers();
+	fileBase = NULL;
+	R_LoadSurfacesStreamed( stream, &header.lumps[LUMP_SURFACES], &header.lumps[LUMP_DRAWVERTS], &header.lumps[LUMP_DRAWINDEXES] );
+
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_LEAFSURFACES], name );
+	R_LoadMarksurfaces( &localLump );
+	R_LoadNodesAndLeafsStreamed( stream, &header.lumps[LUMP_NODES], &header.lumps[LUMP_LEAFS],
+		&header.lumps[LUMP_PLANES], name );
+
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_MODELS], name );
+	R_LoadSubmodels( &localLump );
+	if ( bspFormat == COM_GAME_BSP_QUAKELIVE ) {
+		localLump = R_LoadStreamSingleLump( stream, &qlAdvertisementsLump, name );
+		R_LoadAdvertisements( &localLump );
+	}
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_VISIBILITY], name );
+	R_LoadVisibility( &localLump );
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_ENTITIES], name );
+	R_LoadEntities( &localLump );
+	R_LoadEntitySun();
+	R_CSMReadAmbient( s_worldData.entityString, ri.gameId, tr.worldSun.ambientLight );
+	localLump = R_LoadStreamSingleLump( stream, &header.lumps[LUMP_LIGHTGRID], name );
+	R_LoadLightGrid( &localLump );
+
+	fileBase = NULL;
+	R_FreeWorldStreamBuffers();
+	ri.FS_CloseTempStream( stream );
+	return qtrue;
+}
+
 void RE_LoadWorldMap( const char *name ) {
 	int			i;
 	int32_t		size;
@@ -4338,6 +5202,11 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.worldMapLoaded = qtrue;
 	s_jkaDistanceCullReady = qfalse;
 	s_jkaDistanceCull = 0.0f;
+
+	if ( ri.FS_OpenLargeFileStream && ri.FS_ReadTempStreamAt && ri.FS_CloseTempStream
+		&& R_LoadWorldMapStreamed( name, &startMarker ) ) {
+		goto post_bsp_lumps;
+	}
 
 	// load it
 	size = ri.FS_ReadFile( name, &buffer.v );
@@ -4525,10 +5394,10 @@ void RE_LoadWorldMap( const char *name ) {
 	// a map whose compiler wrote other flag values is read in Quake III's
 	R_MapShaderFlagsToFn( bspFormat, s_worldData.shaders, s_worldData.numShaders );
 	R_LoadPlanes( &header->lumps[LUMP_PLANES] );
-	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES] );
+	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES], &header->lumps[LUMP_PLANES] );
 	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES] );
 	R_LoadMarksurfaces( &header->lumps[LUMP_LEAFSURFACES] );
-	R_LoadNodesAndLeafs( &header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS] );
+	R_LoadNodesAndLeafs( &header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS], &header->lumps[LUMP_PLANES] );
 	R_LoadQ3IHVModelLighting( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_LIGHTMAPS] );
 	R_LoadSubmodels( &header->lumps[LUMP_MODELS] );
 	if ( bspFormat == COM_GAME_BSP_QUAKELIVE ) {
@@ -4556,6 +5425,18 @@ void RE_LoadWorldMap( const char *name ) {
 	if ( bspFormat == COM_GAME_BSP_FAKK ) {
 		R_RitualModelLightsKeep();
 	}
+
+	// All BSP lumps have been parsed into renderer-owned storage; release the
+	// raw BSP buffer before VBO upload and sidecar reads to minimize peak memory.
+	fileBase = NULL;
+	if ( translatedMap ) {
+		ri.Free( buffer.v );
+	} else {
+		ri.FS_FreeFile( buffer.v );
+	}
+	buffer.v = NULL;
+
+post_bsp_lumps:
 	// Resolve after all material parsing: R_FindShader owns shared parser scratch.
 	if ( tr.rtcwWorld.sunShader[0] )
 		tr.sunShader = R_FindShader( tr.rtcwWorld.sunShader, LIGHTMAP_NONE, qtrue );
@@ -4576,12 +5457,6 @@ void RE_LoadWorldMap( const char *name ) {
 	R_LoadGlobalFogForWorld();
 	R_BuildSurfaceLightProxiesForWorld();
 	R_LoadStaticMapLightsForWorld();
-
-	if ( translatedMap ) {
-		ri.Free( buffer.v );
-	} else {
-		ri.FS_FreeFile( buffer.v );
-	}
 
 #ifdef USE_VULKAN
 	vk_warm_pipelines( qtrue );

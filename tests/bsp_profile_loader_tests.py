@@ -223,6 +223,8 @@ static int c_gridVerts;
 static struct { char name[MAX_QPATH]; int checksum;
     qboolean brushSolidKeepsContents, curveInsideKeepsContents, tempModelsAreBoxes; } cm;
 static void CM_ClearMap() { std::memset(&cm, 0, sizeof(cm)); }
+static qboolean CM_LoadMapStreamed(const char *, qboolean, int *) { return qfalse; }
+static qboolean R_LoadWorldMapStreamed(const char *, byte **) { return qfalse; }
 static void CM_InitBoxHull() {}
 static void CM_FloodAreaConnections() {}
 static void CMod_CheckLeafBrushes() {}

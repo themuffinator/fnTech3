@@ -221,16 +221,22 @@ typedef struct ibo_item_s {
 } ibo_item_t;
 
 typedef struct vbo_s {
-	byte *vbo_buffer;
+	byte *vbo_stage;
+	int vbo_stage_base;
+	int vbo_stage_size;
 	int vbo_offset;
 	int vbo_size;
 
+	byte *ibo_stage;
+	int ibo_stage_base;
+	int ibo_stage_size;
 	byte *ibo_buffer;
 	int ibo_offset;
 	int ibo_size;
 
 	glIndex_t *soft_buffer;
 	uint32_t soft_buffer_indexes;
+	uint32_t soft_buffer_capacity;
 
 	ibo_item_t *ibo_items;
 	int ibo_items_count;
@@ -760,6 +766,75 @@ static qboolean isStaticShader( shader_t *shader )
 }
 
 
+static GLuint curr_index_bind = 0;
+static GLuint curr_vertex_bind = 0;
+
+static void VBO_BindBufferTracked( GLenum target, GLuint buffer )
+{
+	qglBindBufferARB( target, buffer );
+	GLX_CompatRecordStreamBufferBind( (unsigned int)target, (unsigned int)buffer );
+}
+
+static void VBO_BindWorldVertexForUpload( void )
+{
+	if ( curr_vertex_bind != VBO_world_data ) {
+		VBO_BindBufferTracked( GL_ARRAY_BUFFER_ARB, VBO_world_data );
+		curr_vertex_bind = VBO_world_data;
+	}
+}
+
+static void VBO_BindWorldIndexForUpload( void )
+{
+	if ( curr_index_bind != VBO_world_indexes ) {
+		VBO_BindBufferTracked( GL_ELEMENT_ARRAY_BUFFER_ARB, VBO_world_indexes );
+		curr_index_bind = VBO_world_indexes;
+	}
+}
+
+static void VBO_WriteVertexData( vbo_t *vbo, int offs, const void *src, int size )
+{
+	if ( size <= 0 ) {
+		return;
+	}
+	if ( offs < 0 || offs > vbo->vbo_size || size > vbo->vbo_size - offs ) {
+		ri.Error( ERR_DROP, "Vertex overflow" );
+	}
+	if ( vbo->vbo_stage && offs >= vbo->vbo_stage_base &&
+		offs - vbo->vbo_stage_base + size <= vbo->vbo_stage_size ) {
+		memcpy( vbo->vbo_stage + ( offs - vbo->vbo_stage_base ), src, (size_t)size );
+		return;
+	}
+	VBO_BindWorldVertexForUpload();
+	qglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, offs, size, src );
+#ifdef RENDERER_GLX
+	GLX_CompatUploadStaticWorldArenaVertexRange( offs, src, size );
+#endif
+}
+
+static void VBO_WriteIndexData( vbo_t *vbo, int offs, const void *src, int size )
+{
+	if ( size <= 0 ) {
+		return;
+	}
+	if ( offs < 0 || offs > vbo->ibo_size || size > vbo->ibo_size - offs ) {
+		ri.Error( ERR_DROP, "Index0 overflow" );
+	}
+	if ( vbo->ibo_buffer ) {
+		memcpy( vbo->ibo_buffer + offs, src, (size_t)size );
+	}
+	if ( vbo->ibo_stage && offs >= vbo->ibo_stage_base &&
+		offs - vbo->ibo_stage_base + size <= vbo->ibo_stage_size ) {
+		memcpy( vbo->ibo_stage + ( offs - vbo->ibo_stage_base ), src, (size_t)size );
+		return;
+	}
+	VBO_BindWorldIndexForUpload();
+	qglBufferSubDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, offs, size, src );
+#ifdef RENDERER_GLX
+	GLX_CompatUploadStaticWorldArenaIndexRange( offs, src, size );
+#endif
+}
+
+
 static void VBO_AddGeometry( vbo_t *vbo, vbo_item_t *vi, shaderCommands_t *input )
 {
 	uint32_t size, offs;
@@ -815,29 +890,29 @@ static void VBO_AddGeometry( vbo_t *vbo, vbo_item_t *vi, shaderCommands_t *input
 
 	size = input->numIndexes * sizeof( input->indexes[ 0 ] );
 	offs = input->shader->iboOffset + input->shader->curIndexes * sizeof( input->indexes[0] );
-	if ( offs + size > vbo->ibo_size ) {
+	if ( offs + size > (uint32_t)vbo->ibo_size ) {
 		ri.Error( ERR_DROP, "Index0 overflow" );
 	}
-	memcpy( vbo->ibo_buffer + offs, input->indexes, size );
+	VBO_WriteIndexData( vbo, (int)offs, input->indexes, (int)size );
 	//Com_Printf( "i offs=%i size=%i\n", offs, size );
 
 	// vertexes
 	offs = input->shader->vboOffset + input->shader->curVertexes * sizeof( input->xyz[0] );
 	size = input->numVertexes * sizeof( input->xyz[ 0 ] );
-	if ( offs + size > vbo->vbo_size ) {
+	if ( offs + size > (uint32_t)vbo->vbo_size ) {
 		ri.Error( ERR_DROP, "Vertex overflow" );
 	}
 	//Com_Printf( "v offs=%i size=%i\n", offs, size );
-	memcpy( vbo->vbo_buffer + offs, input->xyz, size );
+	VBO_WriteVertexData( vbo, (int)offs, input->xyz, (int)size );
 
 	// normals
 	offs = input->shader->normalOffset + input->shader->curVertexes * sizeof( input->normal[0] );
 	size = input->numVertexes * sizeof( input->normal[ 0 ] );
-	if ( offs + size > vbo->vbo_size ) {
+	if ( offs + size > (uint32_t)vbo->vbo_size ) {
 		ri.Error( ERR_DROP, "Normals overflow" );
 	}
 	//Com_Printf( "v offs=%i size=%i\n", offs, size );
-	memcpy( vbo->vbo_buffer + offs, input->normal, size );
+	VBO_WriteVertexData( vbo, (int)offs, input->normal, (int)size );
 
 	vi->num_indexes += input->numIndexes;
 	vi->num_vertexes += input->numVertexes;
@@ -849,7 +924,7 @@ static void VBO_AddStageColors( vbo_t *vbo, int stage, const shaderCommands_t *i
 	const int offs = input->xstages[ stage ]->color_offset + input->shader->curVertexes * sizeof( input->svars.colors[0] );
 	const int size = input->numVertexes * sizeof( input->svars.colors[ 0 ] );
 
-	memcpy( vbo->vbo_buffer + offs, input->svars.colors, size );
+	VBO_WriteVertexData( vbo, offs, input->svars.colors, size );
 }
 
 
@@ -858,7 +933,7 @@ static void VBO_AddStageTxCoords( vbo_t *vbo, int stage, const shaderCommands_t 
 	const int offs = input->xstages[ stage ]->tex_offset[ unit ] + input->shader->curVertexes * sizeof( input->svars.texcoords[unit][0] );
 	const int size = input->numVertexes * sizeof( input->svars.texcoords[unit][0] );
 
-	memcpy( vbo->vbo_buffer + offs, input->svars.texcoordPtr[ unit ], size );
+	VBO_WriteVertexData( vbo, offs, input->svars.texcoordPtr[ unit ], size );
 }
 
 
@@ -898,15 +973,6 @@ void VBO_PushData( int itemIndex, shaderCommands_t *input )
 	//	input->shader->curIndexes, input->shader->numIndexes );
 }
 
-
-static GLuint curr_index_bind = 0;
-static GLuint curr_vertex_bind = 0;
-
-static void VBO_BindBufferTracked( GLenum target, GLuint buffer )
-{
-	qglBindBufferARB( target, buffer );
-	GLX_CompatRecordStreamBufferBind( (unsigned int)target, (unsigned int)buffer );
-}
 
 int VBO_Active( void )
 {
@@ -1102,8 +1168,13 @@ static void initItem( vbo_item_t *item )
 
 void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 {
+	enum { VBO_SHADER_STAGE_MAX_BYTES = 16 * 1024 * 1024 };
 	vbo_t *vbo = &world_vbo;
-	msurface_t **surfList;
+	msurface_t **surfList = NULL;
+	byte *stageBuf = NULL;
+	int stageCap = 0;
+	byte *iboStageBuf = NULL;
+	int iboStageCap = 0;
 	srfSurfaceFace_t *face;
 	srfTriangles_t *tris;
 #ifdef USE_VBO_GRID
@@ -1111,9 +1182,12 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 #endif
 	msurface_t *sf;
 	int ibo_size;
+	int soft_size;
 	int vbo_size;
+	int maxShaderIndexes = 0;
 	int i, n;
-	GLenum err;
+	const char *failStage = "unknown";
+	GLenum err = GL_NO_ERROR;
 
 	int numStaticSurfaces = 0;
 	int numStaticIndexes = 0;
@@ -1123,7 +1197,7 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 	GLX_CompatRecordStaticWorldCache( 0, 0, 0, 0, 0 );
 #endif
 
-	if ( !qglBindBufferARB || !r_vbo->integer )
+	if ( !qglBindBufferARB || !qglBufferSubDataARB || !r_vbo->integer )
 		return;
 
 	if (!qglGenProgramsARB) {
@@ -1190,6 +1264,82 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 	ibo_size = numStaticIndexes * sizeof( tess.indexes[0] );
 	ibo_size = PAD( ibo_size, 32 );
 
+	for ( i = 0, sf = surf; i < surfCount; i++, sf++ ) {
+		if ( sf->shader && sf->shader->isStaticShader && sf->shader->numIndexes > maxShaderIndexes ) {
+			maxShaderIndexes = sf->shader->numIndexes;
+		}
+	}
+	soft_size = maxShaderIndexes * (int)sizeof( tess.indexes[0] );
+	soft_size = PAD( soft_size, 32 );
+	if ( soft_size < 32 ) {
+		soft_size = 32;
+	}
+
+	ri.Printf( PRINT_ALL, "...found %i VBO surfaces (%i vertexes, %i indexes)\n",
+		numStaticSurfaces, numStaticVertexes, numStaticIndexes );
+
+	//Com_Printf( S_COLOR_CYAN "VBO size: %i\n", vbo_size );
+	//Com_Printf( S_COLOR_CYAN "IBO size: %i\n", ibo_size );
+
+	// Allocate GPU vertex/index storage up front so surfaces stream shader-by-shader
+	// with zero multi-hundred-MiB hunk spike. Keep the host soft-index copy optional
+	// when large on 32-bit or if host allocation fails.
+	if ( sizeof( void * ) > 4 || ibo_size <= 16 * 1024 * 1024 ) {
+		vbo->ibo_buffer = (byte *)malloc( (size_t)ibo_size );
+	}
+	vbo->ibo_stage = NULL;
+	vbo->ibo_stage_base = 0;
+	vbo->ibo_stage_size = 0;
+	vbo->ibo_offset = 0;
+	vbo->ibo_size = ibo_size;
+
+	// reset error state
+	while ( qglGetError() != GL_NO_ERROR ) {}
+
+	if ( !VBO_world_data ) {
+		qglGenBuffersARB( 1, &VBO_world_data );
+		if ( (err = qglGetError()) != GL_NO_ERROR ) {
+			failStage = "gen-vbo";
+			goto __fail;
+		}
+	}
+
+	if ( VBO_world_data ) {
+		VBO_BindWorldVertexForUpload();
+		qglBufferDataARB( GL_ARRAY_BUFFER_ARB, vbo_size, NULL, GL_STATIC_DRAW_ARB );
+		if ( (err = qglGetError()) != GL_NO_ERROR ) {
+			failStage = "alloc-vbo";
+			goto __fail;
+		}
+	}
+
+	if ( !VBO_world_indexes ) {
+		qglGenBuffersARB( 1, &VBO_world_indexes );
+		if ( (err = qglGetError()) != GL_NO_ERROR ) {
+			failStage = "gen-ibo";
+			goto __fail;
+		}
+	}
+
+	if ( VBO_world_indexes ) {
+		VBO_BindWorldIndexForUpload();
+		qglBufferDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, ibo_size, NULL, GL_STATIC_DRAW_ARB );
+		if ( (err = qglGetError()) != GL_NO_ERROR ) {
+			failStage = "alloc-ibo";
+			goto __fail;
+		}
+	}
+
+#ifdef RENDERER_GLX
+	GLX_CompatBeginStaticWorldArena( vbo_size, ibo_size );
+#endif
+
+	vbo->vbo_stage = NULL;
+	vbo->vbo_stage_base = 0;
+	vbo->vbo_stage_size = 0;
+	vbo->vbo_offset = 0;
+	vbo->vbo_size = vbo_size;
+
 	// 0 item is unused
 	vbo->items = ri.Hunk_Alloc( ( numStaticSurfaces + 1 ) * sizeof( vbo_item_t ), h_low );
 	vbo->items_count = numStaticSurfaces;
@@ -1198,36 +1348,33 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 	vbo->items_queue = ri.Hunk_Alloc( ( numStaticSurfaces + 1 ) * sizeof( int ), h_low );
 	vbo->items_queue_count = 0;
 
-	ri.Printf( PRINT_ALL, "...found %i VBO surfaces (%i vertexes, %i indexes)\n",
-		numStaticSurfaces, numStaticVertexes, numStaticIndexes );
-	
-	//Com_Printf( S_COLOR_CYAN "VBO size: %i\n", vbo_size );
-	//Com_Printf( S_COLOR_CYAN "IBO size: %i\n", ibo_size );
-
-	// vertex buffer
-	vbo->vbo_buffer = ri.Hunk_AllocateTempMemory( vbo_size );
-	vbo->vbo_offset = 0;
-	vbo->vbo_size = vbo_size;
-
-	// index buffer
-	vbo->ibo_buffer = ri.Hunk_Alloc( ibo_size, h_low );	
-	vbo->ibo_offset = 0;
-	vbo->ibo_size = ibo_size;
-
-	// soft index buffer
-	vbo->soft_buffer = ri.Hunk_Alloc( ibo_size, h_low );
-	vbo->soft_buffer_indexes = 0;
+	// soft index buffer only holds one shader flush at a time (skipped when host IBO is disabled)
+	if ( vbo->ibo_buffer ) {
+		vbo->soft_buffer = ri.Hunk_Alloc( soft_size, h_low );
+		vbo->soft_buffer_indexes = 0;
+		vbo->soft_buffer_capacity = (uint32_t)( soft_size / (int)sizeof( glIndex_t ) );
+	} else {
+		vbo->soft_buffer = NULL;
+		vbo->soft_buffer_indexes = 0;
+		vbo->soft_buffer_capacity = 0;
+	}
 
 	// ibo runs buffer
-	vbo->ibo_items = ri.Hunk_Alloc( ( (numStaticIndexes / MIN_IBO_RUN) + 1 ) * sizeof( ibo_item_t ), h_low );
-	vbo->ibo_items_count = 0;
+	{
+		int iboItemsCap = ( numStaticIndexes / MIN_IBO_RUN ) + 1;
+		if ( !vbo->ibo_buffer && iboItemsCap < numStaticSurfaces + 1 ) {
+			iboItemsCap = numStaticSurfaces + 1;
+		}
+		vbo->ibo_items = ri.Hunk_Alloc( iboItemsCap * sizeof( ibo_item_t ), h_low );
+		vbo->ibo_items_count = 0;
 #ifdef RENDERER_GLX
-	vbo->ibo_counts = ri.Hunk_Alloc( ( (numStaticIndexes / MIN_IBO_RUN) + 1 ) * sizeof( vbo->ibo_counts[0] ), h_low );
-	vbo->ibo_offsets = ri.Hunk_Alloc( ( (numStaticIndexes / MIN_IBO_RUN) + 1 ) * sizeof( vbo->ibo_offsets[0] ), h_low );
-	vbo->ibo_first_items = ri.Hunk_Alloc( ( (numStaticIndexes / MIN_IBO_RUN) + 1 ) * sizeof( vbo->ibo_first_items[0] ), h_low );
-	vbo->ibo_item_counts = ri.Hunk_Alloc( ( (numStaticIndexes / MIN_IBO_RUN) + 1 ) * sizeof( vbo->ibo_item_counts[0] ), h_low );
-	vbo->ibo_drawn = ri.Hunk_Alloc( ( (numStaticIndexes / MIN_IBO_RUN) + 1 ) * sizeof( vbo->ibo_drawn[0] ), h_low );
+		vbo->ibo_counts = ri.Hunk_Alloc( iboItemsCap * sizeof( vbo->ibo_counts[0] ), h_low );
+		vbo->ibo_offsets = ri.Hunk_Alloc( iboItemsCap * sizeof( vbo->ibo_offsets[0] ), h_low );
+		vbo->ibo_first_items = ri.Hunk_Alloc( iboItemsCap * sizeof( vbo->ibo_first_items[0] ), h_low );
+		vbo->ibo_item_counts = ri.Hunk_Alloc( iboItemsCap * sizeof( vbo->ibo_item_counts[0] ), h_low );
+		vbo->ibo_drawn = ri.Hunk_Alloc( iboItemsCap * sizeof( vbo->ibo_drawn[0] ), h_low );
 #endif
+	}
 
 	surfList = ri.Hunk_AllocateTempMemory( numStaticSurfaces * sizeof( msurface_t* ) );
 
@@ -1318,103 +1465,155 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 	Com_Memset( &backEnd.viewParms, 0, sizeof( backEnd.viewParms ) );
 	backEnd.currentEntity = &tr.worldEntity;
 
-	for ( i = 0; i < numStaticSurfaces; i++ )
+	for ( i = 0; i < numStaticSurfaces; )
 	{
-		sf = surfList[ i ];
-		face = (srfSurfaceFace_t *) sf->data;
-		tris = (srfTriangles_t *) sf->data;
-#ifdef USE_VBO_GRID
-		grid = (srfGridMesh_t *) sf->data;
-#endif
-		if ( face->surfaceType == SF_FACE )
-			face->vboItemIndex = i + 1;
-		else if ( tris->surfaceType == SF_TRIANGLES ) {
-			tris->vboItemIndex = i + 1;
-#ifdef USE_VBO_GRID
-		} else if ( grid->surfaceType == SF_GRID ){
-			grid->vboItemIndex = i + 1;
-#endif // USE_VBO_GRID
-		} else {
-			ri.Error( ERR_DROP, "Unexpected surface type" );
+		shader_t *groupShader = surfList[ i ]->shader;
+		int groupEnd = i + 1;
+		int groupVboBytes;
+		int groupVboStart;
+		int groupIboBytes;
+		int groupIboStart;
+
+		while ( groupEnd < numStaticSurfaces && surfList[ groupEnd ]->shader == groupShader ) {
+			groupEnd++;
 		}
-		initItem( vbo->items + i + 1 );
-		RB_BeginSurface( sf->shader, 0 );
-		tess.allowVBO = qfalse; // block execution of VBO path as we need to tesselate geometry
+
+		groupVboBytes = groupShader->numVertexes *
+			( (int)sizeof( tess.xyz[0] ) + (int)sizeof( tess.normal[0] ) + groupShader->svarsSize );
+		groupVboStart = vbo->vbo_offset;
+		vbo->vbo_stage = NULL;
+		vbo->vbo_stage_base = groupVboStart;
+		vbo->vbo_stage_size = 0;
+
+		if ( groupVboBytes > 0 && groupVboBytes <= VBO_SHADER_STAGE_MAX_BYTES ) {
+			if ( groupVboBytes > stageCap ) {
+				byte *grown = (byte *)realloc( stageBuf, (size_t)groupVboBytes );
+				if ( grown ) {
+					stageBuf = grown;
+					stageCap = groupVboBytes;
+				}
+			}
+			if ( stageBuf && groupVboBytes <= stageCap ) {
+				vbo->vbo_stage = stageBuf;
+				vbo->vbo_stage_size = groupVboBytes;
+			}
+		}
+
+		groupIboBytes = groupShader->numIndexes * (int)sizeof( tess.indexes[0] );
+		groupIboStart = vbo->ibo_offset;
+		vbo->ibo_stage = NULL;
+		vbo->ibo_stage_base = groupIboStart;
+		vbo->ibo_stage_size = 0;
+
+		if ( groupIboBytes > 0 && groupIboBytes <= VBO_SHADER_STAGE_MAX_BYTES ) {
+			if ( groupIboBytes > iboStageCap ) {
+				byte *grown = (byte *)realloc( iboStageBuf, (size_t)groupIboBytes );
+				if ( grown ) {
+					iboStageBuf = grown;
+					iboStageCap = groupIboBytes;
+				}
+			}
+			if ( iboStageBuf && groupIboBytes <= iboStageCap ) {
+				vbo->ibo_stage = iboStageBuf;
+				vbo->ibo_stage_size = groupIboBytes;
+			}
+		}
+
+		for ( ; i < groupEnd; i++ )
+		{
+			sf = surfList[ i ];
+			face = (srfSurfaceFace_t *) sf->data;
+			tris = (srfTriangles_t *) sf->data;
+#ifdef USE_VBO_GRID
+			grid = (srfGridMesh_t *) sf->data;
+#endif
+			if ( face->surfaceType == SF_FACE )
+				face->vboItemIndex = i + 1;
+			else if ( tris->surfaceType == SF_TRIANGLES ) {
+				tris->vboItemIndex = i + 1;
+#ifdef USE_VBO_GRID
+			} else if ( grid->surfaceType == SF_GRID ){
+				grid->vboItemIndex = i + 1;
+#endif // USE_VBO_GRID
+			} else {
+				ri.Error( ERR_DROP, "Unexpected surface type" );
+			}
+			initItem( vbo->items + i + 1 );
+			RB_BeginSurface( sf->shader, 0 );
+			tess.allowVBO = qfalse; // block execution of VBO path as we need to tesselate geometry
 #ifdef USE_TESS_NEEDS_NORMAL
-		tess.needsNormal = qtrue;
+			tess.needsNormal = qtrue;
 #endif
 #ifdef USE_TESS_NEEDS_ST2
-		tess.needsST2 = qtrue;
+			tess.needsST2 = qtrue;
 #endif
-		// tesselate
-		rb_surfaceTable[ *sf->data ]( sf->data ); // VBO_PushData() may be called multiple times there
-		// setup colors and texture coordinates
-		VBO_PushData( i + 1, &tess );
+			// tesselate
+			rb_surfaceTable[ *sf->data ]( sf->data ); // VBO_PushData() may be called multiple times there
+			// setup colors and texture coordinates
+			VBO_PushData( i + 1, &tess );
 #ifdef USE_VBO_GRID
-		if ( grid->surfaceType == SF_GRID ) {
-			vbo_item_t *vi = vbo->items + i + 1;
-			if ( vi->num_vertexes != grid->vboExpectVertices || vi->num_indexes != grid->vboExpectIndices ) {
-				ri.Error( ERR_DROP, "Unexpected grid vertexes/indexes count" );
-			} 
-		}
+			if ( grid->surfaceType == SF_GRID ) {
+				vbo_item_t *vi = vbo->items + i + 1;
+				if ( vi->num_vertexes != grid->vboExpectVertices || vi->num_indexes != grid->vboExpectIndices ) {
+					ri.Error( ERR_DROP, "Unexpected grid vertexes/indexes count" );
+				} 
+			}
 #endif // USE_VBO_GRID
-		tess.numIndexes = 0;
-		tess.numVertexes = 0;
+			tess.numIndexes = 0;
+			tess.numVertexes = 0;
+		}
+
+		if ( vbo->vbo_stage && vbo->vbo_stage_size > 0 ) {
+			VBO_BindWorldVertexForUpload();
+			qglBufferSubDataARB( GL_ARRAY_BUFFER_ARB, vbo->vbo_stage_base, vbo->vbo_stage_size, vbo->vbo_stage );
+#ifdef RENDERER_GLX
+			GLX_CompatUploadStaticWorldArenaVertexRange( vbo->vbo_stage_base, vbo->vbo_stage, vbo->vbo_stage_size );
+#endif
+			vbo->vbo_stage = NULL;
+			vbo->vbo_stage_size = 0;
+		}
+		if ( vbo->ibo_stage && vbo->ibo_stage_size > 0 ) {
+			VBO_BindWorldIndexForUpload();
+			qglBufferSubDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, vbo->ibo_stage_base, vbo->ibo_stage_size, vbo->ibo_stage );
+#ifdef RENDERER_GLX
+			GLX_CompatUploadStaticWorldArenaIndexRange( vbo->ibo_stage_base, vbo->ibo_stage, vbo->ibo_stage_size );
+#endif
+			vbo->ibo_stage = NULL;
+			vbo->ibo_stage_size = 0;
+		}
 	}
+
+	free( stageBuf );
+	stageBuf = NULL;
+	free( iboStageBuf );
+	iboStageBuf = NULL;
 
 #ifdef RENDERER_GLX
 	GLX_RecordStaticWorldPackets( surfList, numStaticSurfaces );
 #endif
 
 	ri.Hunk_FreeTempMemory( surfList );
+	surfList = NULL;
 
-	// reset error state
-	qglGetError();
-
-	if ( !VBO_world_data ) {
-		qglGenBuffersARB( 1, &VBO_world_data );
-		if ( (err = qglGetError()) != GL_NO_ERROR )
-			goto __fail;
-	}
-
-	// upload vertex array & colors & textures
-	if ( VBO_world_data ) {
-		VBO_BindData();
-		qglBufferDataARB( GL_ARRAY_BUFFER_ARB, vbo->vbo_size, vbo->vbo_buffer, GL_STATIC_DRAW_ARB );
-		if ( (err = qglGetError()) != GL_NO_ERROR )
-			goto __fail;
-	}
-
-	if ( !VBO_world_indexes ) {
-		qglGenBuffersARB( 1, &VBO_world_indexes );
-		if ( (err = qglGetError()) != GL_NO_ERROR )
-			goto __fail;
-	}
-
-	// upload index array
-	if ( VBO_world_indexes ) {
-		VBO_BindIndex( qtrue );
-		qglBufferDataARB( GL_ELEMENT_ARRAY_BUFFER_ARB, vbo->ibo_size, vbo->ibo_buffer, GL_STATIC_DRAW_ARB );
-		if ( (err = qglGetError()) != GL_NO_ERROR )
-			goto __fail;
+	if ( (err = qglGetError()) != GL_NO_ERROR ) {
+		failStage = "upload-vbo";
+		goto __fail;
 	}
 
 #ifdef RENDERER_GLX
-	GLX_CompatUploadStaticWorldArena( vbo->vbo_buffer, vbo->vbo_size, vbo->ibo_buffer, vbo->ibo_size );
+	GLX_CompatFinishStaticWorldArena( NULL, vbo->ibo_size );
 	GLX_CompatRecordStaticWorldCache( numStaticSurfaces, numStaticVertexes, numStaticIndexes, vbo_size, ibo_size );
 #endif
 
 	VBO_UnBind();
-	ri.Hunk_FreeTempMemory( vbo->vbo_buffer );
-	vbo->vbo_buffer = NULL;
 	return;
 
 __fail:
 
 	if ( err == GL_OUT_OF_MEMORY )
-		ri.Printf( PRINT_WARNING, "%s: out of memory\n", __func__ );
+		ri.Printf( PRINT_WARNING, "%s: out of memory (%s)\n", __func__, failStage );
 	else
-		ri.Printf( PRINT_ERROR, "%s: error %i\n", __func__, err );
+		ri.Printf( PRINT_ERROR, "%s: error %i (%s)\n", __func__, err, failStage );
 
 	// reset vbo markers
 	for ( i = 0, sf = surf; i < surfCount; i++, sf++ ) {
@@ -1440,8 +1639,14 @@ __fail:
 	VBO_UnBind();
 
 	// release host memory
-	ri.Hunk_FreeTempMemory( vbo->vbo_buffer );
-	vbo->vbo_buffer = NULL;
+	free( stageBuf );
+	stageBuf = NULL;
+	free( iboStageBuf );
+	iboStageBuf = NULL;
+	if ( surfList ) {
+		ri.Hunk_FreeTempMemory( surfList );
+		surfList = NULL;
+	}
 
 	// release GPU resources
 	VBO_Cleanup();
@@ -1484,6 +1689,9 @@ void VBO_Cleanup( void )
 	}
 	memset( vbo_fp, 0, sizeof( vbo_fp ) );
 
+	if ( world_vbo.ibo_buffer ) {
+		free( world_vbo.ibo_buffer );
+	}
 	memset( &world_vbo, 0, sizeof( world_vbo ) );
 
 	for ( i = 0; i < tr.numShaders; i++ )
@@ -1592,6 +1800,9 @@ static void VBO_AddItemDataToSoftBuffer( int itemIndex )
 	vbo_t *vbo = &world_vbo;
 	const vbo_item_t *vi = vbo->items + itemIndex;
 
+	if ( vbo->soft_buffer_indexes + (uint32_t)vi->num_indexes > vbo->soft_buffer_capacity ) {
+		ri.Error( ERR_DROP, "VBO soft index buffer overflow" );
+	}
 	memcpy( &vbo->soft_buffer[ vbo->soft_buffer_indexes ], vbo->ibo_buffer + vi->soft_offset, vi->num_indexes * sizeof( glIndex_t ) );
 
 	vbo->soft_buffer_indexes += vi->num_indexes;
@@ -1740,7 +1951,7 @@ static void VBO_PrepareQueues( void )
 	while ( i < vbo->items_queue_count )
 	{
 		item_run = run_length( a, i, vbo->items_queue_count, &index_run );
-		if ( index_run < MIN_IBO_RUN )
+		if ( vbo->ibo_buffer && vbo->soft_buffer && index_run < MIN_IBO_RUN )
 		{
 			for ( n = 0; n < item_run; n++ )
 				VBO_AddItemDataToSoftBuffer( a[ i + n ] );

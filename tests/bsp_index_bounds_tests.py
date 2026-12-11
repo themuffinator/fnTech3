@@ -738,6 +738,7 @@ RENDERER_CHECKS = r'''
  * parsers read; and a longer node lump the tree cases load in place of the
  * two nodes. */
 typedef struct {
+	dplane_t planes[8];
 	dnode_t nodes[2];
 	dleaf_t leafs[3];
 	int leafSurfaces[2];
@@ -747,7 +748,6 @@ typedef struct {
 } map_t;
 static map_t map;
 static int lined;
-static cplane_t planes[8];
 static msurface_t surfaces[4];
 static dshader_t shaders[2];
 static drawVert_t verts[1100];
@@ -769,6 +769,10 @@ static void Valid( void ) {
 	int i;
 	memset( &map, 0, sizeof( map ) );
 	lined = 0;
+	for ( i = 0; i < 8; i++ ) {
+		map.planes[i].normal[0] = 1.0f;
+		map.planes[i].dist = (float)( i + 1 ) * 16.0f;
+	}
 	map.nodes[0].planeNum = 6; map.nodes[0].children[0] = 1; map.nodes[0].children[1] = -1;
 	map.nodes[1].planeNum = 7; map.nodes[1].children[0] = -2; map.nodes[1].children[1] = -3;
 	map.leafs[0].cluster = -1; map.leafs[0].area = -1;
@@ -787,7 +791,6 @@ static void Valid( void ) {
 static void Reset( void ) {
 	memset( &s_worldData, 0, sizeof( s_worldData ) );
 	strcpy( s_worldData.name, "maps/fixture.bsp" );
-	s_worldData.planes = planes; s_worldData.numplanes = 8;
 	s_worldData.surfaces = surfaces; s_worldData.numsurfaces = 2;
 	s_worldData.shaders = shaders; s_worldData.numShaders = 2;
 	fileBase = (byte *)&map;
@@ -808,13 +811,14 @@ static int Models( void ) {
 static int Tree( void ) {
 	const lump_t nodes = lined ? (lump_t)LUMP( line ) : (lump_t)LUMP( nodes );
 	const lump_t leafs = LUMP( leafs ), leafSurfaces = LUMP( leafSurfaces ), vis = LUMP( vis );
+	const lump_t planeLump = LUMP( planes );
 	Reset();
 	if ( setjmp( errors ) ) {
 		assert( !temporaryBlocks );
 		return 0;
 	}
 	R_LoadMarksurfaces( &leafSurfaces );
-	R_LoadNodesAndLeafs( &nodes, &leafs );
+	R_LoadNodesAndLeafs( &nodes, &leafs, &planeLump );
 	R_LoadVisibility( &vis );
 	assert( !temporaryBlocks );
 	return 1;
@@ -869,6 +873,8 @@ int main( void ) {
 #endif
 	Valid();
 	assert( Tree() && s_worldData.numnodes == 5 && s_worldData.nodes[3].parent == &s_worldData.nodes[1] );
+	/* Only the two unique planes referenced by nodes 0 and 1 (planes 6 and 7) are compacted onto the hunk. */
+	assert( s_worldData.numplanes == 2 && s_worldData.nodes[0].plane->dist == 112.0f && s_worldData.nodes[1].plane->dist == 128.0f );
 	assert( s_worldData.nodes[4].firstmarksurface[0] == &surfaces[1] && s_worldData.vis );
 	assert( s_worldData.numClusters == 2 );
 	Valid();
@@ -1013,8 +1019,11 @@ def renderer_source(renderer, checks=RENDERER_CHECKS):
     source += RENDERER_WORLD
     if 'void qsort_idx(' in bsp:
         source += function(bsp, 'void qsort_idx(')
+    plane_ref_end = bsp.index('} nodePlaneRef_t;')
+    source += bsp[bsp.rindex('typedef struct', 0, plane_ref_end):plane_ref_end + len('} nodePlaneRef_t;')] + '\n'
     for signature in ('static void R_LoadVisibility(', 'static void ParseFace(', 'static void ParseMesh(',
-                      'static void ParseTriSurf(', 'static void R_SetParent(', 'static void R_LoadNodesAndLeafs(',
+                      'static void ParseTriSurf(', 'static void R_SetParent(',
+                      'static int R_CompareNodePlaneRef(', 'static void R_LoadNodesAndLeafs(',
                       'static void R_LoadMarksurfaces(', 'static void R_LoadSubmodels('):
         source += function(bsp, signature)
     return source + checks
@@ -1173,11 +1182,11 @@ class RendererLoaderIndexTests(unittest.TestCase):
                 self.assertNotIn('sidesCount - 6', fogs)
                 check = fogs.index('if ( !BSP_RangeInside( firstSide, 6, sidesCount ) ) {')
                 planes = fogs.index('if ( !BSP_IndexInside( LittleLong( sides[ sideNum ].planeNum ), '
-                                    's_worldData.numplanes ) ) {')
+                                    'planesCount ) ) {')
                 self.assertLess(check, planes)
-                self.assertLess(planes, fogs.index('out->bounds[0][0] = -s_worldData.planes[ planeNum ].dist;'))
-                visible = fogs.index('BSP_IndexInside( LittleLong( sides[ sideOffset ].planeNum ), s_worldData.numplanes )')
-                self.assertLess(visible, fogs.index('out->surface[3] = -s_worldData.planes[ planeNum ].dist;'))
+                self.assertLess(planes, fogs.index('out->bounds[0][0] = -LittleFloat( planes[ planeNum ].dist );'))
+                visible = fogs.index('BSP_IndexInside( LittleLong( sides[ sideOffset ].planeNum ), planesCount )')
+                self.assertLess(visible, fogs.index('out->surface[3] = -LittleFloat( planes[ planeNum ].dist );'))
                 surfaces = function(bsp, 'static void R_LoadSurfaces(')
                 for call in ('ParseMesh( in, dv, lumpVerts, out );',
                              'ParseTriSurf( in, dv, lumpVerts, out, indexes, lumpIndexes );',

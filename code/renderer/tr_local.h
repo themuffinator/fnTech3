@@ -2777,6 +2777,7 @@ void		RE_DrawWebUISurface( int x, int y, int w, int h, int cols, int rows, const
 void		RE_BeginFrame( stereoFrame_t stereoFrame );
 void		RE_BeginRegistration( glconfig_t *glconfig );
 void		RE_LoadWorldMap( const char *mapname );
+void		R_FreeWorldStreamBuffers( void );
 void		RE_SetWorldVisData( const byte *vis );
 qhandle_t	RE_RegisterModel( const char *name );
 qhandle_t	RE_RegisterSkin( const char *name );
