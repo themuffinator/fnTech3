@@ -4550,18 +4550,32 @@ static void CL_ServersResponsePacket( const netadr_t* from, msg_t *msg, qboolean
 
 	while (!holomatchText && buffptr + 1 < buffend)
 	{
+		bool parsedPort = false;
 		// IPv4 address
 		if (*buffptr == '\\')
 		{
 			buffptr++;
 
-			if (buffend - buffptr < static_cast<decltype(buffend - buffptr)>( sizeof(addresses[numservers].ipv._4) + sizeof(addresses[numservers].port) + 1 ))
-				break;
+			if ( Com_GameIsSTVEFMP() ) {
+				// Holomatch extended responses still encode IPv4 entries as 12 ASCII hex digits.
+				STVEFMasterEntry entry{};
+				if ( !CL_STVEFParseMasterEntry( buffptr, buffend, extended != qfalse, entry ) )
+					break;
+				addresses[numservers] = netadr_t{};
+				addresses[numservers].type = NA_IP;
+				std::memcpy( addresses[numservers].ipv._4, entry.ip, sizeof( entry.ip ) );
+				addresses[numservers].port = BigShort( static_cast<short>( entry.port ) );
+				buffptr += 12;
+				parsedPort = true;
+			} else {
+				if (buffend - buffptr < static_cast<decltype(buffend - buffptr)>( sizeof(addresses[numservers].ipv._4) + sizeof(addresses[numservers].port) + 1 ))
+					break;
 
-			for(i = 0; i < static_cast<int>( sizeof(addresses[numservers].ipv._4) ); i++)
-				addresses[numservers].ipv._4[i] = *buffptr++;
+				for(i = 0; i < static_cast<int>( sizeof(addresses[numservers].ipv._4) ); i++)
+					addresses[numservers].ipv._4[i] = *buffptr++;
 
-			addresses[numservers].type = NA_IP;
+				addresses[numservers].type = NA_IP;
+			}
 		}
 #ifdef USE_IPV6
 		// IPv6 address, if it's an extended response
@@ -4583,10 +4597,12 @@ static void CL_ServersResponsePacket( const netadr_t* from, msg_t *msg, qboolean
 			// syntax error!
 			break;
 
-		// parse out port
-		addresses[numservers].port = (*buffptr++) << 8;
-		addresses[numservers].port += *buffptr++;
-		addresses[numservers].port = BigShort( addresses[numservers].port );
+		if ( !parsedPort ) {
+			// parse out port
+			addresses[numservers].port = (*buffptr++) << 8;
+			addresses[numservers].port += *buffptr++;
+			addresses[numservers].port = BigShort( addresses[numservers].port );
+		}
 
 		// syntax check
 		if (*buffptr != '\\' && *buffptr != '/')
@@ -8123,7 +8139,7 @@ static void CL_GlobalServers_f( void ) {
 #ifdef USE_IPV6
 	if ( to.type == NA_IP6 || to.type == NA_MULTICAST6 )
 	{
-		const char *masterGame = stvefMP ? Com_GameHeartbeatName() : GAMENAME_FOR_MASTER;
+		const char *masterGame = Com_GameMasterQueryName();
 		int v4enabled = Cvar_VariableIntegerValue( "net_enabled" ) & NET_ENABLEV4;
 
 		if ( v4enabled )

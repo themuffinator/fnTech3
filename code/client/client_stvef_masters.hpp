@@ -23,6 +23,32 @@ inline int CL_STVEFHexDigit( std::uint8_t c ) {
 	return -1;
 }
 
+/* Parses one 12-hex-digit IPv4+port token starting at `at` (just after '\')
+ * followed by '\' (or '/' when `allowSlash` is true, as in getserversExtResponse). */
+inline bool CL_STVEFParseMasterEntry( const std::uint8_t *at, const std::uint8_t *end, bool allowSlash,
+	STVEFMasterEntry &entry ) {
+	enum { DIGITS = 12 };
+	if ( !at || !end || end - at < DIGITS + 1 ) {
+		return false;
+	}
+	int nibbles[DIGITS];
+	for ( int i = 0; i < DIGITS; i++ ) {
+		nibbles[i] = CL_STVEFHexDigit( at[i] );
+		if ( nibbles[i] < 0 ) {
+			return false;
+		}
+	}
+	if ( at[DIGITS] != '\\' && !( allowSlash && at[DIGITS] == '/' ) ) {
+		return false;
+	}
+	for ( int i = 0; i < 4; i++ ) {
+		entry.ip[i] = static_cast<std::uint8_t>( ( nibbles[i * 2] << 4 ) | nibbles[i * 2 + 1] );
+	}
+	entry.port = static_cast<std::uint16_t>( ( nibbles[8] << 12 ) | ( nibbles[9] << 8 ) | ( nibbles[10] << 4 ) |
+		nibbles[11] );
+	return true;
+}
+
 /* Parses [data, end) into at most `max` entries and returns how many. */
 inline int CL_STVEFParseMasterList( const std::uint8_t *data, const std::uint8_t *end, STVEFMasterEntry *out,
 	int max ) {
@@ -36,22 +62,11 @@ inline int CL_STVEFParseMasterList( const std::uint8_t *data, const std::uint8_t
 	}
 	while ( count < max && end - data > DIGITS + 1 ) {
 		const std::uint8_t *at = data + 1;
-		int nibbles[DIGITS];
-		for ( int i = 0; i < DIGITS; i++ ) {
-			nibbles[i] = CL_STVEFHexDigit( at[i] );
-			if ( nibbles[i] < 0 ) {
-				return count;
-			}
-		}
-		if ( at[DIGITS] != '\\' ) {
+		STVEFMasterEntry entry{};
+		if ( !CL_STVEFParseMasterEntry( at, end, false, entry ) ) {
 			return count;
 		}
-		STVEFMasterEntry &entry = out[count++];
-		for ( int i = 0; i < 4; i++ ) {
-			entry.ip[i] = static_cast<std::uint8_t>( ( nibbles[i * 2] << 4 ) | nibbles[i * 2 + 1] );
-		}
-		entry.port = static_cast<std::uint16_t>( ( nibbles[8] << 12 ) | ( nibbles[9] << 8 ) | ( nibbles[10] << 4 ) |
-			nibbles[11] );
+		out[count++] = entry;
 		data = at + DIGITS;
 		if ( end - data >= 4 && data[1] == 'E' && data[2] == 'O' && data[3] == 'T' ) {
 			break;

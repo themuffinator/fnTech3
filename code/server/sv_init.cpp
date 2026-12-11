@@ -1593,15 +1593,24 @@ void SV_Init( void )
 	//sv_master[1] = Cvar_Get( "sv_master2", "master.ioquake3.org", CVAR_INIT | CVAR_ARCHIVE_ND );
 	//sv_master[2] = Cvar_Get( "sv_master3", "master.maverickservers.com", CVAR_INIT | CVAR_ARCHIVE_ND );
 
-	// Each retail engine publishes to its own master as sv_master1 and leaves
-	// the other four to the operator; its browser asks the same master. Where
-	// that master has gone, sv_master2 names the community one players use.
-	const char *defaultMaster = Com_GameDefaultMasterServer();
-	const char *communityMaster = Com_GameCommunityMasterServer();
+	// Populate each profile's confirmed-live master servers across sv_master1..5.
+	// Retail engines archived empty sv_master2..5 (and dead GameSpy on Elite
+	// Force's sv_master2) into retail configs that run before SV_Init. Upgrade
+	// empty or confirmed-retired inherited config values to the live defaults,
+	// then replay any explicit command-line +set override so +set sv_masterN ""
+	// or a custom startup host always wins.
 	for ( int index : SV_Indices( MAX_MASTER_SERVERS ) ) {
-		const char *value = index == 0 && defaultMaster ? defaultMaster :
-			index == 1 && communityMaster ? communityMaster : "";
+		const char *masterDefault = Com_GameMasterServer( index );
+		const char *value = masterDefault ? masterDefault : "";
 		sv_master[ index ] = Cvar_Get( va( "sv_master%d", index + 1 ), value, CVAR_ARCHIVE_ND );
+		const char *current = sv_master[ index ]->string;
+		if ( value[0] && ( !current[0] || Com_GameMasterServerIsRetired( current ) ) ) {
+			Cvar_Set( sv_master[ index ]->name, value );
+			Com_StartupVariable( sv_master[ index ]->name );
+		} else if ( !value[0] && Com_GameMasterServerIsRetired( current ) ) {
+			Cvar_Set( sv_master[ index ]->name, "" );
+			Com_StartupVariable( sv_master[ index ]->name );
+		}
 	}
 	sv_masterAdvertise = Cvar_Get( "sv_master", "1", CVAR_ARCHIVE );
 	Cvar_CheckRange( sv_masterAdvertise, "0", "1", CV_INTEGER );

@@ -275,12 +275,14 @@ Force ([details](fntech3/2026-10-05-legacy-server-hosting.md)).
   browsers and tools look. fnTech3's Medal of Honor LAN list looks in both
   places.
 - **Server lists.** A public server (`+set dedicated 2`) announces itself to
-  the original game's master server list, and the in-game browser asks the
-  same lists. Many of those lists have shut down: add a community list as
-  `sv_master2` to `sv_master5`, on the server and on your own copy alike.
-  `sv_master 0` keeps a server off every list. Quake Live finds servers
-  through Steam, and the lists for Medal of Honor and the Quake III test
-  versions are gone, so those games use none.
+  the active master server lists for that game, and the in-game browser asks
+  the same lists. Where a game's original master has shut down, fnTech3 uses
+  active community lists by default across `sv_master1` to `sv_master5` and
+  replaces dead legacy addresses inherited from old config files (you can still
+  set your own lists or pass `+set sv_masterN ""`). `sv_master 0` keeps a
+  server off every list. Quake Live finds servers through Steam, and the lists
+  for Medal of Honor and the Quake III test versions are gone, so those games
+  use none ([details](fntech3/2026-12-11-live-master-defaults.md)).
 - **Ping limits.** `sv_minPing` and `sv_maxPing` turn away internet players
   whose ping is outside them, as the original games did; LAN players are never
   turned away. Quake Live has neither.
@@ -521,10 +523,11 @@ Single player needs Windows.
   and hosting, including servers that check players' files, and downloaded
   from both. Every game type and Expansion Pack mode plays with bots as on
   the original server. The dedicated server also runs on Linux.
-- Holomatch's original internet server list has shut down. fnTech3 also
-  asks the community list Lilium Voyager uses, `efmaster.tjps.eu`: choose
-  INTERNET2 as the server source in the multiplayer menu to see its games.
-  A server you host is announced to both lists.
+- Holomatch's original Raven and GameSpy server lists have shut down. fnTech3
+  defaults `sv_master1` to `efmaster.tjps.eu` (INTERNET1 in the multiplayer
+  menu) and `sv_master2` to `master.stvef.org` (INTERNET2), replacing dead
+  addresses inherited from old `hmconfig.cfg` files automatically. A server
+  you host is announced to both live lists.
 - Both modes run faster than the original game with GLx and Vulkan normal
   drawing (`r_rt_mode 0`). Vulkan ray tracing (`r_rt_mode 1`) draws them too,
   more slowly, including the holodeck room you stand in when you join a
