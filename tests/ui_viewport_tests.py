@@ -68,6 +68,42 @@ int main() {
  aspect.integer=1;cls.glconfig={900,720};cls.scale=1.40625f;cls.biasX=0;cls.biasY=22.5f;
  float x=0,y=0,w=640,h=480;CL_UIFromVirtual(&x,&y,&w,&h);
  assert(near(x,0)&&near(y,22.5f)&&near(w,900)&&near(h,675)); // taller than 4:3: centred top to bottom
+
+ // Elite Force's menus (efuix86.dll and Holomatch's vm/ui.qvm) already scale
+ // 640x480 straight across vidWidth x vidHeight with no 4:3 bias: keep them
+ // unchanged when cl_menuAspect is 0, and map into centered 4:3 when 1.
+ for(int aspectMode : {0,1}) {
+  aspect.integer=aspectMode;cls.glconfig={1280,720};cls.scale=1.5f;cls.biasX=160;cls.biasY=0;
+  float px=0,py=0,pw=1280,ph=720;CL_UIAdjustStretchedPic(&px,&py,&pw,&ph);
+  if(aspectMode) assert(near(px,160)&&near(py,0)&&near(pw,960)&&near(ph,720));
+  else assert(near(px,0)&&near(py,0)&&near(pw,1280)&&near(ph,720));
+
+  int32_t rx=64,ry=96,rw=512,rh=384;CL_UIAdjustStretchedRect(&rx,&ry,&rw,&rh);
+  if(aspectMode) assert(rx==208&&ry==96&&rw==384&&rh==384);
+  else assert(rx==64&&ry==96&&rw==512&&rh==384);
+
+  refdef_t rv{128,72,640,360};CL_UIAdjustVirtualRefdef(&rv);
+  if(aspectMode) assert(rv.x==256&&rv.y==72&&rv.width==480&&rv.height==360);
+  else assert(rv.x==128&&rv.y==72&&rv.width==640&&rv.height==360);
+ }
+ // 21:9 ultrawide and 5:4 portrait-like letterboxing.
+ aspect.integer=1;cls.glconfig={2560,1080};cls.scale=2.25f;cls.biasX=560;cls.biasY=0;
+ {float px=0,py=0,pw=2560,ph=1080;CL_UIAdjustStretchedPic(&px,&py,&pw,&ph);
+  assert(near(px,560)&&near(py,0)&&near(pw,1440)&&near(ph,1080));}
+ aspect.integer=1;cls.glconfig={900,720};cls.scale=1.40625f;cls.biasX=0;cls.biasY=22.5f;
+ {float px=0,py=0,pw=900,ph=720;CL_UIAdjustStretchedPic(&px,&py,&pw,&ph);
+  assert(near(px,0)&&near(py,22.5f)&&near(pw,900)&&near(ph,675));}
+ // 4:3 is identity in both modes.
+ for(int aspectMode : {0,1}) {
+  aspect.integer=aspectMode;cls.glconfig={1024,768};cls.scale=1.6f;cls.biasX=0;cls.biasY=0;
+  float px=32,py=48,pw=640,ph=480;CL_UIAdjustStretchedPic(&px,&py,&pw,&ph);
+  assert(near(px,32)&&near(py,48)&&near(pw,640)&&near(ph,480));
+ }
+ // Overflowing stretched raw rects are rejected before publishing coordinates.
+ aspect.integer=1;cls.glconfig={640,480};cls.scale=2.0f;cls.biasX=0;cls.biasY=0;
+ {int32_t rx=0,ry=0,rw=INT_MAX,rh=480;
+  Reject([&]{CL_UIAdjustStretchedRect(&rx,&ry,&rw,&rh);});
+  assert(rx==0&&ry==0&&rw==INT_MAX&&rh==480);}
 }
 '''
 
@@ -80,7 +116,8 @@ class UIViewportTests(unittest.TestCase):
         ui = (ROOT / 'code/client/cl_ui.cpp').read_text()
         source = PRELUDE + '#include <initializer_list>\n'
         for name in ('static int RoundToInt(', 'static void CL_UIAdjustStretchPic(', 'static void CL_UIAdjustRefdef(',
-                     'static void CL_UIFromVirtual('):
+                     'static void CL_UIFromVirtual(', 'static void CL_UIAdjustVirtualRefdef(',
+                     'static void CL_UIAdjustStretchedPic(', 'static void CL_UIAdjustStretchedRect('):
             source += function(ui, name)
         source += CHECKS
         scratch = ROOT / '.tmp/tests/ui-viewport'
@@ -96,6 +133,20 @@ class UIViewportTests(unittest.TestCase):
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
                 ran = subprocess.run([str(executable)], cwd=directory, capture_output=True, text=True, timeout=30)
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_stvef_menus_route_through_stretched_aspect_helpers(self):
+        ui = (ROOT / 'code/client/cl_ui.cpp').read_text(encoding='utf-8')
+        sp_ui = (ROOT / 'code/client/client_stvef_sp_ui.hpp').read_text(encoding='utf-8')
+        scene = ui[ui.index('case UI_R_RENDERSCENE:'):ui.index('case UI_R_SETCOLOR:')]
+        self.assertIn('if ( CL_UIVirtualScreen() || Com_GameIsSTVEF() )', scene)
+        self.assertIn('CL_UIAdjustVirtualRefdef( &refdef );', scene)
+        pic = ui[ui.index('case UI_R_DRAWSTRETCHPIC:'):ui.index('case UI_R_MODELBOUNDS:')]
+        self.assertIn('else if ( Com_GameIsSTVEF() ) {\n\t\t\tCL_UIAdjustStretchedPic( &x, &y, &w, &h );', pic.replace('\r\n', '\n'))
+        self.assertIn('CL_UIAdjustVirtualRefdef( &refdef );', sp_ui)
+        self.assertIn('CL_UIAdjustStretchedPic( &x, &y, &w, &h );', sp_ui)
+        self.assertIn('CL_UIAdjustStretchedRect( &x, &y, &w, &h );', sp_ui)
+        self.assertNotIn('CL_UIAdjustStretchPic(', sp_ui)
+        self.assertNotIn('CL_UIAdjustRefdef(', sp_ui)
 
 
 if __name__ == '__main__':

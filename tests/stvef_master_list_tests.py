@@ -129,6 +129,190 @@ class STVEFMasterListTests(unittest.TestCase):
         self.assertIn('addresses[i].type = NA_IP;', convert)
         self.assertIn('addresses[i].port = BigShort( static_cast<short>( entries[i].port ) );', convert)
 
+    def test_globalservers_uses_holomatch_zero_based_master_indices(self):
+        compiler = shutil.which('clang++') or shutil.which('g++')
+        if not compiler:
+            self.skipTest('C++17 compiler unavailable')
+        client = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='utf-8')
+        browse = function(client, 'static void CL_GlobalServers_f( void ) {')
+        harness = r'''
+#include <array>
+#include <cassert>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#define USE_IPV6 1
+#define MAX_MASTER_SERVERS 5
+#define GAMENAME_FOR_MASTER "Quake3Arena"
+#define NET_ENABLEV4 1
+enum { NA_UNSPEC = 0, NA_IP = 4, NA_IP6 = 5, NA_MULTICAST6 = 6 };
+enum { NS_CLIENT = 0, NS_SERVER = 1 };
+enum { AS_GLOBAL = 2 };
+struct netadr_t { int type; short port; std::string host; };
+static struct { int numglobalservers; int pingUpdateSource; } cls;
+static std::vector<std::string> cmdArgs;
+static std::map<std::string, std::string> cvarStrings;
+static std::map<std::string, int> cvarInts;
+static std::map<std::string, float> cvarFloats;
+static std::vector<std::string> cbuf;
+static std::vector<std::string> prints;
+static std::vector<std::pair<netadr_t, std::string>> sent;
+static bool isSTVEFMP = false;
+static bool isQ3Test = false;
+
+static int Com_GameIsQ3Test( void ) { return isQ3Test ? 1 : 0; }
+static int Com_GameIsSTVEFMP( void ) { return isSTVEFMP ? 1 : 0; }
+static int Com_GameMasterPort( void ) { return isSTVEFMP ? 27953 : 27950; }
+static const char *Com_GameHeartbeatName( void ) { return isSTVEFMP ? "STEF1" : "QuakeArena-1"; }
+static void CL_Q3TestGlobalServers_f( void ) { assert( false ); }
+static int Cmd_Argc( void ) { return static_cast<int>( cmdArgs.size() ); }
+static const char *Cmd_Argv( int i ) { return ( i >= 0 && i < static_cast<int>( cmdArgs.size() ) ) ? cmdArgs[i].c_str() : ""; }
+static const char *Cmd_ArgsFrom( int start ) {
+    static std::string joined;
+    joined.clear();
+    for ( int i = start; i < static_cast<int>( cmdArgs.size() ); ++i ) {
+        if ( i > start ) joined += ' ';
+        joined += cmdArgs[i];
+    }
+    return joined.c_str();
+}
+static void Com_sprintf( char *dest, int size, const char *fmt, ... ) {
+    va_list ap; va_start( ap, fmt ); std::vsnprintf( dest, static_cast<size_t>( size ), fmt, ap ); va_end( ap );
+}
+static void Q_strcat( char *dest, int size, const char *src ) {
+    const size_t len = std::strlen( dest );
+    std::snprintf( dest + len, static_cast<size_t>( size ) - len, "%s", src );
+}
+static void Com_Printf( const char *fmt, ... ) {
+    char buf[1024]; va_list ap; va_start( ap, fmt ); std::vsnprintf( buf, sizeof( buf ), fmt, ap ); va_end( ap );
+    prints.emplace_back( buf );
+}
+static const char *Cvar_VariableString( const char *name ) {
+    auto it = cvarStrings.find( name );
+    return it == cvarStrings.end() ? "" : it->second.c_str();
+}
+static int Cvar_VariableIntegerValue( const char *name ) {
+    auto it = cvarInts.find( name );
+    return it == cvarInts.end() ? 0 : it->second;
+}
+static float Cvar_VariableValue( const char *name ) {
+    auto it = cvarFloats.find( name );
+    return it == cvarFloats.end() ? 0.0f : it->second;
+}
+static void Cbuf_AddText( const char *text ) { cbuf.emplace_back( text ); }
+static short BigShort( short s ) { return static_cast<short>( ( ( s & 0xff ) << 8 ) | ( ( s >> 8 ) & 0xff ) ); }
+static int NET_StringToAdr( const char *s, netadr_t *a, int ) {
+    a->host = s;
+    if ( std::strstr( s, "ipv6" ) ) {
+        a->type = NA_IP6; a->port = 0; return 2;
+    }
+    if ( const char *colon = std::strchr( s, ':' ) ) {
+        a->type = NA_IP; a->port = BigShort( static_cast<short>( std::atoi( colon + 1 ) ) ); return 1;
+    }
+    a->type = NA_IP; a->port = 0; return 2;
+}
+static const char *NET_AdrToStringwPort( const netadr_t *a ) { return a->host.c_str(); }
+static void NET_OutOfBandPrint( int sock, const netadr_t *adr, const char *fmt, ... ) {
+    assert( sock == NS_SERVER );
+    char buf[1024]; va_list ap; va_start( ap, fmt ); std::vsnprintf( buf, sizeof( buf ), fmt, ap ); va_end( ap );
+    sent.emplace_back( *adr, std::string( buf ) );
+}
+''' + browse + r'''
+
+static void Run( std::vector<std::string> args ) {
+    cmdArgs = std::move( args );
+    cbuf.clear(); prints.clear(); sent.clear();
+    cls.numglobalservers = 0; cls.pingUpdateSource = 0;
+    CL_GlobalServers_f();
+}
+
+int main() {
+    cvarStrings["sv_master1"] = "master1.example";
+    cvarStrings["sv_master2"] = "efmaster.tjps.eu";
+    cvarStrings["sv_master3"] = "master3.example:28000";
+    cvarStrings["sv_master4"] = "ipv6.master.example";
+    cvarStrings["sv_master5"] = "master5.example";
+
+    // Holomatch: 0-4 map directly to sv_master1..sv_master5 (INTERNET1..INTERNET5).
+    isSTVEFMP = true;
+    cvarFloats["fs_restrict"] = 0.0f;
+    Run( { "globalservers", "0", "24", "full", "empty" } );
+    assert( cbuf.empty() && sent.size() == 1 );
+    assert( sent[0].first.host == "master1.example" && sent[0].first.port == BigShort( 27953 ) );
+    assert( sent[0].second == "getservers 24 full empty" );
+    assert( cls.numglobalservers == -1 && cls.pingUpdateSource == AS_GLOBAL );
+
+    // INTERNET2 in vm/ui.qvm sends `globalservers 1 24 ...`, reaching sv_master2.
+    Run( { "globalservers", "1", "24", "full", "empty" } );
+    assert( sent.size() == 1 && sent[0].first.host == "efmaster.tjps.eu" && sent[0].first.port == BigShort( 27953 ) );
+    assert( sent[0].second == "getservers 24 full empty" );
+
+    // Explicit host:port keeps its port; master 4 reaches sv_master5.
+    Run( { "globalservers", "2", "24" } );
+    assert( sent.size() == 1 && sent[0].first.port == BigShort( 28000 ) && sent[0].second == "getservers 24" );
+    Run( { "globalservers", "4", "24" } );
+    assert( sent.size() == 1 && sent[0].first.host == "master5.example" && sent[0].second == "getservers 24" );
+
+    // Out-of-range master indices print retail 0-4 usage and send nothing.
+    for ( const char *bad : { "-1", "5" } ) {
+        Run( { "globalservers", bad, "24" } );
+        assert( sent.empty() && cbuf.empty() && !prints.empty() && prints[0].find( "0-4" ) != std::string::npos );
+    }
+
+    // Retail fs_restrict appends " demo" (stvoyHM.exe 0x4102b4).
+    cvarFloats["fs_restrict"] = 1.0f;
+    Run( { "globalservers", "1", "24", "full" } );
+    assert( sent.size() == 1 && sent[0].second == "getservers 24 full demo" );
+    cvarFloats["fs_restrict"] = 0.0f;
+
+    // IPv6 getserversExt names STEF1 rather than Quake3Arena.
+    cvarInts["net_enabled"] = NET_ENABLEV4;
+    Run( { "globalservers", "3", "24", "full" } );
+    assert( sent.size() == 1 && sent[0].second == "getserversExt STEF1 24 full" );
+    cvarInts["net_enabled"] = 0;
+    Run( { "globalservers", "3", "24", "full" } );
+    assert( sent.size() == 1 && sent[0].second == "getserversExt STEF1 24 ipv6 full" );
+
+    // Other profiles keep ioquake3's 0 = all and 1-5 = sv_master1..sv_master5.
+    isSTVEFMP = false;
+    cvarFloats["fs_restrict"] = 1.0f;
+    Run( { "globalservers", "0", "68", "full", "empty" } );
+    assert( sent.empty() && cbuf.size() == 5 );
+    assert( cbuf[0] == "globalservers 1 68 full empty\n" && cbuf[4] == "globalservers 5 68 full empty\n" );
+    Run( { "globalservers", "1", "68", "full" } );
+    assert( sent.size() == 1 && sent[0].first.host == "master1.example" && sent[0].first.port == BigShort( 27950 ) );
+    assert( sent[0].second == "getservers 68 full" );
+    Run( { "globalservers", "5", "68" } );
+    assert( sent.size() == 1 && sent[0].first.host == "master5.example" );
+    cvarInts["net_enabled"] = NET_ENABLEV4;
+    Run( { "globalservers", "4", "68" } );
+    assert( sent.size() == 1 && sent[0].second == "getserversExt Quake3Arena 68" );
+    Run( { "globalservers", "6", "68" } );
+    assert( sent.empty() && !prints.empty() && prints[0].find( "0-5" ) != std::string::npos );
+
+    std::puts( "globalservers ok" );
+    return 0;
+}
+'''
+        (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='stvef-globalservers-', dir=ROOT / '.tmp') as folder:
+            cpp, exe = Path(folder) / 'probe.cpp', Path(folder) / 'probe.exe'
+            cpp.write_text(harness, encoding='utf-8')
+            sanitizer = [] if os.name == 'nt' else ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+            built = subprocess.run([compiler, *compiler_target_args(compiler), '-std=c++17', '-O1', '-Wall',
+                                    '-Werror', '-D_CRT_SECURE_NO_WARNINGS', *sanitizer, '-I', str(ROOT),
+                                    str(cpp), '-o', str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertEqual(ran.stdout.strip(), 'globalservers ok')
+
 
 if __name__ == '__main__':
     unittest.main()

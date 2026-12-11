@@ -12,6 +12,7 @@ def metadata_pak(profile, comment=b''):
         'ql': [('default.cfg',1580,0xc6c9f233),('maps/campgrounds.bsp',2924532,0x0ddc0f1d)],
         'rtcw-sp': [('default.cfg',2237,0x844222c3),('maps/escape1.bsp',12366352,0x5f08b87c)],
         'rtcw-mp': [('default.cfg',1372,0x91dfaca0),('maps/mp_beach.bsp',7343512,0x77533d56)],
+        'stvef': [('default.cfg',2330,0xd7ab74a1),('maps/borg1.bsp',8142016,0x4e7d14d6)],
         'mohaa': [('default.cfg',1856,0xde36f158),('ubersound/ubersound.scr',173320,0xf462d126)],
     }[profile]
     local=bytearray();directory=bytearray()
@@ -110,6 +111,93 @@ int main(int argc,char **argv) {
             moh.write_bytes(metadata_pak('mohaa'));check(1<<15)
             moh.write_bytes(metadata_pak('q3'));check(4)
             moh.unlink()
+            # Retail Elite Force CD and GOG installations name the folder BaseEF
+            # (capital B) rather than baseEF; probing resolves it case-insensitively.
+            ef=fixture/'BaseEF';ef.mkdir()
+            (ef/'pak0.pk3').write_bytes(metadata_pak('stvef'));check((1<<6)|(1<<7))
+            (ef/'pak0.pk3').unlink();ef.rmdir()
+
+    def test_case_insensitive_gamedir_resolution_for_baseef(self):
+        compiler=shutil.which('clang++') or shutil.which('g++')
+        if not compiler:self.skipTest('C++ compiler unavailable')
+        files_src=(ROOT/'code/qcommon/files.c').read_text(encoding='utf-8')
+        start=files_src.index('static const char *FS_ResolveGameDirOnDisk(')
+        end=files_src.index('\n}\n', start)+3
+        fn=files_src[start:end]
+        harness=r'''
+#include <cassert>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+typedef int qboolean;
+enum { qfalse = 0, qtrue = 1 };
+static int Q_stricmp(const char *a, const char *b) {
+    for (;; ++a, ++b) {
+        const int ca = std::tolower(static_cast<unsigned char>(*a));
+        const int cb = std::tolower(static_cast<unsigned char>(*b));
+        if (ca != cb || !ca) return ca - cb;
+    }
+}
+static void Q_strncpyz(char *dest, const char *src, int destsize) {
+    std::snprintf(dest, static_cast<size_t>(destsize), "%s", src);
+}
+static std::vector<std::string> diskDirs;
+static char *FS_BuildOSPath(const char *base, const char *game, const char *) {
+    static char buf[256];
+    std::snprintf(buf, sizeof(buf), "%s/%s", base, game);
+    return buf;
+}
+static qboolean Sys_IsDirectory(const char *ospath) {
+    if (!std::strcmp(ospath, "/install")) return qtrue;
+    for (const auto &d : diskDirs) {
+        if (std::string("/install/") + d == ospath) return qtrue;
+    }
+    return qfalse;
+}
+static char **Sys_ListFiles(const char *, const char *, const char *, int *numfiles, int) {
+    *numfiles = static_cast<int>(diskDirs.size());
+    char **out = new char*[diskDirs.size() + 1];
+    for (size_t i = 0; i < diskDirs.size(); ++i) {
+        out[i] = new char[diskDirs[i].size() + 1];
+        std::memcpy(out[i], diskDirs[i].c_str(), diskDirs[i].size() + 1);
+    }
+    out[diskDirs.size()] = nullptr;
+    return out;
+}
+static void Sys_FreeFileList(char **list) {
+    for (int i = 0; list[i]; ++i) delete[] list[i];
+    delete[] list;
+}
+''' + fn + r'''
+int main() {
+    char buf[64];
+    // Retail BaseEF on a case-sensitive filesystem resolves to "BaseEF".
+    diskDirs = { "BaseEF", "Docs" };
+    assert(std::string(FS_ResolveGameDirOnDisk("/install", "baseEF", buf, sizeof(buf))) == "BaseEF");
+    // Exact case wins without scanning or renaming.
+    diskDirs = { "baseEF", "BaseEF" };
+    assert(std::string(FS_ResolveGameDirOnDisk("/install", "baseEF", buf, sizeof(buf))) == "baseEF");
+    // Ambiguous case variants without exact match do not guess.
+    diskDirs = { "BaseEF", "BASEEF" };
+    assert(std::string(FS_ResolveGameDirOnDisk("/install", "baseEF", buf, sizeof(buf))) == "baseEF");
+    // Multi-component paths are never resolved across separators.
+    diskDirs = { "BaseEF" };
+    assert(std::string(FS_ResolveGameDirOnDisk("/install", "baseEF/sub", buf, sizeof(buf))) == "baseEF/sub");
+    std::puts("ok");
+    return 0;
+}
+'''
+        scratch=ROOT/'.tmp';scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='fs-gamedir-',dir=scratch) as folder:
+            cpp=Path(folder)/'probe.cpp';exe=Path(folder)/'probe.exe'
+            cpp.write_text(harness,encoding='utf-8')
+            built=subprocess.run([compiler,*compiler_target_args(compiler),'-std=c++17','-O1','-Wall','-Werror',str(cpp),'-o',str(exe)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(built.returncode,0,built.stdout+built.stderr)
+            ran=subprocess.run([str(exe)],capture_output=True,text=True,timeout=30)
+            self.assertEqual(ran.returncode,0,ran.stdout+ran.stderr)
+            self.assertEqual(ran.stdout.strip(),'ok')
 
 
 if __name__=='__main__':unittest.main()

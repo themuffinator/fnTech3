@@ -103,13 +103,13 @@ void CL_STVEFSPUIRenderScene( const fntech3_stvef_refdef_t *view ) {
 	refdef_t refdef = CL_ModuleRefdef( uivm, reinterpret_cast<intptr_t>( view ) );
 	// A menu scene keeps its authored FOV.
 	refdef.rdflags |= RDF_NOFOVCORRECTION;
-	CL_UIAdjustRefdef( &refdef );
+	CL_UIAdjustVirtualRefdef( &refdef );
 	re.RenderScene( &refdef );
 }
 void CL_STVEFSPUISetColor( const float *rgba ) { re.SetColor( rgba ); }
 void CL_STVEFSPUIDrawStretchPic( float x, float y, float w, float h,
 	float s1, float t1, float s2, float t2, std::int32_t shader ) {
-	CL_UIAdjustStretchPic( &x, &y, &w, &h );
+	CL_UIAdjustStretchedPic( &x, &y, &w, &h );
 	re.DrawStretchPic( x, y, w, h, s1, t1, s2, t2, shader );
 }
 void CL_STVEFSPUIUpdateScreen() { SCR_UpdateScreen(); }
@@ -134,6 +134,7 @@ void CL_STVEFSPUIStartLocalLoopingSound( std::int32_t sfx ) {
 }
 void CL_STVEFSPUIDrawStretchRaw( std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h,
 	std::int32_t cols, std::int32_t rows, const std::uint8_t *data, float lightValue ) {
+	CL_UIAdjustStretchedRect( &x, &y, &w, &h );
 	re.DrawSTVEFRaw( x, y, w, h, cols, rows, data, lightValue );
 }
 

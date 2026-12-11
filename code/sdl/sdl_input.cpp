@@ -71,6 +71,8 @@ static cvar_t *in_joystick;
 static cvar_t *in_joystickThreshold;
 static cvar_t *in_joystickNo;
 static cvar_t *in_joystickUseAnalog;
+static cvar_t *joy_xbutton;
+static cvar_t *joy_ybutton;
 
 static cvar_t *j_pitch;
 static cvar_t *j_yaw;
@@ -1153,6 +1155,7 @@ struct joystickState_t {
 	unsigned int oldaxes;
 	int oldaaxes[MAX_JOYSTICK_AXIS];
 	int oldTranslatedAxes[MAX_JOYSTICK_AXIS];
+	int oldEliteForceAxes[2];
 	qboolean gamepadDigitalDirections[SDL_GAMEPAD_AXIS_COUNT * 2];
 	unsigned int oldhats;
 };
@@ -1387,6 +1390,45 @@ static qboolean KeyToAxisAndSign(int keynum, int *outAxis, int *outSign)
 
 
 /*
+Elite Force's "X axis as button" and "Y axis as button" switches. When a switch
+is off (and SDL's own full analog mode is off), queue that stick axis on
+AXIS_SIDE (0) or AXIS_FORWARD (1) via EliteForceJoystickAxis in place of its
+two direction keys, re-queueing every frame while deflected and queueing 0 once
+when resting or switched back on (matching WinMM's IN_JoyEliteForceAxes).
+*/
+static qboolean IN_JoyEliteForceAxisEnabled( int index )
+{
+	if ( !Com_GameIsSTVEF() || index < 0 || index >= 2 ) {
+		return qfalse;
+	}
+	const cvar_t *const axisAsButton = ( index == 0 ) ? joy_xbutton : joy_ybutton;
+	return ( axisAsButton && !axisAsButton->integer ) ? qtrue : qfalse;
+}
+
+
+static void IN_JoyEliteForceAxis( int index, Sint16 rawAxis, float deadzone )
+{
+	static constexpr int kMoveAxes[2] = { AXIS_SIDE, AXIS_FORWARD };
+	const int moveAxis = kMoveAxes[index];
+
+	if ( !IN_JoyEliteForceAxisEnabled( index ) ) {
+		if ( stick_state.oldEliteForceAxes[index] != 0 ) {
+			Com_QueueEvent( in_eventTime, SE_JOYSTICK_AXIS, moveAxis, 0, 0, NULL );
+			stick_state.oldEliteForceAxes[index] = 0;
+		}
+		return;
+	}
+
+	const float normalized = static_cast<float>( rawAxis ) / 32767.0f;
+	const int value = fnql::input::EliteForceJoystickAxis( normalized, deadzone );
+	if ( value != 0 || stick_state.oldEliteForceAxes[index] != 0 ) {
+		Com_QueueEvent( in_eventTime, SE_JOYSTICK_AXIS, moveAxis, value, 0, NULL );
+		stick_state.oldEliteForceAxes[index] = value;
+	}
+}
+
+
+/*
 ===============
 IN_GamepadMove
 ===============
@@ -1395,6 +1437,7 @@ static void IN_GamepadMove( void )
 {
 	int i;
 	std::array<int, MAX_JOYSTICK_AXIS> translatedAxes = {};
+	std::array<Sint16, SDL_GAMEPAD_AXIS_COUNT> rawAxes = {};
 	std::array<int, SDL_GAMEPAD_AXIS_COUNT> physicalAxes = {};
 	std::array<qboolean, SDL_GAMEPAD_AXIS_COUNT * 2>
 		digitalDirections = {};
@@ -1418,10 +1461,10 @@ static void IN_GamepadMove( void )
 	}
 
 	for ( i = 0; i < SDL_GAMEPAD_AXIS_COUNT; ++i ) {
+		rawAxes[i] = SDL_GetGamepadAxis( gamepad, static_cast<SDL_GamepadAxis>(
+			SDL_GAMEPAD_AXIS_LEFTX + i ) );
 		physicalAxes[i] = fnql::input::ApplyJoystickDeadzone(
-			SDL_GetGamepadAxis( gamepad, static_cast<SDL_GamepadAxis>(
-				SDL_GAMEPAD_AXIS_LEFTX + i ) ),
-			in_joystickThreshold->value );
+			rawAxes[i], in_joystickThreshold->value );
 	}
 
 	/*
@@ -1452,6 +1495,9 @@ static void IN_GamepadMove( void )
 				translatedAxes[negAxis] = fnql::input::StrongerJoystickAxis(
 					translatedAxes[negAxis], -axis * negSign );
 			}
+		} else if ( i < 2 && IN_JoyEliteForceAxisEnabled( i ) ) {
+			posAnalog = qtrue;
+			negAnalog = qtrue;
 		}
 
 		// Store desired digital state rather than inferring it from oldAxis.
@@ -1494,6 +1540,12 @@ static void IN_GamepadMove( void )
 					i, translatedAxes[i], 0, NULL );
 				stick_state.oldTranslatedAxes[i] = translatedAxes[i];
 			}
+		}
+	} else if ( Com_GameIsSTVEF() ) {
+		const float deadzone = fnql::input::FiniteJoystickDeadzone(
+			in_joystickThreshold->value );
+		for ( i = 0; i < 2; ++i ) {
+			IN_JoyEliteForceAxis( i, rawAxes[i], deadzone );
 		}
 	}
 }
@@ -1646,6 +1698,8 @@ static void IN_JoyMove( void )
 	stick_state.oldhats = hats;
 
 	// finally, look at the axes...
+	Sint16 rawEliteForceAxes[2] = {};
+	int rawAxisTotal = 0;
 	total = SDL_GetNumJoystickAxes(stick);
 	if (total > 0)
 	{
@@ -1677,14 +1731,21 @@ static void IN_JoyMove( void )
 		{
 			if ( total > kRawDigitalAxisCount )
 				total = kRawDigitalAxisCount;
+			rawAxisTotal = total;
 			const float deadzone = fnql::input::FiniteJoystickDeadzone(
 				in_joystickThreshold->value );
 			for (i = 0; i < total; i++)
 			{
+				Sint16 axis = SDL_GetJoystickAxis(stick, i);
+				if ( i < 2 ) {
+					rawEliteForceAxes[i] = axis;
+				}
 				if ( deadzone >= 1.0f ) {
 					continue;
 				}
-				Sint16 axis = SDL_GetJoystickAxis(stick, i);
+				if ( i < 2 && IN_JoyEliteForceAxisEnabled( i ) ) {
+					continue;
+				}
 				float f = ( (float) axis ) / 32767.0f;
 				if( f < -deadzone ) {
 					axes |= ( 1u << ( i * 2 ) );
@@ -1711,6 +1772,14 @@ static void IN_JoyMove( void )
 
 	/* Save for future generations. */
 	stick_state.oldaxes = axes;
+
+	if ( !in_joystickUseAnalog->integer && Com_GameIsSTVEF() ) {
+		const float deadzone = fnql::input::FiniteJoystickDeadzone(
+			in_joystickThreshold->value );
+		for ( i = 0; i < 2; ++i ) {
+			IN_JoyEliteForceAxis( i, i < rawAxisTotal ? rawEliteForceAxes[i] : 0, deadzone );
+		}
+	}
 }
 #endif  // USE_JOYSTICK
 
@@ -2790,6 +2859,15 @@ void IN_Init( void )
 	in_joystickThreshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE );
 	Cvar_CheckRange( in_joystickThreshold, "0", "1", CV_FLOAT );
 	Cvar_SetDescription( in_joystickThreshold, "Threshold of joystick moving distance." );
+	if ( Com_GameIsSTVEF() ) {
+		joy_xbutton = Cvar_Get( "joy_xbutton", "1", CVAR_ARCHIVE );
+		joy_ybutton = Cvar_Get( "joy_ybutton", "0", CVAR_ARCHIVE );
+		Cvar_SetDescription( joy_xbutton, "Elite Force: 1 makes the joystick's X axis two direction keys, 0 an analog turn (a strafe while +strafe is held)." );
+		Cvar_SetDescription( joy_ybutton, "Elite Force: 1 makes the joystick's Y axis two direction keys, 0 analog forward movement (a look while +mlook is held)." );
+	} else {
+		joy_xbutton = NULL;
+		joy_ybutton = NULL;
+	}
 
 	j_pitch =        Cvar_Get( "j_pitch",        "0.022", CVAR_ARCHIVE_ND );
 	Cvar_SetDescription( j_pitch, "Joystick pitch rotation speed/direction." );

@@ -4050,6 +4050,36 @@ class EliteForceInputSourceTests(unittest.TestCase):
         self.assertEqual(joystick.count("cl_yawspeed->value"), 1)
         self.assertEqual(joystick.count("cl_pitchspeed->value"), 1)
 
+        # SDL3 and native Linux backends register and honour the same switches
+        # for Elite Force without exposing them to other profiles.
+        sdl_input = read_text("code/sdl/sdl_input.cpp")
+        sdl_init = function_body(sdl_input, "IN_Init")
+        self.assertIn(
+            'if ( Com_GameIsSTVEF() ) {\n'
+            '\t\tjoy_xbutton = Cvar_Get( "joy_xbutton", "1", CVAR_ARCHIVE );\n'
+            '\t\tjoy_ybutton = Cvar_Get( "joy_ybutton", "0", CVAR_ARCHIVE );',
+            sdl_init.replace("\r\n", "\n"),
+        )
+        sdl_ef = function_body(sdl_input, "IN_JoyEliteForceAxis")
+        self.assertIn("fnql::input::EliteForceJoystickAxis(", sdl_ef)
+        self.assertIn("SE_JOYSTICK_AXIS, moveAxis, value", sdl_ef)
+        self.assertIn("IN_JoyEliteForceAxis(", function_body(sdl_input, "IN_GamepadMove"))
+        self.assertIn("IN_JoyEliteForceAxis(", function_body(sdl_input, "IN_JoyMove"))
+
+        linux_glimp = read_text("code/unix/linux_glimp.cpp")
+        linux_init = function_body(linux_glimp, "IN_Init")
+        self.assertIn(
+            'if ( Com_GameIsSTVEF() ) {\n'
+            '\t\tjoy_xbutton = Cvar_Get( "joy_xbutton", "1", CVAR_ARCHIVE );\n'
+            '\t\tjoy_ybutton = Cvar_Get( "joy_ybutton", "0", CVAR_ARCHIVE );',
+            linux_init.replace("\r\n", "\n"),
+        )
+        linux_joy = read_text("code/unix/linux_joystick.cpp")
+        linux_ef = function_body(linux_joy, "IN_JoyEliteForceAxes")
+        self.assertIn("fnql::input::EliteForceJoystickAxis(", linux_ef)
+        self.assertIn("SE_JOYSTICK_AXIS, moveAxis, value", linux_ef)
+        self.assertIn("IN_JoyEliteForceAxes( deadzone );", function_body(linux_joy, "IN_JoyMove"))
+
 
 if __name__ == "__main__":
     unittest.main()

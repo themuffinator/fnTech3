@@ -66,6 +66,7 @@ static constexpr int kJoystickDeviceCount = 4;
 static constexpr std::uint32_t kJoystickRetryIntervalMilliseconds = 1000u;
 static int axes_state[kDigitalAxisCount];
 static unsigned int old_axes;
+static int old_eliteforce_axes[2];
 static std::uint32_t joystick_last_open_attempt;
 static qboolean joystick_open_attempted;
 static qboolean joystick_unavailable_reported;
@@ -75,6 +76,8 @@ static qboolean joystick_unavailable_reported;
 extern cvar_t *  in_joystick;
 extern cvar_t *  in_joystickDebug;
 extern cvar_t *  joy_threshold;
+extern cvar_t *  joy_xbutton;
+extern cvar_t *  joy_ybutton;
 
 
 /**********************************************/
@@ -101,6 +104,40 @@ void IN_ResetJoystickState( void )
   // Keep the latest physical axis samples so a held direction is rebuilt on
   // the next poll, but forget which digital transitions were already emitted.
   old_axes = 0;
+  old_eliteforce_axes[0] = 0;
+  old_eliteforce_axes[1] = 0;
+}
+
+
+static qboolean IN_JoyEliteForceAxisEnabled( int index )
+{
+  if( !Com_GameIsSTVEF() || index < 0 || index >= 2 ) {
+    return qfalse;
+  }
+  const cvar_t *const axisAsButton = ( index == 0 ) ? joy_xbutton : joy_ybutton;
+  return ( axisAsButton && !axisAsButton->integer ) ? qtrue : qfalse;
+}
+
+
+static void IN_JoyEliteForceAxes( float deadzone )
+{
+  static constexpr int kMoveAxes[2] = { AXIS_SIDE, AXIS_FORWARD };
+  for( int i = 0; i < 2; ++i ) {
+    const int moveAxis = kMoveAxes[i];
+    if( !IN_JoyEliteForceAxisEnabled( i ) ) {
+      if( old_eliteforce_axes[i] != 0 ) {
+        Sys_QueEvent( 0, SE_JOYSTICK_AXIS, moveAxis, 0, 0, NULL );
+        old_eliteforce_axes[i] = 0;
+      }
+      continue;
+    }
+    const float f = static_cast<float>( axes_state[i] ) / 32767.0f;
+    const int value = fnql::input::EliteForceJoystickAxis( f, deadzone );
+    if( value != 0 || old_eliteforce_axes[i] != 0 ) {
+      Sys_QueEvent( 0, SE_JOYSTICK_AXIS, moveAxis, value, 0, NULL );
+      old_eliteforce_axes[i] = value;
+    }
+  }
 }
 
 
@@ -260,6 +297,9 @@ void IN_JoyMove( void )
     fnql::input::FiniteJoystickDeadzone( joy_threshold->value );
   if( deadzone < 1.0f ) {
     for( i = 0; i < kDigitalAxisCount; i++ ) {
+      if( i < 2 && IN_JoyEliteForceAxisEnabled( i ) ) {
+        continue;
+      }
       const float f = static_cast<float>( axes_state[i] ) / 32767.0f;
 
       if( f < -deadzone ) {
@@ -285,6 +325,10 @@ void IN_JoyMove( void )
 
   /* Save for future generations. */
   old_axes = axes;
+
+  if( Com_GameIsSTVEF() ) {
+    IN_JoyEliteForceAxes( deadzone );
+  }
 }
 
 #endif

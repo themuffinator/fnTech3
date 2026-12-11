@@ -8041,14 +8041,20 @@ static void CL_GlobalServers_f( void ) {
 		return;
 	}
 
-	if ( (count = Cmd_Argc()) < 3 || (masterNum = std::atoi( Cmd_Argv(1) )) < 0 || masterNum > MAX_MASTER_SERVERS )
+	const bool stvefMP = Com_GameIsSTVEFMP() != 0;
+	const int maxMasterArg = stvefMP ? ( MAX_MASTER_SERVERS - 1 ) : MAX_MASTER_SERVERS;
+	if ( (count = Cmd_Argc()) < 3 || (masterNum = std::atoi( Cmd_Argv(1) )) < 0 || masterNum > maxMasterArg )
 	{
-		Com_Printf( "usage: globalservers <master# 0-%d> <protocol> [keywords]\n", MAX_MASTER_SERVERS );
+		Com_Printf( "usage: globalservers <master# 0-%d> <protocol> [keywords]\n", maxMasterArg );
 		return;
 	}
 
-	// request from all master servers
-	if ( masterNum == 0 ) {
+	// Retail stvoyHM.exe (0x4101d0) and Holomatch's vm/ui.qvm number masters
+	// 0-4 for sv_master1..sv_master5 (INTERNET1..INTERNET5). Other profiles
+	// keep ioquake3's 0 = all masters and 1-5 = sv_master1..sv_master5.
+	if ( stvefMP ) {
+		masterNum += 1;
+	} else if ( masterNum == 0 ) {
 		int numAddress = 0;
 
 		for ( i = 1; i <= MAX_MASTER_SERVERS; i++ ) {
@@ -8101,17 +8107,18 @@ static void CL_GlobalServers_f( void ) {
 #ifdef USE_IPV6
 	if ( to.type == NA_IP6 || to.type == NA_MULTICAST6 )
 	{
+		const char *masterGame = stvefMP ? Com_GameHeartbeatName() : GAMENAME_FOR_MASTER;
 		int v4enabled = Cvar_VariableIntegerValue( "net_enabled" ) & NET_ENABLEV4;
 
 		if ( v4enabled )
 		{
 			Com_sprintf( command.data(), static_cast<int>( command.size() ), "getserversExt %s %s",
-				GAMENAME_FOR_MASTER, Cmd_Argv(2) );
+				masterGame, Cmd_Argv(2) );
 		}
 		else
 		{
 			Com_sprintf( command.data(), static_cast<int>( command.size() ), "getserversExt %s %s ipv6",
-				GAMENAME_FOR_MASTER, Cmd_Argv(2) );
+				masterGame, Cmd_Argv(2) );
 		}
 	}
 	else
@@ -8122,6 +8129,11 @@ static void CL_GlobalServers_f( void ) {
 	{
 		Q_strcat( command.data(), static_cast<int>( command.size() ), " " );
 		Q_strcat( command.data(), static_cast<int>( command.size() ), Cmd_Argv( i ) );
+	}
+
+	if ( stvefMP && Cvar_VariableValue( "fs_restrict" ) != 0.0f )
+	{
+		Q_strcat( command.data(), static_cast<int>( command.size() ), " demo" );
 	}
 
 	NET_OutOfBandPrint( NS_SERVER, &to, "%s", command.data() );

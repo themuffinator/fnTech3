@@ -898,6 +898,59 @@ static void CL_UIAdjustVirtualRefdef( refdef_t *refdef ) {
 }
 
 
+// Elite Force's menus (efuix86.dll and Holomatch's vm/ui.qvm) scale their
+// 640x480 widgets directly by vidWidth/640 and vidHeight/480 with no 4:3 bias.
+// Stretched (cl_menuAspect 0), their pixels already span the framebuffer; in
+// centered 4:3 (cl_menuAspect 1), map them back to virtual 640x480 and place
+// them in the centered 4:3 frame.
+static void CL_UIAdjustStretchedPic( float *x, float *y, float *w, float *h ) {
+	if ( !cl_menuAspect || !cl_menuAspect->integer || !( cls.scale > 0.0f )
+		|| cls.glconfig.vidWidth <= 0 || cls.glconfig.vidHeight <= 0 ) {
+		return;
+	}
+	const float xscale = 640.0f / cls.glconfig.vidWidth;
+	const float yscale = 480.0f / cls.glconfig.vidHeight;
+	if ( x ) {
+		*x = *x * xscale * cls.scale + cls.biasX;
+	}
+	if ( y ) {
+		*y = *y * yscale * cls.scale + cls.biasY;
+	}
+	if ( w ) {
+		*w *= xscale * cls.scale;
+	}
+	if ( h ) {
+		*h *= yscale * cls.scale;
+	}
+}
+
+
+static void CL_UIAdjustStretchedRect( int32_t *x, int32_t *y, int32_t *w, int32_t *h ) {
+	if ( !x || !y || !w || !h || !cl_menuAspect || !cl_menuAspect->integer
+		|| !( cls.scale > 0.0f ) || cls.glconfig.vidWidth <= 0 || cls.glconfig.vidHeight <= 0 ) {
+		return;
+	}
+	float fx = static_cast<float>( *x );
+	float fy = static_cast<float>( *y );
+	float fw = static_cast<float>( *w );
+	float fh = static_cast<float>( *h );
+
+	CL_UIAdjustStretchedPic( &fx, &fy, &fw, &fh );
+
+	const int nextX = RoundToInt( fx ), nextY = RoundToInt( fy );
+	const int nextWidth = RoundToInt( fw ), nextHeight = RoundToInt( fh );
+	const int64_t right = int64_t( nextX ) + nextWidth;
+	const int64_t bottom = int64_t( nextY ) + nextHeight;
+	if ( right < INT_MIN || right > INT_MAX || bottom < INT_MIN || bottom > INT_MAX ) {
+		Com_Error( ERR_DROP, "Invalid scaled UI viewport" );
+	}
+	*x = nextX;
+	*y = nextY;
+	*w = nextWidth;
+	*h = nextHeight;
+}
+
+
 /*
 ====================
 VM_ArgPtr
@@ -1729,7 +1782,7 @@ static intptr_t CL_UISystemCalls( intptr_t *args ) {
 		if ( Com_GameIsQuake3() || Com_GameIsSTVEF() || Com_GameIsJKA() ) {
 			refdef.rdflags |= RDF_NOFOVCORRECTION;
 		}
-		if ( CL_UIVirtualScreen() ) {
+		if ( CL_UIVirtualScreen() || Com_GameIsSTVEF() ) {
 			CL_UIAdjustVirtualRefdef( &refdef );
 		} else {
 			CL_UIAdjustRefdef( &refdef );
@@ -1762,6 +1815,8 @@ static intptr_t CL_UISystemCalls( intptr_t *args ) {
 			&s0, &t0, &s1, &t1 );
 		if ( CL_UIVirtualScreen() ) {
 			CL_UIFromVirtual( &x, &y, &w, &h );
+		} else if ( Com_GameIsSTVEF() ) {
+			CL_UIAdjustStretchedPic( &x, &y, &w, &h );
 		} else if ( !retailConnectBackdrop ) {
 			CL_UIAdjustStretchPic( &x, &y, &w, &h );
 		}
