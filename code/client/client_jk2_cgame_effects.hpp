@@ -30,6 +30,7 @@
  * by primitive; they are read with Academy's measured rules. */
 namespace {
 fntech3::jka::effectplay::Vector jk2EffectsEye{};
+fntech3::jka::effectplay::Vector jk2EffectsForward{ 1, 0, 0 };
 
 static void CL_JK2CgameEffectsPlayable() {
 	if ( !cgvm || cgvm->entryPoint || cgvm->dllExports || cgvm->index != VM_CGAME )
@@ -119,8 +120,13 @@ static fntech3::jka::effectplay::Vector CL_JK2CgameEffectsEye() {
 	return jk2EffectsEye;
 }
 
+static fntech3::jka::effectplay::Vector CL_JK2CgameEffectsForward() {
+	return jk2EffectsForward;
+}
+
 const RavenEffectsHost jk2EffectsHost{ "Jedi Outcast", CL_JK2CgameEffectsPlayable, CL_JK2CgameEffectsTrace,
-	CL_JK2CgameEffectsCameraShake, CL_JK2CgameEffectsSound, CL_JK2CgameEffectsDecal, CL_JK2CgameEffectsEye };
+	CL_JK2CgameEffectsCameraShake, CL_JK2CgameEffectsSound, CL_JK2CgameEffectsDecal, CL_JK2CgameEffectsEye,
+	CL_JK2CgameEffectsForward };
 
 // Import 263 -> FX_Init 0x41d910: everything FX_Free 0x41d8d0 releases,
 // registered effects included (CFxScheduler::Clean( true, 0 ) at 0x41d8da),
@@ -128,19 +134,23 @@ const RavenEffectsHost jk2EffectsHost{ "Jedi Outcast", CL_JK2CgameEffectsPlayabl
 static void CL_JK2CgameEffectsInit() {
 	CL_JKACgameEffectsFree();
 	jk2EffectsEye = {};
+	jk2EffectsForward = { 1, 0, 0 };
 	CL_JKACgameEffectsInit( 0 );
 }
 
 // Import 265 -> 0x41ac60: the view, then the clock; no pause rule.
 static void CL_JK2CgameEffectsAdjustTime( const intptr_t *args ) {
 	if ( args[1] < INT_MIN || args[1] > INT_MAX ) Com_Error( ERR_DROP, "Invalid Jedi Outcast effects clock word" );
-	fntech3::jka::effectplay::Vector eye;
+	fntech3::jka::effectplay::Vector eye, forward;
 	std::memcpy( eye.data(), CL_JK2CgameSpan( args[2], sizeof( vec3_t ) ), sizeof( vec3_t ) );
-	CL_JK2CgameSpan( args[3], sizeof( vec3_t[3] ) ); // the axes are kept by retail and read by no served family
+	const void *axes = CL_JK2CgameSpan( args[3], sizeof( vec3_t[3] ) );
+	std::memcpy( forward.data(), axes, sizeof( vec3_t ) );
 	if ( !fntech3::jka::effectplay::Finite( eye ) ) Com_Error( ERR_DROP, "Invalid Jedi Outcast effects view origin" );
+	if ( !fntech3::jka::effectplay::Finite( forward ) ) forward = { 1, 0, 0 };
 	++jkaCgameEffectsRevision;
 	auto &state = CL_JKACgameEffectsState();
 	jk2EffectsEye = eye;
+	jk2EffectsForward = forward;
 	const int time = static_cast<int>( args[1] );
 	const uint32_t delta = static_cast<uint32_t>( time ) - static_cast<uint32_t>( state.time );
 	state.previousTime = state.time;

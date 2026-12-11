@@ -73,9 +73,11 @@ int main(int argc,char**){
  assert(!play::LineSide({0,0,0},{0,0,0},{0,1,0},side));
  unsigned nan=0x7fc00001u;play::Vector invalid{};std::memcpy(invalid.data(),&nan,4);
  assert(!play::LineSide(invalid,{1,0,0},{0,1,0},side));
+ assert(Compile(head+"flags depthHack setShaderTime\n}\n",spec));
+ assert(spec.flags==(play::flag::DepthHack|play::flag::SetShaderTime));
  for(const char *extra:{"spawnflags randRotAroundFwd","flags relative",
   "size\n{\nflags wave sideways\n}","size\n{\nparm 100001\nflags wave\n}",
-  "origin2 20000 0 0","count 501","life 0","delay 60001","flags depthHack"}){
+  "origin2 20000 0 0","count 501","life 0","delay 60001","flags localizedFlash"}){
   play::Spec old;old.shader=199;assert(!Compile(head+extra+"\n}\n",old));assert(old.shader==199);
  }
 }
@@ -127,6 +129,18 @@ int main(){
  assert(std::fabs(vertices[5].xyz[2]-vertices[4].xyz[2]-2)<0.0001f);
  Frame(750);Draw();assert(Active()==1&&polygons==3);
  Frame(751);Draw();assert(!Active()&&polygons==3);
+ // Line with depthHack and setShaderTime submits an RT_JKA_LINE refEntity.
+ Frame(760);
+ assets["effects/own/linehack.efx"]="Line\n{\nshader gfx/own/line\nlife 100\norigin 0 0 0\norigin2 10 0 0\nflags depthHack setShaderTime\nsize\n{\nstart 4\n}\n}\n";
+ args[1]=Register("own/linehack");
+ assert(InvokePlayback(args)==0&&Active()==1);
+ const auto entitiesBefore=entities.size();
+ Draw();assert(entities.size()==entitiesBefore+1);
+ const auto &lineEnt=entities.back();
+ assert(lineEnt.reType==RT_JKA_LINE&&(lineEnt.renderfx&RF_DEPTHHACK)&&std::fabs(lineEnt.shaderTime.f-0.76f)<0.0001f);
+ assert(lineEnt.radius==4&&lineEnt.origin[0]==100&&lineEnt.oldorigin[0]==110);
+ Frame(861);Draw();assert(!Active());
+ args[1]=id;
  // Trace failures publish neither a partial primitive nor a random-state step.
  Frame(800);const auto seed=jkaCgameEffects->random;
  for(int failure:{1,2,4}){

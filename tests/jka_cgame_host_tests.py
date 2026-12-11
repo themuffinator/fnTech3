@@ -35,6 +35,7 @@ def fixture():
 #include "code/qcommon/vm_local.h"
 #include "code/cgame/cg_public.h"
 #include "code/qcommon/netchan_safety.hpp"
+#include "code/client/snapshot_history.hpp"
 #include "code/client/client_jka_cgame.hpp"
 #include "code/client/client_jka_command_values.hpp"
 #include "code/compat/jka_render_adapter.hpp"
@@ -139,7 +140,7 @@ void S_JKAStartBackgroundTrack(const char *intro,const char *loop,qboolean prelo
 ''' + function(vm, 'void *VM_ExplicitArgPtr(') + '\n' + function(vm, 'void VM_CheckBounds(') + '\n' + \
         function(shared, 'static void CL_SetUserCmdValue(') + '\n' + \
         function(shared, 'static qboolean CL_GetUserCmd(') + '\n' + \
-        function(shared, 'static clSnapshot_t *CL_FindSnapshot(') + '\n' + \
+        function(shared, 'static const clSnapshot_t *CL_FindSnapshot(') + '\n' + \
         function(host, 'static void *CL_JKACgameSpan(') + '\n' + function(host, 'static std::array<char,MAX_QPATH> CL_JKACgameMusicName(') + r'''
 #undef VMA
 #define VMA(index) static_cast<const char *>(VM_ExplicitArgPtr(cgvm,args[index]))

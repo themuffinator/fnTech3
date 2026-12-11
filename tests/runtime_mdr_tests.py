@@ -193,6 +193,8 @@ static struct { struct { int msec; } pc; int screenshotMask; void *stvefThumbnai
     qboolean levelshotPending,screenshotCubeActive,screenshotCubeFrontPending,
         screenshotCubeFailed,throttle; char screenshotPNG[4],screenshotTGA[4],screenshotJPG[4],screenshotBMP[4]; } backEnd;
 static struct { int integer; } skipValue, *r_skipBackEnd=&skipValue;
+static struct { int numIndexes; } tess;
+static struct { int frame_count; } vk;
 static int opened,ends,begins,drains,waits,graphEnds,pose,drawn[16],draws,pending,minimized;
 static int Milliseconds(void) { return 1; }
 static qboolean Minimized(void) { return minimized ? qtrue:qfalse; }
@@ -200,8 +202,9 @@ static void Set(const char *name,const char *value) { (void)name;(void)value; }
 static struct { int (*Milliseconds)(void); qboolean (*CL_IsMinimized)(void);
     void (*Cvar_Set)(const char *,const char *); } ri={Milliseconds,Minimized,Set};
 static inline int R_ProfileMilliseconds(void) { return ri.Milliseconds(); }
-static void RB_EndSurface(void) { if(pending) { assert(opened);pending=0;++drains; } }
-static void vk_end_frame(void) { if(opened) { opened=0;++ends; } }
+static void RB_EndSurface(void) { if(pending) { assert(opened);pending=0;tess.numIndexes=0;++drains; } }
+static void vk_end_frame(void) { if(opened) { opened=0;vk.frame_count=0;++ends; } }
+static void vk_flush_frame(void) { vk_end_frame(); }
 static void vk_wait_idle(void) { ++waits; }
 static void RB_FrameGraph_EndLifecycle(qboolean completed) { (void)completed;++graphEnds; }
 static qboolean RE_CanMinimize(void) { return qtrue; }
@@ -214,8 +217,9 @@ static void R_ReportUnwrittenScreenshots(int mask,const char *png,const char *tg
 SKIP(RB_SetColor) SKIP(RB_DrawQuad) SKIP(RB_DrawWolfET2DPolys) SKIP(RB_SetSTVEFScissor)
 SKIP(RB_TakeScreenshotCmd) SKIP(RB_FinishBloom) SKIP(RB_MenuBlur) SKIP(RB_ColorMask)
 SKIP(RB_ClearDepth) SKIP(RB_ClearColor) SKIP(RB_AliceDebugLines)
-static const void *RB_DrawBuffer(const void *p) { assert(!opened);opened=1;++begins;return NEXT(p); }
-static const void *RB_StretchPic(const void *p) { assert(opened);++pending;return NEXT(p); }
+static const void *RB_DrawBuffer(const void *p) { assert(!opened);opened=1;vk.frame_count=1;++begins;return NEXT(p); }
+static void RB_EnsureFrame(void) { if(!vk.frame_count) { int dummy=RC_DRAW_BUFFER;RB_DrawBuffer(&dummy); } }
+static const void *RB_StretchPic(const void *p) { assert(opened);++pending;tess.numIndexes=6;return NEXT(p); }
 static const void *RB_DrawSurfs(const void *p) { assert(opened && draws<16);drawn[draws++]=pose;return NEXT(p); }
 static const void *RB_SwapBuffers(const void *p) { assert(opened);RB_EndSurface();vk_end_frame();return NEXT(p); }
 '''

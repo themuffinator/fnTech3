@@ -90,6 +90,13 @@ static qboolean RT_BvhGrow( void **array, uint32_t *capacity, uint32_t used, uin
 	if ( count <= *capacity ) {
 		return qtrue;
 	}
+	// When no old elements need preservation, release the old block first so
+	// large world BVH scratch never holds both allocations simultaneously.
+	if ( used == 0 && *array ) {
+		RT_HostFree( *array );
+		*array = NULL;
+		*capacity = 0;
+	}
 	newCapacity = *capacity ? *capacity : 1024;
 	while ( newCapacity < count ) {
 		if ( newCapacity > ( 1u << 28 ) ) {
@@ -97,10 +104,25 @@ static qboolean RT_BvhGrow( void **array, uint32_t *capacity, uint32_t used, uin
 		}
 		newCapacity *= 2;
 	}
+	// Cap slack on large allocations (world BVHs on 32-bit VA) to 25% instead
+	// of up to 100% power-of-two over-allocation.
+	if ( count >= 65536u ) {
+		const uint32_t capped = count + ( count >> 2 );
+		if ( capped >= count && newCapacity > capped ) {
+			newCapacity = capped;
+		}
+	}
 	if ( (uint64_t)newCapacity * size > (uint64_t)INT_MAX ) {
-		return qfalse;
+		if ( (uint64_t)count * size > (uint64_t)INT_MAX ) {
+			return qfalse;
+		}
+		newCapacity = count;
 	}
 	grown = RT_HostAlloc( (int)( newCapacity * size ) );
+	if ( !grown && newCapacity > count ) {
+		newCapacity = count;
+		grown = RT_HostAlloc( (int)( newCapacity * size ) );
+	}
 	if ( !grown ) {
 		return qfalse;
 	}
@@ -112,6 +134,35 @@ static qboolean RT_BvhGrow( void **array, uint32_t *capacity, uint32_t used, uin
 	}
 	*array = grown;
 	*capacity = newCapacity;
+	return qtrue;
+}
+
+static qboolean RT_BvhReserveExact( void **array, uint32_t *capacity, uint32_t used, uint32_t count, size_t size )
+{
+	void *grown;
+	if ( count <= *capacity ) {
+		return qtrue;
+	}
+	if ( (uint64_t)count * size > (uint64_t)INT_MAX ) {
+		return qfalse;
+	}
+	if ( used == 0 && *array ) {
+		RT_HostFree( *array );
+		*array = NULL;
+		*capacity = 0;
+	}
+	grown = RT_HostAlloc( (int)( count * size ) );
+	if ( !grown ) {
+		return qfalse;
+	}
+	if ( *array ) {
+		if ( used ) {
+			Com_Memcpy( grown, *array, (size_t)used * size );
+		}
+		RT_HostFree( *array );
+	}
+	*array = grown;
+	*capacity = count;
 	return qtrue;
 }
 

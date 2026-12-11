@@ -101,12 +101,22 @@ static void RB_SurfaceJKAOrientedLine( void ) {
 	RB_JKALineQuad( e->origin, e->oldorigin, across, e->jka.lineWidth * 0.5f, e->jka.lineSTScale );
 }
 
+/* 0x4ba520: an axis-oriented quad at origin along axis[1] and axis[2],
+ * rotated by degrees, carrying shaderTime and RF_DEPTHHACK through refEntity_t. */
+static void RB_SurfaceJKAOrientedQuad( void ) {
+	const refEntity_t *e = &backEnd.currentEntity->e;
+	vec3_t left, up;
+	RB_STVEFSpriteAxes( e->axis[1], e->axis[2], e->radius, e->rotation, left, up );
+	RB_AddQuadStampExt( e->origin, left, up, e->shader, 0, 0, 1, 1 );
+}
+
 /* Returns qtrue when the current entity is one of Academy's primitives. */
 static qboolean RB_SurfaceJKA( void ) {
 	switch ( backEnd.currentEntity->e.reType ) {
 	case RT_JKA_SABER_GLOW: RB_SurfaceJKASaberGlow(); return qtrue;
 	case RT_JKA_LINE: RB_SurfaceJKALine(); return qtrue;
 	case RT_JKA_ORIENTEDLINE: RB_SurfaceJKAOrientedLine(); return qtrue;
+	case RT_JKA_ORIENTED_QUAD: RB_SurfaceJKAOrientedQuad(); return qtrue;
 	default: return qfalse;
 	}
 }

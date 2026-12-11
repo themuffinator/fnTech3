@@ -101,7 +101,7 @@ int main(){
   "Emitter\n{\nmodel models/own/chunk.md3\n}\n",
   "Emitter\n{\nsize\n{\nstart 3\n}\n}\n",
   "Light\n{\nshader gfx/own/light\n}\n",
-  "Light\n{\nsize\n{\nstart 3\nflags wave\n}\n}\n",
+  "Light\n{\nflags relative\n}\n",
   "Light\n{\nlength\n{\nstart 3\n}\n}\n",
   "FxRunner\n{\nshader gfx/own/runner\n}\n",
   "FxRunner\n{\nemitfx\n[\nown/a\n]\n}\n",
@@ -111,7 +111,7 @@ int main(){
   "Electricity\n{\nshader gfx/own/bolt\nintensity 65\n}\n",
   "Electricity\n{\nshader gfx/own/bolt\nlength\n{\nstart 3\n}\n}\n",
   "Particle\n{\nshader gfx/own/p\ncount 501\n}\n",
-  "Flash\n{\nshader gfx/own/t\n}\n"}){                            // a family still unserved
+  "Flash\n{\nshader gfx/own/t\nflags localizedFlash\n}\n"}){      // localizedFlash still unserved
   play::Spec old;old.shader=199;assert(!Compile(text,old,&reason)&&old.shader==199&&reason);
  }
  // Retail count rule (0x4072b1..0x4073ba).
@@ -182,10 +182,44 @@ int main(){
  arc.flags&=~0x2000000u;assert(play::BranchPoints(arc,50,0,branch,from)==0);
  arc.flags=0;assert(play::BoltPoints(arc,0,points)==play::BoltSegments&&play::BoltWidth(arc,4,play::BoltSegments)==4);
  arc.endpoint=arc.origin;assert(play::BoltPoints(arc,50,points)==0);
- // Light spawn carries its RGB alone, not alpha-weighted bytes.
- play::Spec glow;assert(Compile("Light\n{\nlife 40\nsize\n{\nstart 300\n}\nrgb\n{\nstart 0.1 0.5 0.4\n}\nalpha\n{\nstart 0.5\n}\n}\n",glow));
+ // Light spawn carries its RGB alone, not alpha-weighted bytes, and supports full size/RGB curves.
+ play::Spec glow;assert(Compile("Light\n{\nlife 100\nsize\n{\nstart 300\nend 100\nparm 5\nflags wave\n}\n"
+  "rgb\n{\nstart 0.2 0.4 0.8\nend 1.0 0.8 0.4\nflags linear\n}\nalpha\n{\nstart 0.5\nflags linear\n}\n}\n",glow));
  play::Spawn light;assert(play::Instantiate(glow,{1,2,3},up,random,light));
- assert(light.light[0]==float(0.1f)&&light.light[1]==float(0.5f)&&light.light[2]==float(0.4f)&&light.size==300&&light.life==40);
+ assert(light.light[0]==float(0.2f)&&light.light[1]==float(0.4f)&&light.light[2]==float(0.8f)&&light.size==300&&light.life==100);
+ float lRadius=0;play::Vector lColor{};
+ assert(play::LightLook(light,100,100,lRadius,lColor,&random)&&Near(lRadius,300)&&Near(lColor[0],0.2f)&&Near(lColor[1],0.4f));
+ assert(play::LightLook(light,150,100,lRadius,lColor,&random)&&Near(lColor[0],0.6f)&&Near(lColor[1],0.6f)&&Near(lColor[2],0.6f));
+ assert(play::LightLook(light,200,100,lRadius,lColor,&random)&&Near(lColor[0],1.0f)&&Near(lColor[2],0.4f));
+ // Flash compiles with rgb/alpha/size curves and depthHack/setShaderTime; attenuation matches retail 0x4056a0.
+ play::Spec flashSpec;assert(Compile("Flash\n{\nshader gfx/own/flash\nlife 200\nflags depthHack setShaderTime\n"
+  "rgb\n{\nstart 1.0 0.8 0.6\nend 0.0 0.0 0.0\nflags linear\n}\nalpha\n{\nstart 1.0\nend 0.0\nflags linear\n}\n}\n",flashSpec));
+ assert(flashSpec.kind==effect::Kind::Flash&&flashSpec.flags==(play::flag::DepthHack|play::flag::SetShaderTime));
+ assert((flashSpec.curves&((0xfu<<play::flag::RgbShift)|(0xfu<<play::flag::AlphaShift)))==((1u<<play::flag::RgbShift)|(1u<<play::flag::AlphaShift)));
+ const auto atten=[](play::Vector pos){
+  play::Spawn s{};s.origin=pos;s.rgbStart={1,1,1};s.rgbEnd={1,1,1};
+  play::FlashAttenuate(s,{0,0,0},{1,0,0});return s.rgbStart[0];
+ };
+ assert(Near(atten({0,0,0}),1.1f));
+ assert(Near(atten({450,0,0}),0.75f));
+ assert(atten({901,0,0})==0.0f);
+ assert(atten({-200,0,0})==0.0f); // behind and > 100 units
+ assert(Near(atten({-50,0,0}),0.1f*(1.0f-2500.0f/810000.0f),0.001f)); // close behind: mod+=1.1
+ play::Vector flashOrigin{};float flashRadius=0;
+ assert(play::FlashSprite({10,20,30},{1,0,0},80.0f,flashOrigin,flashRadius)&&Near(flashOrigin[0],22.0f)&&Near(flashRadius,11.0f));
+ assert(play::FlashSprite({10,20,30},{1,0,0},106.0f,flashOrigin,flashRadius)&&flashRadius>16.0f);
+ // Cylinder serves full curves (size, size2 including negative, length, rgb, alpha), useAlpha and org2fromTrace.
+ play::Spec cylSpec;assert(Compile("Cylinder\n{\nshader gfx/own/cyl\nlife 100\nspawnflags org2fromTrace\nflags useAlpha depthHack\n"
+  "rgb\n{\nstart 1.0 0.5 0.0\nend 0.0 0.5 1.0\nflags linear\n}\nalpha\n{\nstart 0.5\nend 0.25\nflags linear\n}\n"
+  "size\n{\nstart 10\nend 20\nflags linear\n}\nsize2\n{\nstart -4\nend 8\nflags linear\n}\nlength\n{\nstart 30\nend 60\nflags linear\n}\n}\n",cylSpec));
+ assert(cylSpec.traceEnd&&(cylSpec.flags&play::flag::UseAlpha)&&(cylSpec.flags&play::flag::DepthHack));
+ play::Spawn cyl;assert(play::Instantiate(cylSpec,{0,0,0},up,random,cyl));
+ play::Look cylLook{};assert(play::ParticleLook(cyl,150,100,cylLook,&random));
+ assert(Near(cylLook.radius,15.0f)&&Near(cylLook.size2,2.0f)&&Near(cylLook.length,45.0f));
+ assert(cylLook.rgba[0]==128&&cylLook.rgba[1]==128&&cylLook.rgba[2]==128&&cylLook.rgba[3]==95);
+ // OrientedParticle compiles setShaderTime and depthHack.
+ play::Spec opSpec;assert(Compile("OrientedParticle\n{\nshader gfx/own/op\nlife 100\nflags setShaderTime depthHack\nsize\n{\nstart 6\n}\n}\n",opSpec));
+ assert(opSpec.flags==(play::flag::SetShaderTime|play::flag::DepthHack));
 }
 '''
 
@@ -282,7 +316,7 @@ int main(){
  // An unserved descendant refuses the whole graph before any callback.
  assets["effects/own/badroot.efx"]="Line\n{\nshader gfx/own/line\nspawnflags org2fromTrace\n}\n"
   "FxRunner\n{\nplayfx\n[\nown/badchild\n]\n}\n";
- assets["effects/own/badchild.efx"]="Flash\n{\nshader gfx/own/flash\n}\n";
+ assets["effects/own/badchild.efx"]="Flash\n{\nshader gfx/own/flash\nflags localizedFlash\n}\n";
  const auto oldTraces=endpointTraces;args[1]=Register("own/badroot");
  Reject([&]{InvokePlayback(args);});assert(endpointTraces==oldTraces&&Active()==before);
  // A missing light service refuses before submitting anything.
@@ -292,6 +326,42 @@ int main(){
  Reject([&]{Draw();});assert(polygons==polys);re.AddLightToScene=service;
  Draw();assert(polygons==polys&&lights.back().radius==300); // the bolt has not grown yet
  Frame(30016);Draw();assert(polygons>polys);
+ // Flash attenuates on creation, is never near-culled, and draws an RT_SPRITE 12u ahead of the eye.
+ CL_JKACgameEffectsFree();
+ view.vieworg[0]=0;view.vieworg[1]=0;view.vieworg[2]=0;
+ view.viewaxis[0][0]=1;view.viewaxis[0][1]=0;view.viewaxis[0][2]=0;
+ view.viewaxis[1][0]=0;view.viewaxis[1][1]=1;view.viewaxis[1][2]=0;
+ view.viewaxis[2][0]=0;view.viewaxis[2][1]=0;view.viewaxis[2][2]=1;
+ view.fov_x=90;
+ assert(System(Call::CG_FX_INIT_SYSTEM,reinterpret_cast<intptr_t>(&view))==1);Frame(40000);
+ assets["effects/own/flash.efx"]="Flash\n{\nshader gfx/own/flash\nlife 100\nflags depthHack setShaderTime\nrgb\n{\nstart 1 0.5 0.25\n}\nalpha\n{\nstart 1\n}\n}\n";
+ const float flashPos[]{5,0,0},flashDir[]{1,0,0};
+ args[1]=Register("own/flash");args[2]=reinterpret_cast<intptr_t>(flashPos);args[3]=reinterpret_cast<intptr_t>(flashDir);
+ assert(InvokePlayback(args)==0&&Count(Kind::Flash)==1);
+ const auto entBefore=entities.size();
+ Draw();assert(entities.size()==entBefore+1);
+ const auto &fe=entities.back();
+ assert(fe.reType==RT_SPRITE&&(fe.renderfx&RF_DEPTHHACK)&&std::fabs(fe.origin[0]-12.0f)<0.001f);
+ assert(std::fabs(fe.shaderTime.f-40.0f)<0.001f&&fe.radius>=12.0f&&fe.shader.rgba[0]>=250);
+ // OrientedParticle with setShaderTime|depthHack emits RT_JKA_ORIENTED_QUAD.
+ assets["effects/own/op.efx"]="OrientedParticle\n{\nshader gfx/own/op\nlife 100\nflags setShaderTime depthHack\nsize\n{\nstart 8\n}\n}\n";
+ const float farPos[]{200,0,0};args[1]=Register("own/op");args[2]=reinterpret_cast<intptr_t>(farPos);
+ assert(InvokePlayback(args)==0&&Count(Kind::OrientedParticle)==1);
+ Draw();assert(entities.back().reType==RT_JKA_ORIENTED_QUAD&&(entities.back().renderfx&RF_DEPTHHACK));
+ assert(entities.back().radius==8&&std::fabs(entities.back().shaderTime.f-40.0f)<0.001f);
+ // Cylinder with org2fromTrace traces endpoint length and applies useAlpha + size2 curve.
+ assets["effects/own/cyl.efx"]="Cylinder\n{\nshader gfx/own/cyl\nlife 100\nspawnflags org2fromTrace\nflags useAlpha\n"
+  "rgb\n{\nstart 1 0 0\n}\nalpha\n{\nstart 0.5\n}\nsize\n{\nstart 6\n}\nsize2\n{\nstart 2\nend 10\nflags linear\n}\n}\n";
+ const auto traceBefore=endpointTraces;const auto polyBefore=polygons;
+ args[1]=Register("own/cyl");assert(InvokePlayback(args)==0&&endpointTraces==traceBefore);
+ Draw();assert(endpointTraces==traceBefore+1&&polygons==polyBefore+16);
+ assert(vertices.back().modulate.rgba[0]==255&&vertices.back().modulate.rgba[3]==127);
+ // Light with linear size and RGB curves varies radius and color across frames.
+ assets["effects/own/glowcurve.efx"]="Light\n{\nlife 100\nsize\n{\nstart 200\nend 400\nflags linear\n}\n"
+  "rgb\n{\nstart 0.2 0.4 0.6\nend 1.0 0.8 0.2\nflags linear\n}\n}\n";
+ args[1]=Register("own/glowcurve");assert(InvokePlayback(args)==0);
+ Draw();assert(std::fabs(lights.back().radius-200.0f)<0.01f&&std::fabs(lights.back().r-0.2f)<0.01f);
+ Frame(40050);Draw();assert(std::fabs(lights.back().radius-300.0f)<0.01f&&std::fabs(lights.back().r-0.6f)<0.01f);
 }
 '''
 

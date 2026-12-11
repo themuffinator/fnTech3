@@ -301,6 +301,36 @@ int main() {
             result = subprocess.run([str(exe)], cwd=path, check=True, capture_output=True, text=True)
             self.assertIn('PASS', result.stdout)
 
+    def test_dirty_descriptors_and_stack_buffered_uploads_in_backend(self) -> None:
+        backend = (ROOT / 'code/renderervk/rt/rt_backend.c').read_text(encoding='utf-8').replace('\r\n', '\n')
+        def extract(sig: str) -> str:
+            start = backend.index(sig)
+            brace = backend.index('\n{\n', start)
+            end = backend.index('\n}\n', brace) + 3
+            return backend[start:end]
+        # Uniforms and lights build on stack before publishing to mapped GPU memory.
+        uniforms = extract('static void RT_WriteFrameUniforms(')
+        self.assertIn('rtFrameUniforms_t localU;', uniforms)
+        self.assertIn('rtFrameUniforms_t *u = &localU;', uniforms)
+        self.assertIn('Com_Memcpy( frame->frame.mapped, &localU, sizeof( localU ) );', uniforms)
+        lights = extract('static qboolean RT_UploadLights( rtFrame_t *frame )')
+        self.assertEqual(lights.count('rtGpuLight_t localLight;'), 2)
+        self.assertIn('dst[ staticCount + count ] = localLight;', lights)
+        self.assertIn('dst[ staticCount + count + materials ] = localLight;', lights)
+        self.assertIn('frame->animatedValid = qtrue;', lights)
+        # Descriptor updates dirty-track per-frame bindings and guard against handle reuse.
+        desc = extract('static void RT_UpdateDescriptors( rtFrame_t *frame, uint32_t compositeSlot )')
+        self.assertIn('frame->descResourceGen != s_rt.resourceGeneration', desc)
+        self.assertIn('frame->descColorAttachmentGen != s_vkColorAttachmentChanges', desc)
+        self.assertIn('if ( writeCount > 0 ) {\n\t\tqvkUpdateDescriptorSets(', desc)
+        self.assertIn('s_rt.sceneColorSampler = vk_find_sampler( &samplerDef );', desc)
+        # Cached entities use the single-pass fused transform+stamp+remap path.
+        fused = extract('static qboolean RT_AppendCachedEntityFused(')
+        self.assertIn('const vkRtPackedVertex_t *sv = &srcVerts[v];', fused)
+        self.assertIn('vkRtPackedVertex_t *dv = &dstVerts[v];', fused)
+        self.assertIn('cacheEntry->topologyHash', fused)
+        self.assertIn('cacheEntry->topologyMaterialGen == s_rtMaterialTables', fused)
+
 
 if __name__ == '__main__':
     unittest.main()

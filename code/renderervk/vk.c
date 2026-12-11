@@ -9134,6 +9134,7 @@ static void vk_destroy_attachments( void )
 	}
 
 	vk_destroy_image_and_view( &vk.color_image, &vk.color_image_view );
+	s_vkColorAttachmentChanges++;
 	vk_destroy_image_and_view( &vk.motion_blur_image, &vk.motion_blur_image_view );
 	vk_destroy_image_and_view( &vk.underwater_image, &vk.underwater_image_view );
 	vk_destroy_image_and_view( &vk.liquidSnapshot.color_image,

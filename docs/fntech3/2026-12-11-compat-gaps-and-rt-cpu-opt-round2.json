@@ -1,0 +1,167 @@
+{
+  "record": "2026-12-11-compat-gaps-and-rt-cpu-opt-round2",
+  "date": "2026-12-11",
+  "baselineCommitAtStart": "8a4f44b96422ba07f0a043b33adc089246fa5420",
+  "platform": "windows-x86-host-x64",
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "compiler": "MSVC 19.44 (/W4 /WX, strict-warnings=true)",
+  "gateClosure": false,
+  "binaries": {
+    "fntech3.exe": {
+      "path": "meson/build/win32-dev/fntech3.exe",
+      "bytes": 15739392,
+      "sha256": "975a4307c3ac1c75950e90974394ff683e121ffdc680fbdc1fab14fab3cf604b"
+    },
+    "fntech3.ded.exe": {
+      "path": "meson/build/win32-dev/fntech3.ded.exe",
+      "bytes": 5957120,
+      "sha256": "62637968ce79894e69f4963a344fc613128ba47b334d5b6b0b625436815707bb"
+    },
+    "fnql_glx_x86.dll": {
+      "path": "meson/build/win32-dev/fnql_glx_x86.dll",
+      "bytes": 2778624,
+      "sha256": "e43bfb01748791e8a1c628bc206b4f65c498a249ed64b0f466e22d58cbf9beb1"
+    },
+    "fnql_vk_x86.dll": {
+      "path": "meson/build/win32-dev/fnql_vk_x86.dll",
+      "bytes": 4225536,
+      "sha256": "59c039cb80404256a5d81cb234323454f42a6330731a2ac0ba33aa44f3b352d5"
+    }
+  },
+  "compatibilitySlices": {
+    "jediEfxPrimitivesCurvesAndSurfaces": {
+      "profiles": ["jka-mp", "jk2-mp"],
+      "retailEvidence": {
+        "binary": "jamp.exe 1.01",
+        "fxAddFlash": "0x411200",
+        "cFlashInit": "0x4056a0",
+        "cFlashUpdate": "0x405540",
+        "cFlashDraw": "0x405850",
+        "cCylinderUpdate": "0x40388c",
+        "cCylinderUpdateLength": "0x403450",
+        "cCylinderUpdateSize2": "0x4035e0",
+        "cCylinderDraw": "0x403570",
+        "cLightUpdate": "0x403f90",
+        "cOrientedParticleDraw": "0x4026f0",
+        "cLineDraw": "0x402af0"
+      },
+      "servedCapabilities": [
+        "Kind::Flash (13/13 primitive families; widescreen-scaled radius under Invariant 11)",
+        "Cylinder full curves (rgb, alpha, size, size2, negative size2, length, useAlpha, live org2fromTrace)",
+        "Light full curves (size, rgb, parsed/ignored alpha flags)",
+        "OrientedParticle setShaderTime and depthHack via internal RT_JKA_ORIENTED_QUAD",
+        "Line setShaderTime and depthHack via RT_JKA_LINE"
+      ],
+      "corpusAudit": {
+        "jkaTotal": 376,
+        "jkaCompiledBefore": 309,
+        "jkaCompiledAfter": 343,
+        "jkaCompiledPct": 91.2,
+        "jk2Total": 229,
+        "jk2CompiledBefore": 192,
+        "jk2CompiledAfter": 217,
+        "jk2CompiledPct": 94.8,
+        "jk2NonEmitterCompiledPct": 100.0
+      },
+      "liveEvidence": {
+        "jkaMpFfa1VkExit": 0,
+        "jkaMpFfa1VkErrors": 0,
+        "jkaMpFfa1VkSha256": "fb461592814adb4032cf6a0244a9c9685ffe95bbe5b26e37028a69bcae8d6083",
+        "jkaMpFfa1GlxExit": 0,
+        "jkaMpFfa1GlxErrors": 0
+      }
+    },
+    "repairedPreExistingTestsOnMain": [
+      "tests/q3_ihv_model_animation_tests.py",
+      "tests/jka_cgame_host_tests.py",
+      "tests/runtime_mdr_tests.py",
+      "tests/jka_demo_snapshot_tests.py",
+      "tests/rtx_raster_feature_parity_source_tests.py",
+      "tests/rtx_lifecycle_tests.py",
+      "tests/rtx_global_fog_view_tests.py",
+      "tests/untrusted_asset_bounds_tests.py"
+    ],
+    "vulkanRt32BitVaWorldBvhOomFix": {
+      "profile": "mohaa",
+      "map": "m1l1",
+      "worldTriangles": 549248,
+      "worldBvhNodes": 334340,
+      "baselineOn8a4f44b9": "OOM (no memory for a BVH over 319993 triangles; 0 frames traced)",
+      "afterRound2OomCount": 0,
+      "verifiedRuns": 3,
+      "screenshot3dSha256": "3cf4a5d7a8f60fe4ca1245774cc9bd9a652fe23d532b0091e97cea3b1c43e4ec"
+    }
+  },
+  "vulkanRtCpuBenchmarks": {
+    "msvcX86O2Microbenchmark": {
+      "triangles": 45000,
+      "vertices": 60000,
+      "entities": 200,
+      "interleavedRounds": 3,
+      "iterationsPerRound": 40,
+      "cachedFusedAppendMs": {
+        "before": 1.085,
+        "after": 0.749,
+        "deltaPct": -30.9
+      }
+    },
+    "liveQ3FourRtCompute": {
+      "profile": "q3",
+      "map": "four",
+      "resolution": [960, 540],
+      "steadyWindows": 5,
+      "gpuTraceMedianMs": {"before": 14.84, "after": 14.90},
+      "gpuTotalMedianMs": {"before": 17.31, "after": 17.37},
+      "extractSteadyMedianMs": {"before": 0.310, "after": 0.250, "deltaPct": -19.4},
+      "extractSteadyMeanMs": {"before": 0.340, "after": 0.236, "deltaPct": -30.6},
+      "extractSteadyMinMs": {"before": 0.240, "after": 0.180, "deltaPct": -25.0},
+      "extractSteadyMaxMs": {"before": 0.560, "after": 0.300, "deltaPct": -46.4},
+      "restSteadyMeanMs": {"before": 0.042, "after": 0.036, "deltaPct": -14.3},
+      "restSteadyMaxMs": {"before": 0.060, "after": 0.040, "deltaPct": -33.3},
+      "cpuSteadyMedianMs": {"before": 1.090, "after": 1.040, "deltaPct": -4.6},
+      "cpuSteadyMeanMs": {"before": 1.354, "after": 1.114, "deltaPct": -17.7},
+      "cpuSteadyMinMs": {"before": 0.880, "after": 0.690, "deltaPct": -21.6},
+      "geometryCacheMisses": {"before": 3773, "after": 1784, "deltaPct": -52.7},
+      "geometryCacheHitRatePct": {"before": 75.6, "after": 88.2},
+      "screenshotAfterSha256": "626b5eeb601b58edcbd11707bd2fa7331cfc039644759058fb70112c6b025021"
+    },
+    "liveMohaaM1l1RtComputeVsRound1": {
+      "profile": "mohaa",
+      "map": "m1l1",
+      "resolution": [1280, 720],
+      "worldTriangles": 549248,
+      "dynamicTrianglesMedian": 45927,
+      "steadyWindows": 23,
+      "restSteadyMedianMs": {"round1": 0.080, "round2": 0.030, "deltaPct": -62.5},
+      "restSteadyMinMs": {"round1": 0.070, "round2": 0.020, "deltaPct": -71.4},
+      "extractSteadyMedianMs": {"round1": 3.000, "round2": 2.860, "deltaPct": -4.7},
+      "extractSteadyMeanMs": {"round1": 2.990, "round2": 2.852, "deltaPct": -4.6},
+      "cpuSteadyMedianMs": {"preRound1": 6.890, "round1": 5.270, "round2": 4.990, "deltaVsRound1Pct": -5.3, "cumulativeDeltaPct": -27.6},
+      "screenshot3dSha256": "3cf4a5d7a8f60fe4ca1245774cc9bd9a652fe23d532b0091e97cea3b1c43e4ec"
+    },
+    "liveMohaaDm1RtCompute": {
+      "profile": "mohaa",
+      "map": "dm/mohdm1",
+      "resolution": [1280, 720],
+      "worldTriangles": 53807,
+      "worldBvhNodes": 34174,
+      "worldBvhBuildMs": 47.6,
+      "steadyWindows": 7,
+      "cpuSteadyMedianMs": 0.070,
+      "extractSteadyMedianMs": 0.030,
+      "sceneSteadyMedianMs": 0.010,
+      "restSteadyMedianMs": 0.030
+    }
+  },
+  "mesonTestSummary": {
+    "individualSuitesTotal": 301,
+    "ok": 299,
+    "skipped": 2,
+    "failed": 0
+  },
+  "unrelatedIssuesObserved": [
+    "jka-mp mp/duel6 and mp/ffa3 ACCESS_VIOLATION in CM_TraceThroughLeaf (cm_trace.c:737) / CM_TraceThroughBrush (cm_trace.c:610) immediately after CL_FirstSnapshot before any EFX plays (introduced after 4deb4cb6).",
+    "jk2-mp ffa_bespin hits open procedural entity renderer boundary (type=5, flags=0x0) on live bot spawn (JK2 saber glow type 5 not yet routed through RT_JKA_SABER_GLOW).",
+    "Pre-existing non-Meson tests (including tests/renderer_draw_quad_tests.py and tests/vulkan_bloom_state_tests.py) fail on earlier vk_invalidate_main_layout / descriptor_set.all_bound changes on main."
+  ]
+}

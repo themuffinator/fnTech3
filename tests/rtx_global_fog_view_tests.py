@@ -40,7 +40,8 @@ static struct {
 static struct { int vidWidth, vidHeight; } glConfig = { 800, 600 };
 static struct {
     int command_buffer, last_pipeline, depth_range;
-    struct { int start, end; } descriptor_set;
+    struct { int start, end; qboolean all_bound; } descriptor_set;
+    qboolean mvp_stale;
     int scissor_rect[4];
 } cmd;
 static struct {
@@ -59,6 +60,9 @@ static float pushed[12];
 float Com_Clamp( float min, float max, float value ) { return value < min ? min : value > max ? max : value; }
 static qboolean vk_depth_fade_ready() { return depthReady ? qtrue : qfalse; }
 static qboolean vk_scene_linear_enabled() { return qfalse; }
+static void vk_invalidate_main_layout( void ) {
+    if ( vk.cmd ) { vk.cmd->descriptor_set.all_bound = qfalse; vk.cmd->mvp_stale = qtrue; }
+}
 template<typename... T> void qvkCmdBindPipeline( T... ) {}
 template<typename... T> void qvkCmdBindDescriptorSets( T... ) {}
 static void qvkCmdPushConstants( int, int, int, int, size_t size, const float *data ) {
@@ -79,7 +83,7 @@ static void Frame() {
     VectorSet( world.globalFog.color, 0.25f, 0.4f, 0.55f );
     backEnd = {}; backEnd.viewParms.viewportWidth = 800;
     backEnd.viewParms.viewportHeight = 600; backEnd.viewParms.zFar = 4096;
-    cmd = {}; cmd.last_pipeline = 99;
+    cmd = {}; cmd.last_pipeline = 99; cmd.descriptor_set.all_bound = qtrue; cmd.mvp_stale = qfalse;
     vk = {}; vk.cmd = &cmd; vk.fboActive = qtrue; vk.global_fog_pipeline = 11;
     vk.depth_fade_descriptor = 12; vk.pipeline_layout_post_process = 13;
     vk.render_pass.main = 14; vk.render_pass.main_load = 15;
@@ -102,7 +106,7 @@ template<typename Change> static void SkippedThenMain( Change change ) {
     vk_draw_global_fog();
     assert( draws == priorDraws + 1 );
     assert( cmd.last_pipeline == VK_NULL_HANDLE && cmd.depth_range == DEPTH_RANGE_COUNT );
-    assert( cmd.descriptor_set.start == 0 && cmd.descriptor_set.end == VK_DESC_COUNT - 1 );
+    assert( !cmd.descriptor_set.all_bound && cmd.mvp_stale );
     for ( int value : cmd.scissor_rect ) assert( value == -1 );
     assert( pushed[3] == float( 0.8f ) && pushed[4] == 64 && pushed[8] == 4 && pushed[9] == 4096 );
     assert( pushed[11] == 1.0f );

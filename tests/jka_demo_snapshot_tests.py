@@ -21,6 +21,7 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "../client/snapshot_history.hpp"
 #define CHECK(test) do { if (!(test)) { std::fprintf(stderr,"line %d: %s\n",__LINE__,#test); return __LINE__; } } while(false)
 extern "C" void QDECL Com_Printf(const char *,...) {}
 extern "C" void QDECL Com_Error(errorParm_t,const char *,...) { std::abort(); }

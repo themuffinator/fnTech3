@@ -77,7 +77,8 @@ class CollisionModelBoundsTests(unittest.TestCase):
         self.assertNotIn("CM_LoadPatches: surface", block)
 
     def test_advertisement_lump_is_parsed_before_the_file_is_released(self) -> None:
-        block = body(self.source, "CMod_CheckLeafBrushes();", "CM_InitBoxHull();")
+        cm_load = body(self.source, "void CM_LoadMap(", "void CM_ClearMap(")
+        block = body(cm_load, "CMod_CheckLeafBrushes();", "CM_InitBoxHull();")
         self.assertLess(
             block.index("QLBSP_ReadAdvertisementLump( buf"),
             block.index("FS_FreeFile( buf );"),
