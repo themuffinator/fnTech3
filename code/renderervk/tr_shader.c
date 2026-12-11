@@ -4149,6 +4149,11 @@ static void VertexLightingCollapse( void ) {
 	// the single-pass vertex-lit replacement used by r_lightmap diagnostics.
 	stages[0].bundle[0].lightmap = LIGHTMAP_INDEX_NONE;
 	stages[0].bundle[0].vertexLightmap = qtrue;
+	if ( stages[0].mtEnv ) {
+		stages[0].mtEnv = 0;
+		Com_Memset( &stages[0].bundle[1], 0, sizeof( stages[0].bundle[1] ) );
+		shader.multitextureEnv = qfalse;
+	}
 
 	for ( stage = 1; stage < MAX_SHADER_STAGES; stage++ ) {
 		shaderStage_t *pStage = &stages[stage];
@@ -4658,7 +4663,7 @@ static shader_t *FinishShader( void ) {
 	}
 
 	// whiteimage + "filter" texture == texture
-	if ( !shader.rtcwLightMaterial && !R_Q3IHVSeparateSkyStages() && !vertexLightMode && stage > 1 && stages[0].bundle[0].image[0] == tr.whiteImage && stages[0].bundle[0].numImageAnimations <= 1 && stages[0].bundle[0].rgbGen == CGEN_IDENTITY && stages[0].bundle[0].alphaGen == AGEN_SKIP ) {
+	if ( !shader.rtcwLightMaterial && !R_Q3IHVSeparateSkyStages() && !vertexLightMode && stage > 1 && !stages[0].mtEnv && stages[0].bundle[0].image[0] == tr.whiteImage && stages[0].bundle[0].numImageAnimations <= 1 && stages[0].bundle[0].rgbGen == CGEN_IDENTITY && stages[0].bundle[0].alphaGen == AGEN_SKIP ) {
 		if ( stages[1].stateBits == ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) ) {
 			stages[1].stateBits = stages[0].stateBits & ( GLS_DEPTHMASK_TRUE | GLS_DEPTHTEST_DISABLE | GLS_DEPTHFUNC_EQUAL );
 #ifdef USE_PMLIGHT
@@ -4671,7 +4676,7 @@ static shader_t *FinishShader( void ) {
 	}
 
 	// identity texture + "filter" whiteimage rgbGen == texture + rgbGen
-	if ( !shader.rtcwLightMaterial && !R_Q3IHVSeparateSkyStages() && !vertexLightMode && stage > 1 ) {
+	if ( !shader.rtcwLightMaterial && !R_Q3IHVSeparateSkyStages() && !vertexLightMode && stage > 1 && !stages[0].mtEnv && !stages[1].mtEnv ) {
 		if ( stages[0].bundle[0].rgbGen == CGEN_IDENTITY && stages[0].bundle[0].alphaGen == AGEN_SKIP && stages[1].bundle[0].alphaGen == AGEN_SKIP ) {
 			if ( ( stages[1].stateBits & GLS_BLEND_BITS ) == ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) ) {
 				if ( stages[1].bundle[0].image[0] == tr.whiteImage && !stages[1].bundle[0].dlight ) {

@@ -129,7 +129,28 @@
       "unknown_cgame_cmd_warnings": 0
     }
   ],
-  "unrelated_issues_observed": [
-    "GLx DM/mohdm1 renders certain wood plank floor and ceiling surfaces black while Vulkan raster renders them textured."
-  ]
+  "unrelated_issues_observed": [],
+  "followup_resolved": {
+    "issue": "GLx nextBundle static-VBO black world surfaces (TESS_ST1 clobbered in FinishShader)",
+    "binaries": {
+      "renderer_glx": {
+        "path": ".tmp/runtime/mohaa-glx-after/fnql_glx_x86.dll",
+        "bytes": 2780160,
+        "sha256": "f3cc630c73bdec5bbca96a42e853800b9184f621b4bd5b7c3ccc5180405981c7"
+      },
+      "renderer_vk": {
+        "path": ".tmp/runtime/mohaa-glx-after/fnql_vk_x86.dll",
+        "bytes": 4227072,
+        "sha256": "d46fb641fa0e32b52c60b8067c0a47e8f7eff8ea3b841e5d661382544f8a3fab"
+      }
+    },
+    "new_test_suites": [
+      "tests/glx_nextbundle_vbo_tests.py"
+    ],
+    "live_probe_dm_mohdm1_parity": {
+      "room": { "mae_vs_vk_before": 32.63, "mae_vs_vk_after": 0.51, "pure_black_pct_before": 67.47, "pure_black_pct_after": 0.03, "pure_black_pct_vk": 0.0 },
+      "stone": { "mae_vs_vk_before": 8.23, "mae_vs_vk_after": 2.8, "pure_black_pct_before": 11.85, "pure_black_pct_after": 0.01, "pure_black_pct_vk": 0.0 },
+      "street": { "mae_vs_vk_before": 6.15, "mae_vs_vk_after": 0.72, "pure_black_pct_before": 25.24, "pure_black_pct_after": 0.08, "pure_black_pct_vk": 0.04 }
+    }
+  }
 }
