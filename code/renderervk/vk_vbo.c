@@ -714,32 +714,32 @@ void R_BuildWorldVBO( msurface_t *surf, int surfCount )
 	ri.Hunk_FreeTempMemory( surfList );
 
 //__fail:
-	vk_alloc_vbo( vbo->vbo_buffer, vbo->vbo_size );
-
-	//if ( err == GL_OUT_OF_MEMORY )
-	//	ri.Printf( PRINT_WARNING, "%s: out of memory\n", __func__ );
-	//else
-	//	ri.Printf( PRINT_ERROR, "%s: error %i\n", __func__, err );
-#if 0
-	// reset vbo markers
-	for ( i = 0, sf = surf; i < surfCount; i++, sf++ ) {
-		face = (srfSurfaceFace_t *) sf->data;
-		if ( face->surfaceType == SF_FACE ) {
-			face->vboItemIndex = 0;
-			continue;
-		}
-		tris = (srfTriangles_t *) sf->data;
-		if ( tris->surfaceType == SF_TRIANGLES ) {
-			tris->vboItemIndex = 0;
-			continue;
-		}
-		grid = (srfGridMesh_t *) sf->data;
-		if ( grid->surfaceType == SF_GRID ) {
-			grid->vboItemIndex = 0;
-			continue;
-		}
-	}
+	if ( !vk_alloc_vbo( vbo->vbo_buffer, vbo->vbo_size ) ) {
+		ri.Printf( PRINT_WARNING, "WARNING: Vulkan static world VBO allocation failed; falling back to dynamic geometry\n" );
+		for ( i = 0, sf = surf; i < surfCount; i++, sf++ ) {
+			face = (srfSurfaceFace_t *) sf->data;
+			if ( face->surfaceType == SF_FACE ) {
+				face->vboItemIndex = 0;
+				continue;
+			}
+			tris = (srfTriangles_t *) sf->data;
+			if ( tris->surfaceType == SF_TRIANGLES ) {
+				tris->vboItemIndex = 0;
+				continue;
+			}
+#ifdef USE_VBO_GRID
+			grid = (srfGridMesh_t *) sf->data;
+			if ( grid->surfaceType == SF_GRID ) {
+				grid->vboItemIndex = 0;
+				continue;
+			}
 #endif
+		}
+		ri.Hunk_FreeTempMemory( vbo->vbo_buffer );
+		vbo->vbo_buffer = NULL;
+		VBO_Cleanup();
+		return;
+	}
 
 	// release host memory
 	ri.Hunk_FreeTempMemory( vbo->vbo_buffer );

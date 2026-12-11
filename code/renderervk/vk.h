@@ -12,11 +12,14 @@
 #define MAX_VK_SAMPLERS 32
 #define MAX_VK_PIPELINES ((1024 + 128)*2)
 
-#define VERTEX_BUFFER_SIZE     (4 * 1024 * 1024)  /* by default */
-#define VERTEX_BUFFER_SIZE_HI  (8 * 1024 * 1024)
+#define VERTEX_BUFFER_SIZE      (4 * 1024 * 1024)  /* by default */
+#define VERTEX_BUFFER_SIZE_HI   (8 * 1024 * 1024)
+#define VERTEX_BUFFER_MIN_SIZE  (1 * 1024 * 1024)
 
-#define STAGING_BUFFER_SIZE    (2 * 1024 * 1024)  /* by default */
-#define STAGING_BUFFER_SIZE_HI (24 * 1024 * 1024) /* enough for max.texture size upload with all mip levels at once */
+#define STAGING_BUFFER_SIZE       (2 * 1024 * 1024)  /* by default */
+#define STAGING_BUFFER_SIZE_HI    (24 * 1024 * 1024) /* enough for max.texture size upload with all mip levels at once */
+#define STAGING_BUFFER_SIZE_32BIT (8 * 1024 * 1024)  /* keeps host-visible staging inside fragmented 32-bit VA space */
+#define STAGING_BUFFER_MIN_SIZE   (256 * 1024)
 
 #define IMAGE_CHUNK_SIZE (32 * 1024 * 1024)
 #define MAX_IMAGE_CHUNKS 56
@@ -500,6 +503,7 @@ typedef struct vk_tess_s {
 	qboolean waitForFence;
 
 	VkBuffer vertex_buffer;
+	vk_memory_allocation_t vertex_buffer_allocation; // per-buffer fallback when a combined allocation cannot fit
 	byte *vertex_buffer_ptr; // pointer to mapped vertex buffer
 	VkDeviceSize vertex_buffer_offset;
 
@@ -1060,6 +1064,7 @@ typedef struct {
 		VkBuffer handle;
 		vk_memory_allocation_t allocation;
 		VkDeviceSize size;
+		VkDeviceSize soft_cap; // set after a step-down so later uploads do not thrash reallocating
 		byte *ptr; // pointer to mapped staging buffer
 #ifdef USE_UPLOAD_QUEUE
 		VkDeviceSize offset;

@@ -1119,10 +1119,19 @@ static void vk_track_memory_free( const vk_memory_allocation_t *allocation )
 }
 
 
-static void vk_allocate_memory( vk_memory_allocation_t *allocation, VkDeviceSize size, uint32_t memory_type_index,
+static qboolean vk_is_oom_result( VkResult res )
+{
+	return ( res == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+		res == VK_ERROR_OUT_OF_HOST_MEMORY ||
+		res == VK_ERROR_MEMORY_MAP_FAILED ) ? qtrue : qfalse;
+}
+
+
+static VkResult vk_try_allocate_memory( vk_memory_allocation_t *allocation, VkDeviceSize size, uint32_t memory_type_index,
 	vk_memory_category_t category, const char *name, const void *pNext )
 {
 	VkMemoryAllocateInfo alloc_info;
+	VkResult res;
 
 	Com_Memset( allocation, 0, sizeof( *allocation ) );
 
@@ -1131,7 +1140,11 @@ static void vk_allocate_memory( vk_memory_allocation_t *allocation, VkDeviceSize
 	alloc_info.allocationSize = size;
 	alloc_info.memoryTypeIndex = memory_type_index;
 
-	VK_CHECK( qvkAllocateMemory( vk.device, &alloc_info, NULL, &allocation->memory ) );
+	res = qvkAllocateMemory( vk.device, &alloc_info, NULL, &allocation->memory );
+	if ( res != VK_SUCCESS ) {
+		Com_Memset( allocation, 0, sizeof( *allocation ) );
+		return res;
+	}
 
 	allocation->size = size;
 	allocation->memory_type_index = memory_type_index;
@@ -1142,6 +1155,66 @@ static void vk_allocate_memory( vk_memory_allocation_t *allocation, VkDeviceSize
 
 	if ( name != NULL ) {
 		SET_OBJECT_NAME( allocation->memory, name, VK_DEBUG_REPORT_OBJECT_TYPE_DEVICE_MEMORY_EXT );
+	}
+
+	return VK_SUCCESS;
+}
+
+
+static qboolean vk_try_allocate_memory_with_properties( vk_memory_allocation_t *allocation, VkDeviceSize size,
+	uint32_t memory_type_bits, VkMemoryPropertyFlags properties, vk_memory_category_t category,
+	const char *name, const void *pNext, VkResult *out_result )
+{
+	VkPhysicalDeviceMemoryProperties memory_properties;
+	VkResult last_res = VK_ERROR_FEATURE_NOT_PRESENT;
+	uint32_t i;
+
+	qvkGetPhysicalDeviceMemoryProperties( vk.physical_device, &memory_properties );
+
+	for ( i = 0; i < memory_properties.memoryTypeCount; i++ ) {
+		VkResult res;
+
+		if ( ( memory_type_bits & ( 1u << i ) ) == 0 ) {
+			continue;
+		}
+		if ( ( memory_properties.memoryTypes[i].propertyFlags & properties ) != properties ) {
+			continue;
+		}
+
+		res = vk_try_allocate_memory( allocation, size, i, category, name, pNext );
+		if ( res == VK_SUCCESS ) {
+			if ( out_result != NULL ) {
+				*out_result = VK_SUCCESS;
+			}
+			return qtrue;
+		}
+
+		last_res = res;
+		if ( !vk_is_oom_result( res ) ) {
+			break;
+		}
+	}
+
+	if ( out_result != NULL ) {
+		*out_result = last_res;
+	}
+	return qfalse;
+}
+
+
+static void vk_allocate_memory( vk_memory_allocation_t *allocation, VkDeviceSize size, uint32_t memory_type_index,
+	vk_memory_category_t category, const char *name, const void *pNext )
+{
+	VkResult res = vk_try_allocate_memory( allocation, size, memory_type_index, category, name, pNext );
+
+	if ( res != VK_SUCCESS ) {
+		ri.Error( ERR_FATAL,
+			"Vulkan: vkAllocateMemory failed for %s (%llu KiB, type %u, flags 0x%x): %s",
+			name ? name : "unnamed",
+			(unsigned long long)( ( size + 1023 ) / 1024 ),
+			memory_type_index,
+			(unsigned int)vk_memory_type_properties( memory_type_index ),
+			vk_result_string( res ) );
 	}
 }
 
@@ -2517,6 +2590,7 @@ static void vk_create_render_passes( void )
 static void allocate_and_bind_image_memory(VkImage image) {
 	VkMemoryRequirements memory_requirements;
 	VkDeviceSize chunk_size;
+	VkDeviceSize min_chunk_size;
 	VkDeviceSize alignment;
 	ImageChunk *chunk;
 	VkDeviceSize offset;
@@ -2532,7 +2606,11 @@ static void allocate_and_bind_image_memory(VkImage image) {
 	// Try to find an existing chunk of sufficient capacity.
 	alignment = memory_requirements.alignment;
 	for ( i = 0; i < vk_world.num_image_chunks; i++ ) {
-		if ( vk_world.image_chunks[i].allocation.memory_type_index != memory_type_index ) {
+		if ( ( memory_requirements.memoryTypeBits & ( 1u << vk_world.image_chunks[i].allocation.memory_type_index ) ) == 0 ) {
+			continue;
+		}
+		if ( vk_world.image_chunks[i].allocation.memory_type_index != memory_type_index &&
+			( vk_world.image_chunks[i].allocation.properties & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ) != 0 ) {
 			continue;
 		}
 
@@ -2548,17 +2626,77 @@ static void allocate_and_bind_image_memory(VkImage image) {
 
 	// Allocate a new chunk in case we couldn't find suitable existing chunk.
 	if (chunk == NULL) {
+		VkResult res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+		qboolean allocated = qfalse;
+		qboolean usedFallbackMemory = qfalse;
+
 		if (vk_world.num_image_chunks >= MAX_IMAGE_CHUNKS) {
 			ri.Error(ERR_FATAL, "Vulkan: image chunk limit has been reached" );
 		}
 
 		chunk = &vk_world.image_chunks[vk_world.num_image_chunks];
-		chunk_size = MAX( vk.image_chunk_size, PAD( memory_requirements.size, alignment ) );
+		min_chunk_size = PAD( memory_requirements.size, alignment );
+		chunk_size = MAX( (VkDeviceSize)vk.image_chunk_size, min_chunk_size );
 		chunk->used = memory_requirements.size;
 		offset = 0;
 
-		vk_allocate_memory( &chunk->allocation, chunk_size, memory_type_index, VK_MEMORY_CATEGORY_WORLD_IMAGE,
-			va( "world image memory chunk %i", vk_world.num_image_chunks ), NULL );
+		while ( chunk_size >= min_chunk_size ) {
+			if ( vk_try_allocate_memory_with_properties( &chunk->allocation, chunk_size,
+				memory_requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+				VK_MEMORY_CATEGORY_WORLD_IMAGE,
+				va( "world image memory chunk %i", vk_world.num_image_chunks ), NULL, &res ) ) {
+				allocated = qtrue;
+				break;
+			}
+			if ( !vk_is_oom_result( res ) || chunk_size <= min_chunk_size ) {
+				break;
+			}
+			chunk_size /= 2;
+			if ( chunk_size < min_chunk_size ) {
+				chunk_size = min_chunk_size;
+			}
+		}
+
+		if ( !allocated && vk_is_oom_result( res ) ) {
+			chunk_size = MAX( (VkDeviceSize)vk.image_chunk_size / 2, min_chunk_size );
+			while ( chunk_size >= min_chunk_size ) {
+				if ( vk_try_allocate_memory_with_properties( &chunk->allocation, chunk_size,
+					memory_requirements.memoryTypeBits, 0,
+					VK_MEMORY_CATEGORY_WORLD_IMAGE,
+					va( "world image memory chunk %i", vk_world.num_image_chunks ), NULL, &res ) ) {
+					allocated = qtrue;
+					usedFallbackMemory = qtrue;
+					break;
+				}
+				if ( !vk_is_oom_result( res ) || chunk_size <= min_chunk_size ) {
+					break;
+				}
+				chunk_size /= 2;
+				if ( chunk_size < min_chunk_size ) {
+					chunk_size = min_chunk_size;
+				}
+			}
+		}
+
+		if ( !allocated ) {
+			ri.Error( ERR_FATAL,
+				"Vulkan: world image memory chunk %i allocation failed (%llu KiB minimum): %s",
+				vk_world.num_image_chunks,
+				(unsigned long long)( ( min_chunk_size + 1023 ) / 1024 ),
+				vk_result_string( res ) );
+		}
+
+		if ( usedFallbackMemory ) {
+			ri.Printf( PRINT_WARNING,
+				"Vulkan: world image chunk %i fell back to non-device-local memory (%llu KiB)\n",
+				vk_world.num_image_chunks,
+				(unsigned long long)( ( chunk->allocation.size + 1023 ) / 1024 ) );
+		} else if ( chunk->allocation.size < (VkDeviceSize)vk.image_chunk_size ) {
+			ri.Printf( PRINT_WARNING,
+				"Vulkan: world image chunk %i stepped down to %llu KiB\n",
+				vk_world.num_image_chunks,
+				(unsigned long long)( ( chunk->allocation.size + 1023 ) / 1024 ) );
+		}
 
 		vk_world.num_image_chunks++;
 	}
@@ -2574,10 +2712,9 @@ static void vk_clean_staging_buffer( void )
 		vk.staging_buffer.handle = VK_NULL_HANDLE;
 	}
 
-	//if ( vk.staging_buffer.ptr != NULL ) 
-	//	qvkUnmapMemory( vk.device, vk.staging_buffer.allocation.memory ) {
-	//	vk.staging_buffer.ptr = NULL;
-	//}
+	if ( vk.staging_buffer.ptr != NULL && vk.staging_buffer.allocation.memory != VK_NULL_HANDLE ) {
+		qvkUnmapMemory( vk.device, vk.staging_buffer.allocation.memory );
+	}
 
 	vk_free_memory_allocation( &vk.staging_buffer.allocation );
 
@@ -2670,42 +2807,171 @@ static void vk_flush_staging_buffer( qboolean final )
 #endif // USE_UPLOAD_QUEUE
 
 
-static void vk_alloc_staging_buffer( VkDeviceSize size )
+static VkDeviceSize vk_align_staging_size( VkDeviceSize size )
 {
+	if ( size >= 1024 * 1024 ) {
+		return PAD( size, (VkDeviceSize)( 1024 * 1024 ) );
+	}
+	return PAD( size, (VkDeviceSize)( 64 * 1024 ) );
+}
+
+
+static qboolean vk_try_alloc_staging_buffer( VkDeviceSize requestedSize, VkDeviceSize minSize, VkResult *outResult )
+{
+	VkPhysicalDeviceMemoryProperties memory_properties;
 	VkBufferCreateInfo buffer_desc;
-	VkMemoryRequirements memory_requirements;
-	uint32_t memory_type;
-	void *data;
+	VkDeviceSize candidate;
+	VkResult lastRes = VK_ERROR_OUT_OF_DEVICE_MEMORY;
 
 	vk_clean_staging_buffer();
+	vk.staging_buffer.soft_cap = 0;
 
-	vk.staging_buffer.size = MAX( size, STAGING_BUFFER_SIZE );
-	vk.staging_buffer.size = PAD( vk.staging_buffer.size, 1024 * 1024 );
+	if ( minSize < STAGING_BUFFER_MIN_SIZE ) {
+		minSize = STAGING_BUFFER_MIN_SIZE;
+	}
+	minSize = vk_align_staging_size( minSize );
+	candidate = vk_align_staging_size( MAX( requestedSize, minSize ) );
 
-	buffer_desc.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-	buffer_desc.pNext = NULL;
-	buffer_desc.flags = 0;
-	buffer_desc.size = vk.staging_buffer.size;
-	buffer_desc.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-	buffer_desc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-	buffer_desc.queueFamilyIndexCount = 0;
-	buffer_desc.pQueueFamilyIndices = NULL;
-	VK_CHECK(qvkCreateBuffer(vk.device, &buffer_desc, NULL, &vk.staging_buffer.handle));
+	qvkGetPhysicalDeviceMemoryProperties( vk.physical_device, &memory_properties );
 
-	qvkGetBufferMemoryRequirements( vk.device, vk.staging_buffer.handle, &memory_requirements );
+	while ( candidate >= minSize ) {
+		VkBuffer buffer = VK_NULL_HANDLE;
+		VkMemoryRequirements memory_requirements;
+		VkDeviceSize next;
+		uint32_t i;
 
-	memory_type = find_memory_type( memory_requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT );
+		buffer_desc.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		buffer_desc.pNext = NULL;
+		buffer_desc.flags = 0;
+		buffer_desc.size = candidate;
+		buffer_desc.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+		buffer_desc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+		buffer_desc.queueFamilyIndexCount = 0;
+		buffer_desc.pQueueFamilyIndices = NULL;
 
-	vk_allocate_memory( &vk.staging_buffer.allocation, memory_requirements.size, memory_type,
-		VK_MEMORY_CATEGORY_STAGING, "staging buffer memory", NULL );
-	VK_CHECK(qvkBindBufferMemory(vk.device, vk.staging_buffer.handle, vk.staging_buffer.allocation.memory, 0));
+		lastRes = qvkCreateBuffer( vk.device, &buffer_desc, NULL, &buffer );
+		if ( lastRes != VK_SUCCESS ) {
+			if ( !vk_is_oom_result( lastRes ) ) {
+				break;
+			}
+			buffer = VK_NULL_HANDLE;
+		}
 
-	VK_CHECK(qvkMapMemory(vk.device, vk.staging_buffer.allocation.memory, 0, VK_WHOLE_SIZE, 0, &data));
-	vk.staging_buffer.ptr = (byte*)data;
+		if ( buffer != VK_NULL_HANDLE ) {
+			qvkGetBufferMemoryRequirements( vk.device, buffer, &memory_requirements );
+
+			for ( i = 0; i < memory_properties.memoryTypeCount; i++ ) {
+				vk_memory_allocation_t allocation;
+				const VkMemoryPropertyFlags required =
+					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+				void *data = NULL;
+				VkResult res;
+
+				if ( ( memory_requirements.memoryTypeBits & ( 1u << i ) ) == 0 ) {
+					continue;
+				}
+				if ( ( memory_properties.memoryTypes[i].propertyFlags & required ) != required ) {
+					continue;
+				}
+
+				res = vk_try_allocate_memory( &allocation, memory_requirements.size, i,
+					VK_MEMORY_CATEGORY_STAGING, "staging buffer memory", NULL );
+				if ( res != VK_SUCCESS ) {
+					lastRes = res;
+					if ( !vk_is_oom_result( res ) ) {
+						qvkDestroyBuffer( vk.device, buffer, NULL );
+						if ( outResult != NULL ) {
+							*outResult = lastRes;
+						}
+						return qfalse;
+					}
+					continue;
+				}
+
+				res = qvkBindBufferMemory( vk.device, buffer, allocation.memory, 0 );
+				if ( res != VK_SUCCESS ) {
+					vk_free_memory_allocation( &allocation );
+					lastRes = res;
+					continue;
+				}
+
+				res = qvkMapMemory( vk.device, allocation.memory, 0, VK_WHOLE_SIZE, 0, &data );
+				if ( res != VK_SUCCESS ) {
+					vk_free_memory_allocation( &allocation );
+					lastRes = res;
+					if ( !vk_is_oom_result( res ) ) {
+						qvkDestroyBuffer( vk.device, buffer, NULL );
+						if ( outResult != NULL ) {
+							*outResult = lastRes;
+						}
+						return qfalse;
+					}
+					continue;
+				}
+
+				vk.staging_buffer.handle = buffer;
+				vk.staging_buffer.allocation = allocation;
+				vk.staging_buffer.size = candidate;
+				vk.staging_buffer.ptr = (byte *)data;
 #ifdef USE_UPLOAD_QUEUE
-	vk.staging_buffer.offset = 0;
+				vk.staging_buffer.offset = 0;
 #endif
-	SET_OBJECT_NAME( vk.staging_buffer.handle, "staging buffer", VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
+				SET_OBJECT_NAME( vk.staging_buffer.handle, "staging buffer", VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
+
+				if ( candidate < requestedSize ) {
+					vk.staging_buffer.soft_cap = candidate;
+					ri.Printf( PRINT_WARNING,
+						"Vulkan: staging buffer stepped down from %llu KiB to %llu KiB under memory pressure\n",
+						(unsigned long long)( ( requestedSize + 1023 ) / 1024 ),
+						(unsigned long long)( ( candidate + 1023 ) / 1024 ) );
+				}
+
+				if ( outResult != NULL ) {
+					*outResult = VK_SUCCESS;
+				}
+				return qtrue;
+			}
+
+			qvkDestroyBuffer( vk.device, buffer, NULL );
+		}
+
+		if ( candidate <= minSize ) {
+			break;
+		}
+		next = candidate / 2;
+		if ( next >= 1024 * 1024 ) {
+			next = ( next / ( 1024 * 1024 ) ) * ( 1024 * 1024 );
+		} else if ( next >= 64 * 1024 ) {
+			next = ( next / ( 64 * 1024 ) ) * ( 64 * 1024 );
+		}
+		if ( next < minSize ) {
+			next = minSize;
+		}
+		if ( next >= candidate ) {
+			break;
+		}
+		candidate = next;
+	}
+
+	if ( outResult != NULL ) {
+		*outResult = lastRes;
+	}
+	return qfalse;
+}
+
+
+static void vk_alloc_staging_buffer( VkDeviceSize size )
+{
+	VkResult res = VK_SUCCESS;
+	VkDeviceSize targetSize = MAX( size, (VkDeviceSize)STAGING_BUFFER_SIZE );
+
+	if ( !vk_try_alloc_staging_buffer( targetSize, STAGING_BUFFER_MIN_SIZE, &res ) ) {
+		ri.Error( ERR_FATAL,
+			"Vulkan: failed to allocate staging buffer (requested %llu KiB, minimum %u KiB): %s",
+			(unsigned long long)( ( targetSize + 1023 ) / 1024 ),
+			(unsigned int)( STAGING_BUFFER_MIN_SIZE / 1024 ),
+			vk_result_string( res ) );
+	}
 }
 
 
@@ -5426,23 +5692,39 @@ static void vk_release_geometry_buffers( void )
 {
 	int i;
 
+	if ( vk.geometry_buffer_allocation.memory != VK_NULL_HANDLE &&
+		vk.tess[0].vertex_buffer_ptr != NULL ) {
+		qvkUnmapMemory( vk.device, vk.geometry_buffer_allocation.memory );
+	}
+
 	for ( i = 0; i < NUM_COMMAND_BUFFERS; i++ ) {
-		qvkDestroyBuffer( vk.device, vk.tess[i].vertex_buffer, NULL );
-		vk.tess[i].vertex_buffer = VK_NULL_HANDLE;
+		if ( vk.tess[i].vertex_buffer != VK_NULL_HANDLE ) {
+			qvkDestroyBuffer( vk.device, vk.tess[i].vertex_buffer, NULL );
+			vk.tess[i].vertex_buffer = VK_NULL_HANDLE;
+		}
+		if ( vk.tess[i].vertex_buffer_allocation.memory != VK_NULL_HANDLE ) {
+			if ( vk.tess[i].vertex_buffer_ptr != NULL ) {
+				qvkUnmapMemory( vk.device, vk.tess[i].vertex_buffer_allocation.memory );
+			}
+			vk_free_memory_allocation( &vk.tess[i].vertex_buffer_allocation );
+		}
+		vk.tess[i].vertex_buffer_ptr = NULL;
+		vk.tess[i].vertex_buffer_offset = 0;
 	}
 
 	vk_free_memory_allocation( &vk.geometry_buffer_allocation );
 }
 
 
-static void vk_create_geometry_buffers( VkDeviceSize size )
+static qboolean vk_try_create_geometry_buffers( VkDeviceSize size, VkResult *outResult )
 {
 	VkMemoryRequirements vb_memory_requirements;
 	VkBufferCreateInfo desc;
 	VkDeviceSize vertex_buffer_offset;
 	uint32_t memory_type_bits;
-	uint32_t memory_type;
-	void *data;
+	void *data = NULL;
+	VkResult res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+	qboolean combinedMapped = qfalse;
 	int i;
 
 	desc.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -5453,31 +5735,101 @@ static void vk_create_geometry_buffers( VkDeviceSize size )
 	desc.pQueueFamilyIndices = NULL;
 
 	Com_Memset( &vb_memory_requirements, 0, sizeof( vb_memory_requirements ) );
+	memory_type_bits = ~0U;
 
-	for ( i = 0 ; i < NUM_COMMAND_BUFFERS; i++ ) {
+	for ( i = 0; i < NUM_COMMAND_BUFFERS; i++ ) {
+		VkMemoryRequirements req;
 		desc.size = size;
 		desc.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-		VK_CHECK( qvkCreateBuffer( vk.device, &desc, NULL, &vk.tess[i].vertex_buffer ) );
+		res = qvkCreateBuffer( vk.device, &desc, NULL, &vk.tess[i].vertex_buffer );
+		if ( res != VK_SUCCESS ) {
+			vk_release_geometry_buffers();
+			if ( outResult != NULL ) {
+				*outResult = res;
+			}
+			return qfalse;
+		}
 
-		qvkGetBufferMemoryRequirements( vk.device, vk.tess[i].vertex_buffer, &vb_memory_requirements );
+		qvkGetBufferMemoryRequirements( vk.device, vk.tess[i].vertex_buffer, &req );
+		if ( req.size > vb_memory_requirements.size ) {
+			vb_memory_requirements.size = req.size;
+		}
+		memory_type_bits &= req.memoryTypeBits;
 	}
 
-	memory_type_bits = vb_memory_requirements.memoryTypeBits;
-	memory_type = find_memory_type( memory_type_bits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT );
+	if ( vk_try_allocate_memory_with_properties( &vk.geometry_buffer_allocation,
+		vb_memory_requirements.size * NUM_COMMAND_BUFFERS, memory_type_bits,
+		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+		VK_MEMORY_CATEGORY_GEOMETRY, "geometry buffer memory", NULL, &res ) ) {
+		res = qvkMapMemory( vk.device, vk.geometry_buffer_allocation.memory, 0, VK_WHOLE_SIZE, 0, &data );
+		if ( res == VK_SUCCESS ) {
+			combinedMapped = qtrue;
+		} else {
+			vk_free_memory_allocation( &vk.geometry_buffer_allocation );
+		}
+	}
 
-	vk_allocate_memory( &vk.geometry_buffer_allocation, vb_memory_requirements.size * NUM_COMMAND_BUFFERS, memory_type,
-		VK_MEMORY_CATEGORY_GEOMETRY, "geometry buffer memory", NULL );
-	VK_CHECK( qvkMapMemory( vk.device, vk.geometry_buffer_allocation.memory, 0, VK_WHOLE_SIZE, 0, &data ) );
+	if ( combinedMapped ) {
+		vertex_buffer_offset = 0;
+		for ( i = 0; i < NUM_COMMAND_BUFFERS; i++ ) {
+			res = qvkBindBufferMemory( vk.device, vk.tess[i].vertex_buffer, vk.geometry_buffer_allocation.memory, vertex_buffer_offset );
+			if ( res != VK_SUCCESS ) {
+				vk_release_geometry_buffers();
+				if ( outResult != NULL ) {
+					*outResult = res;
+				}
+				return qfalse;
+			}
+			vk.tess[i].vertex_buffer_ptr = (byte *)data + vertex_buffer_offset;
+			vk.tess[i].vertex_buffer_offset = 0;
+			vertex_buffer_offset += vb_memory_requirements.size;
 
-	vertex_buffer_offset = 0;
+			SET_OBJECT_NAME( vk.tess[i].vertex_buffer, va( "geometry buffer %i", i ), VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
+		}
+	} else {
+		// Split per command buffer so fragmented 32-bit VA space only needs half as large a contiguous hole.
+		for ( i = 0; i < NUM_COMMAND_BUFFERS; i++ ) {
+			VkMemoryRequirements req;
+			void *bufData = NULL;
 
-	for ( i = 0 ; i < NUM_COMMAND_BUFFERS; i++ ) {
-		qvkBindBufferMemory( vk.device, vk.tess[i].vertex_buffer, vk.geometry_buffer_allocation.memory, vertex_buffer_offset );
-		vk.tess[i].vertex_buffer_ptr = (byte*)data + vertex_buffer_offset;
-		vk.tess[i].vertex_buffer_offset = 0;
-		vertex_buffer_offset += vb_memory_requirements.size;
+			qvkGetBufferMemoryRequirements( vk.device, vk.tess[i].vertex_buffer, &req );
+			if ( !vk_try_allocate_memory_with_properties( &vk.tess[i].vertex_buffer_allocation,
+				req.size, req.memoryTypeBits,
+				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+				VK_MEMORY_CATEGORY_GEOMETRY, va( "geometry buffer memory %i", i ), NULL, &res ) ) {
+				vk_release_geometry_buffers();
+				if ( outResult != NULL ) {
+					*outResult = res;
+				}
+				return qfalse;
+			}
 
-		SET_OBJECT_NAME( vk.tess[i].vertex_buffer, va( "geometry buffer %i", i ), VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
+			res = qvkMapMemory( vk.device, vk.tess[i].vertex_buffer_allocation.memory, 0, VK_WHOLE_SIZE, 0, &bufData );
+			if ( res != VK_SUCCESS ) {
+				vk_release_geometry_buffers();
+				if ( outResult != NULL ) {
+					*outResult = res;
+				}
+				return qfalse;
+			}
+
+			vk.tess[i].vertex_buffer_ptr = (byte *)bufData;
+			vk.tess[i].vertex_buffer_offset = 0;
+
+			res = qvkBindBufferMemory( vk.device, vk.tess[i].vertex_buffer, vk.tess[i].vertex_buffer_allocation.memory, 0 );
+			if ( res != VK_SUCCESS ) {
+				vk_release_geometry_buffers();
+				if ( outResult != NULL ) {
+					*outResult = res;
+				}
+				return qfalse;
+			}
+
+			SET_OBJECT_NAME( vk.tess[i].vertex_buffer, va( "geometry buffer %i", i ), VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
+		}
+
+		ri.Printf( PRINT_WARNING, "Vulkan: allocated geometry buffers individually (%llu KiB each)\n",
+			(unsigned long long)( ( size + 1023 ) / 1024 ) );
 	}
 
 	/* Allocation padding separates the mapped buffers but is not addressable
@@ -5485,6 +5837,52 @@ static void vk_create_geometry_buffers( VkDeviceSize size )
 	vk.geometry_buffer_size = size;
 
 	vk_reset_transient_stats();
+
+	if ( outResult != NULL ) {
+		*outResult = VK_SUCCESS;
+	}
+	return qtrue;
+}
+
+
+static void vk_create_geometry_buffers( VkDeviceSize size )
+{
+	const VkDeviceSize minSize = MIN( size, (VkDeviceSize)VERTEX_BUFFER_MIN_SIZE );
+	VkDeviceSize candidate = size;
+	VkResult res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+
+	while ( candidate >= minSize ) {
+		VkDeviceSize next;
+
+		if ( vk_try_create_geometry_buffers( candidate, &res ) ) {
+			if ( candidate < size ) {
+				ri.Printf( PRINT_WARNING,
+					"Vulkan: geometry buffer size stepped down from %llu KiB to %llu KiB under memory pressure\n",
+					(unsigned long long)( ( size + 1023 ) / 1024 ),
+					(unsigned long long)( ( candidate + 1023 ) / 1024 ) );
+			}
+			return;
+		}
+
+		if ( !vk_is_oom_result( res ) || candidate <= minSize ) {
+			break;
+		}
+
+		next = candidate / 2;
+		if ( next < minSize ) {
+			next = minSize;
+		}
+		if ( next >= candidate ) {
+			break;
+		}
+		candidate = next;
+	}
+
+	ri.Error( ERR_FATAL,
+		"Vulkan: failed to allocate geometry buffers (requested %llu KiB, minimum %llu KiB): %s",
+		(unsigned long long)( ( size + 1023 ) / 1024 ),
+		(unsigned long long)( ( minSize + 1023 ) / 1024 ),
+		vk_result_string( res ) );
 }
 
 
@@ -5547,8 +5945,14 @@ qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )
 	VkCommandBuffer command_buffer;
 	VkBufferCopy copyRegion[1];
 	VkDeviceSize uploadDone;
+	VkResult res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+	qboolean allocated;
 
 	vk_release_vbo();
+
+	if ( vbo_data == NULL || vbo_size <= 0 ) {
+		return qfalse;
+	}
 
 	desc.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
 	desc.pNext = NULL;
@@ -5560,7 +5964,12 @@ qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )
 	// device-local buffer
 	desc.size = vbo_size;
 	desc.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-	VK_CHECK( qvkCreateBuffer( vk.device, &desc, NULL, &vk.vbo.vertex_buffer ) );
+	res = qvkCreateBuffer( vk.device, &desc, NULL, &vk.vbo.vertex_buffer );
+	if ( res != VK_SUCCESS ) {
+		ri.Printf( PRINT_WARNING, "Vulkan: static VBO buffer creation failed (%i KiB): %s\n",
+			( vbo_size + 1023 ) / 1024, vk_result_string( res ) );
+		return qfalse;
+	}
 
 	// memory requirements
 	qvkGetBufferMemoryRequirements( vk.device, vk.vbo.vertex_buffer, &vb_mem_reqs );
@@ -5568,24 +5977,55 @@ qboolean vk_alloc_vbo( const byte *vbo_data, int vbo_size )
 	allocationSize = vertex_buffer_offset + vb_mem_reqs.size;
 	memory_type_bits = vb_mem_reqs.memoryTypeBits;
 
-	vk_allocate_memory( &vk.vbo.allocation, allocationSize,
-		find_memory_type( memory_type_bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ),
-		VK_MEMORY_CATEGORY_STATIC_VBO, "static VBO memory", NULL );
-	qvkBindBufferMemory( vk.device, vk.vbo.vertex_buffer, vk.vbo.allocation.memory, vertex_buffer_offset );
+	allocated = vk_try_allocate_memory_with_properties( &vk.vbo.allocation, allocationSize,
+		memory_type_bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+		VK_MEMORY_CATEGORY_STATIC_VBO, "static VBO memory", NULL, &res );
+	if ( !allocated && vk_is_oom_result( res ) ) {
+		allocated = vk_try_allocate_memory_with_properties( &vk.vbo.allocation, allocationSize,
+			memory_type_bits, 0,
+			VK_MEMORY_CATEGORY_STATIC_VBO, "static VBO memory", NULL, &res );
+		if ( allocated ) {
+			ri.Printf( PRINT_WARNING, "Vulkan: static VBO fell back to non-device-local memory (%llu KiB)\n",
+				(unsigned long long)( ( allocationSize + 1023 ) / 1024 ) );
+		}
+	}
+	if ( !allocated ) {
+		ri.Printf( PRINT_WARNING, "Vulkan: static VBO memory allocation failed (%llu KiB): %s\n",
+			(unsigned long long)( ( allocationSize + 1023 ) / 1024 ), vk_result_string( res ) );
+		vk_release_vbo();
+		return qfalse;
+	}
+
+	res = qvkBindBufferMemory( vk.device, vk.vbo.vertex_buffer, vk.vbo.allocation.memory, vertex_buffer_offset );
+	if ( res != VK_SUCCESS ) {
+		ri.Printf( PRINT_WARNING, "Vulkan: static VBO bind failed: %s\n", vk_result_string( res ) );
+		vk_release_vbo();
+		return qfalse;
+	}
 
 	// staging buffers
 
 #ifdef USE_UPLOAD_QUEUE
 	vk_flush_staging_buffer( qfalse );
 #endif
+	if ( vk.staging_buffer.size == 0 || vk.staging_buffer.ptr == NULL ) {
+		VkDeviceSize stagingRequest = MIN( (VkDeviceSize)vbo_size,
+			vk.defaults.staging_size ? vk.defaults.staging_size : (VkDeviceSize)STAGING_BUFFER_SIZE );
+		if ( !vk_try_alloc_staging_buffer( stagingRequest, STAGING_BUFFER_MIN_SIZE, &res ) ) {
+			ri.Printf( PRINT_WARNING, "Vulkan: static VBO staging allocation failed: %s\n", vk_result_string( res ) );
+			vk_release_vbo();
+			return qfalse;
+		}
+	}
+
 	// utilize existing staging buffer
 	uploadDone = 0;
-	while ( uploadDone < vbo_size ) {
+	while ( uploadDone < (VkDeviceSize)vbo_size ) {
 		VkDeviceSize uploadSize = vk.staging_buffer.size;
-		if ( uploadDone + uploadSize > vbo_size ) {
-			uploadSize = vbo_size - uploadDone;
+		if ( uploadDone + uploadSize > (VkDeviceSize)vbo_size ) {
+			uploadSize = (VkDeviceSize)vbo_size - uploadDone;
 		}
-		memcpy(vk.staging_buffer.ptr + 0, vbo_data + uploadDone, uploadSize);
+		memcpy( vk.staging_buffer.ptr + 0, vbo_data + uploadDone, (size_t)uploadSize );
 		command_buffer = begin_command_buffer();
 		copyRegion[0].srcOffset = 0;
 		copyRegion[0].dstOffset = uploadDone;
@@ -6502,6 +6942,7 @@ typedef struct vk_attach_desc_s  {
 	uint32_t memoryTypeIndex;
 	VkDeviceSize  memory_offset;
 	qboolean allocated;
+	qboolean requiresDedicated;
 	// for layout transition:
 	VkImageAspectFlags aspect_flags;
 	VkImageLayout image_layout;
@@ -6555,22 +6996,6 @@ static qboolean vk_attachment_matches_pass( const vk_attach_desc_t *attachment, 
 }
 
 
-static uint32_t vk_select_attachment_memory_type( uint32_t memoryTypeBits, qboolean preferLazy )
-{
-	uint32_t memoryTypeIndex;
-
-	if ( preferLazy ) {
-		memoryTypeIndex = find_memory_type2( memoryTypeBits,
-			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT, NULL );
-		if ( memoryTypeIndex != ~0U ) {
-			return memoryTypeIndex;
-		}
-	}
-
-	return find_memory_type( memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT );
-}
-
-
 static void vk_alloc_attachment_batch( int pass )
 {
 	VkImageViewCreateInfo view_desc;
@@ -6578,10 +7003,13 @@ static void vk_alloc_attachment_batch( int pass )
 	vk_memory_allocation_t allocation;
 	VkDeviceSize offset;
 	uint32_t memoryTypeBits;
-	uint32_t memoryTypeIndex;
 	uint32_t batch[ MAX_ATTACHMENTS_IN_POOL ];
 	uint32_t batch_count;
+	uint32_t current_count;
 	qboolean preferLazy;
+	qboolean allocated = qfalse;
+	qboolean usedFallbackMemory = qfalse;
+	VkResult lastRes = VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	uint32_t i, j;
 
 	if ( vk.image_memory_count >= ARRAY_LEN( vk.image_memory ) ) {
@@ -6590,7 +7018,6 @@ static void vk_alloc_attachment_batch( int pass )
 
 	memoryTypeBits = ~0U;
 	preferLazy = ( pass == 0 ) ? qtrue : qfalse;
-	offset = 0;
 	batch_count = 0;
 
 	for ( i = 0; i < num_attachments; i++ ) {
@@ -6598,6 +7025,15 @@ static void vk_alloc_attachment_batch( int pass )
 
 		if ( !vk_attachment_matches_pass( &attachments[ i ], pass ) ) {
 			continue;
+		}
+
+		if ( attachments[ i ].requiresDedicated ) {
+			if ( batch_count > 0 ) {
+				continue;
+			}
+			batch[ batch_count++ ] = i;
+			memoryTypeBits = attachments[ i ].reqs.memoryTypeBits;
+			break;
 		}
 
 		candidateMemoryTypeBits = memoryTypeBits & attachments[ i ].reqs.memoryTypeBits;
@@ -6615,49 +7051,101 @@ static void vk_alloc_attachment_batch( int pass )
 		return;
 	}
 
-	for ( j = 0; j < batch_count; j++ ) {
-		i = batch[ j ];
+	current_count = batch_count;
+	offset = 0;
+	Com_Memset( &allocation, 0, sizeof( allocation ) );
+
+	while ( current_count >= 1 ) {
+		uint32_t activeMemoryTypeBits = ~0U;
+		const char *chunkName = va( "framebuffer memory chunk %i", vk.image_memory_count );
+
+		offset = 0;
+		for ( j = 0; j < current_count; j++ ) {
+			i = batch[ j ];
 #ifdef MIN_IMAGE_ALIGN
-		VkDeviceSize alignment = MAX( attachments[ i ].reqs.alignment, MIN_IMAGE_ALIGN );
+			VkDeviceSize alignment = MAX( attachments[ i ].reqs.alignment, MIN_IMAGE_ALIGN );
 #else
-		VkDeviceSize alignment = attachments[ i ].reqs.alignment;
+			VkDeviceSize alignment = attachments[ i ].reqs.alignment;
 #endif
-		offset = PAD( offset, alignment );
-		attachments[ i ].memory_offset = offset;
-		offset += attachments[ i ].reqs.size;
+			offset = PAD( offset, alignment );
+			attachments[ i ].memory_offset = offset;
+			offset += attachments[ i ].reqs.size;
+			activeMemoryTypeBits &= attachments[ i ].reqs.memoryTypeBits;
 #ifdef _DEBUG
-		ri.Printf( PRINT_ALL, S_COLOR_CYAN "[%i] type %i, size %i, align %i\n", i,
-			attachments[ i ].reqs.memoryTypeBits,
-			(int)attachments[ i ].reqs.size,
-			(int)attachments[ i ].reqs.alignment );
+			ri.Printf( PRINT_ALL, S_COLOR_CYAN "[%i] type %i, size %i, align %i\n", i,
+				attachments[ i ].reqs.memoryTypeBits,
+				(int)attachments[ i ].reqs.size,
+				(int)attachments[ i ].reqs.alignment );
 #endif
-	}
+		}
 
-	memoryTypeIndex = vk_select_attachment_memory_type( memoryTypeBits, preferLazy );
-
-#ifdef _DEBUG
-	ri.Printf( PRINT_ALL, "memory type bits: %04x\n", memoryTypeBits );
-	ri.Printf( PRINT_ALL, "memory type index: %04x\n", memoryTypeIndex );
-	ri.Printf( PRINT_ALL, "total size: %i\n", (int)offset );
-#endif
-
-	Com_Memset( &alloc_info2, 0, sizeof( alloc_info2 ) );
-	if ( batch_count == 1 ) {
-		if ( vk.dedicatedAllocation ) {
-			alloc_info2.sType =  VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO_KHR;
+		Com_Memset( &alloc_info2, 0, sizeof( alloc_info2 ) );
+		if ( current_count == 1 && vk.dedicatedAllocation ) {
+			alloc_info2.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO_KHR;
 			alloc_info2.image = attachments[ batch[0] ].descriptor;
 		}
+
+		if ( preferLazy ) {
+			allocated = vk_try_allocate_memory_with_properties( &allocation, offset, activeMemoryTypeBits,
+				VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT,
+				VK_MEMORY_CATEGORY_ATTACHMENTS, chunkName,
+				alloc_info2.sType ? &alloc_info2 : NULL, &lastRes );
+		}
+		if ( !allocated && ( !preferLazy || vk_is_oom_result( lastRes ) ) ) {
+			allocated = vk_try_allocate_memory_with_properties( &allocation, offset, activeMemoryTypeBits,
+				VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+				VK_MEMORY_CATEGORY_ATTACHMENTS, chunkName,
+				alloc_info2.sType ? &alloc_info2 : NULL, &lastRes );
+		}
+
+		if ( allocated ) {
+			break;
+		}
+
+		if ( !vk_is_oom_result( lastRes ) ) {
+			break;
+		}
+
+		if ( current_count > 1 ) {
+			// Split the batch in half so fragmented VRAM can satisfy smaller chunks.
+			current_count /= 2;
+			continue;
+		}
+
+		// Even a single device-local attachment failed with OOM; fall back to any compatible memory type.
+		allocated = vk_try_allocate_memory_with_properties( &allocation, offset, activeMemoryTypeBits,
+			0, VK_MEMORY_CATEGORY_ATTACHMENTS, chunkName,
+			alloc_info2.sType ? &alloc_info2 : NULL, &lastRes );
+		if ( allocated ) {
+			usedFallbackMemory = qtrue;
+		}
+		break;
 	}
 
-	// allocate and bind memory
-	vk_allocate_memory( &allocation, offset, memoryTypeIndex, VK_MEMORY_CATEGORY_ATTACHMENTS,
-		va( "framebuffer memory chunk %i", vk.image_memory_count ),
-		alloc_info2.sType ? &alloc_info2 : NULL );
+	if ( !allocated ) {
+		ri.Error( ERR_FATAL,
+			"Vulkan: attachment memory allocation failed (%llu KiB, %u attachment(s)): %s",
+			(unsigned long long)( ( offset + 1023 ) / 1024 ),
+			current_count,
+			vk_result_string( lastRes ) );
+	}
+
+	if ( current_count < batch_count ) {
+		ri.Printf( PRINT_WARNING,
+			"Vulkan: split attachment memory batch from %u to %u image(s) (%llu KiB) under memory pressure\n",
+			batch_count, current_count, (unsigned long long)( ( offset + 1023 ) / 1024 ) );
+	}
+	if ( usedFallbackMemory ) {
+		ri.Printf( PRINT_WARNING,
+			"Vulkan: attachment memory chunk %u fell back to non-device-local memory (%llu KiB)\n",
+			vk.image_memory_count, (unsigned long long)( ( offset + 1023 ) / 1024 ) );
+	}
+
 	allocation.transient = vk_attachment_is_transient( &attachments[ batch[0] ] );
 
 	vk.image_memory[ vk.image_memory_count++ ] = allocation;
 
-	for ( j = 0; j < batch_count; j++ ) {
+	for ( j = 0; j < current_count; j++ ) {
 		i = batch[ j ];
 
 		VK_CHECK( qvkBindImageMemory( vk.device, attachments[i].descriptor, allocation.memory, attachments[i].memory_offset ) );
@@ -6727,7 +7215,7 @@ static void vk_alloc_attachments( void )
 }
 
 
-static void vk_add_attachment_desc( VkImage desc, VkImageView *image_view, VkImageUsageFlags usage, VkMemoryRequirements *reqs, VkFormat image_format, VkImageAspectFlags aspect_flags, VkImageLayout image_layout )
+static void vk_add_attachment_desc( VkImage desc, VkImageView *image_view, VkImageUsageFlags usage, VkMemoryRequirements *reqs, qboolean requiresDedicated, VkFormat image_format, VkImageAspectFlags aspect_flags, VkImageLayout image_layout )
 {
 	if ( num_attachments >= ARRAY_LEN( attachments ) ) {
 		ri.Error( ERR_FATAL, "Attachments array overflow" );
@@ -6741,13 +7229,17 @@ static void vk_add_attachment_desc( VkImage desc, VkImageView *image_view, VkIma
 		attachments[ num_attachments ].image_format = image_format;
 		attachments[ num_attachments ].memory_offset = 0;
 		attachments[ num_attachments ].allocated = qfalse;
+		attachments[ num_attachments ].requiresDedicated = requiresDedicated;
 		num_attachments++;
 	}
 }
 
 
-static void vk_get_image_memory_erquirements( VkImage image, VkMemoryRequirements *memory_requirements )
+static void vk_get_image_memory_erquirements( VkImage image, VkMemoryRequirements *memory_requirements, qboolean *requiresDedicated )
 {
+	if ( requiresDedicated != NULL ) {
+		*requiresDedicated = qfalse;
+	}
 	if ( vk.dedicatedAllocation ) {
 		VkMemoryRequirements2KHR memory_requirements2;
 		VkImageMemoryRequirementsInfo2KHR image_requirements2;
@@ -6767,6 +7259,9 @@ static void vk_get_image_memory_erquirements( VkImage image, VkMemoryRequirement
 		qvkGetImageMemoryRequirements2KHR( vk.device, &image_requirements2, &memory_requirements2 );
 
 		*memory_requirements = memory_requirements2.memoryRequirements;
+		if ( requiresDedicated != NULL ) {
+			*requiresDedicated = mem_req2.requiresDedicatedAllocation ? qtrue : qfalse;
+		}
 	} else {
 		qvkGetImageMemoryRequirements( vk.device, image, memory_requirements );
 	}
@@ -6778,6 +7273,7 @@ static void create_color_attachment( uint32_t width, uint32_t height, VkSampleCo
 {
 	VkImageCreateInfo create_desc;
 	VkMemoryRequirements memory_requirements;
+	qboolean requiresDedicated = qfalse;
 
 	if ( allowTransient && !( usage & ( VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT ) ) )
 		usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
@@ -6802,9 +7298,9 @@ static void create_color_attachment( uint32_t width, uint32_t height, VkSampleCo
 	create_desc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 	VK_CHECK( qvkCreateImage( vk.device, &create_desc, NULL, image ) );
 
-	vk_get_image_memory_erquirements( *image, &memory_requirements );
+	vk_get_image_memory_erquirements( *image, &memory_requirements, &requiresDedicated );
 
-	vk_add_attachment_desc( *image, image_view, usage, &memory_requirements, format, VK_IMAGE_ASPECT_COLOR_BIT, image_layout );
+	vk_add_attachment_desc( *image, image_view, usage, &memory_requirements, requiresDedicated, format, VK_IMAGE_ASPECT_COLOR_BIT, image_layout );
 }
 
 
@@ -6815,6 +7311,7 @@ static void create_depth_attachment( uint32_t width, uint32_t height, VkSampleCo
 	VkImageAspectFlags image_aspect_flags;
 	qboolean depthFadeSource;
 	qboolean depthFadeResolveSource;
+	qboolean requiresDedicated = qfalse;
 
 	// create depth image
 	depthFadeSource = ( image == &vk.depth_image && vk_depth_fade_supported() );
@@ -6850,9 +7347,9 @@ static void create_depth_attachment( uint32_t width, uint32_t height, VkSampleCo
 
 	VK_CHECK( qvkCreateImage( vk.device, &create_desc, NULL, image ) );
 
-	vk_get_image_memory_erquirements( *image, &memory_requirements );
+	vk_get_image_memory_erquirements( *image, &memory_requirements, &requiresDedicated );
 
-	vk_add_attachment_desc( *image, image_view, create_desc.usage, &memory_requirements, vk.depth_format, image_aspect_flags, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL );
+	vk_add_attachment_desc( *image, image_view, create_desc.usage, &memory_requirements, requiresDedicated, vk.depth_format, image_aspect_flags, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL );
 }
 
 
@@ -6861,6 +7358,7 @@ static void create_depth_fade_attachment( uint32_t width, uint32_t height, VkIma
 	VkImageCreateInfo create_desc;
 	VkMemoryRequirements memory_requirements;
 	VkImageUsageFlags usage;
+	qboolean requiresDedicated = qfalse;
 
 	usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 	if ( vk_depth_fade_resolve_supported() ) {
@@ -6887,9 +7385,9 @@ static void create_depth_fade_attachment( uint32_t width, uint32_t height, VkIma
 
 	VK_CHECK( qvkCreateImage( vk.device, &create_desc, NULL, image ) );
 
-	vk_get_image_memory_erquirements( *image, &memory_requirements );
+	vk_get_image_memory_erquirements( *image, &memory_requirements, &requiresDedicated );
 
-	vk_add_attachment_desc( *image, image_view, create_desc.usage, &memory_requirements, vk.depth_format, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL );
+	vk_add_attachment_desc( *image, image_view, create_desc.usage, &memory_requirements, requiresDedicated, vk.depth_format, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL );
 }
 
 
@@ -7067,6 +7565,7 @@ static void create_dlight_shadow_attachment( uint32_t width, uint32_t height, Vk
 {
 	VkImageCreateInfo create_desc;
 	VkMemoryRequirements memory_requirements;
+	qboolean requiresDedicated = qfalse;
 
 	create_desc.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
 	create_desc.pNext = NULL;
@@ -7088,9 +7587,9 @@ static void create_dlight_shadow_attachment( uint32_t width, uint32_t height, Vk
 
 	VK_CHECK( qvkCreateImage( vk.device, &create_desc, NULL, image ) );
 
-	vk_get_image_memory_erquirements( *image, &memory_requirements );
+	vk_get_image_memory_erquirements( *image, &memory_requirements, &requiresDedicated );
 
-	vk_add_attachment_desc( *image, image_view, create_desc.usage, &memory_requirements, vk.depth_format,
+	vk_add_attachment_desc( *image, image_view, create_desc.usage, &memory_requirements, requiresDedicated, vk.depth_format,
 		VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL );
 }
 
@@ -8103,9 +8602,15 @@ void vk_initialize( void )
 		}
 		if ( maxBARSize != 0 ) {
 			if ( maxBARSize >= 128 * 1024 * 1024 ) {
-				// user larger buffers to avoid potential reallocations
+				// use larger buffers to avoid potential reallocations; on 32-bit
+				// builds keep host-visible staging bounded so fragmented 2 GiB
+				// virtual address space does not fail vkAllocateMemory on restarts
 				vk.defaults.geometry_size = VERTEX_BUFFER_SIZE_HI;
+#if defined(_WIN64) || defined(__LP64__) || (defined(UINTPTR_MAX) && UINTPTR_MAX > 0xffffffffu)
 				vk.defaults.staging_size = STAGING_BUFFER_SIZE_HI;
+#else
+				vk.defaults.staging_size = STAGING_BUFFER_SIZE_32BIT;
+#endif
 			}
 #ifdef _DEBUG
 			ri.Printf( PRINT_ALL, "...BAR memory size: %iMB\n", (int)((maxBARSize + (1024 * 1024) - 1) / (1024 * 1024)) );
@@ -8413,9 +8918,13 @@ void vk_initialize( void )
 	// framebuffers for each swapchain image
 	vk_create_framebuffers();
 
-	// preallocate staging buffer
-	if ( vk.defaults.staging_size == STAGING_BUFFER_SIZE_HI ) {
-		vk_alloc_staging_buffer( vk.defaults.staging_size );
+	// preallocate staging buffer (best-effort; texture uploads stream through whatever size fits)
+	if ( vk.defaults.staging_size > STAGING_BUFFER_SIZE ) {
+		VkResult stagingRes = VK_SUCCESS;
+		if ( !vk_try_alloc_staging_buffer( vk.defaults.staging_size, STAGING_BUFFER_MIN_SIZE, &stagingRes ) ) {
+			ri.Printf( PRINT_WARNING, "Vulkan: deferred staging buffer preallocation (%s)\n",
+				vk_result_string( stagingRes ) );
+		}
 	}
 
 	vk.active = qtrue;
@@ -8752,6 +9261,7 @@ void vk_shutdown( refShutdownCode_t code )
 #endif
 
 	vk_clean_staging_buffer();
+	vk.staging_buffer.soft_cap = 0;
 
 	vk_release_geometry_buffers();
 
@@ -9043,6 +9553,7 @@ void vk_release_resources( void ) {
 	}
 
 	vk_clean_staging_buffer();
+	vk.staging_buffer.soft_cap = 0;
 
 	// vk_destroy_samplers();
 
@@ -9274,18 +9785,111 @@ static byte *resample_image_data( const int target_format, byte *data, const int
 }
 
 
+static void vk_upload_image_data_chunked( image_t *image, const VkBufferImageCopy *regions, int num_regions,
+	const byte *buf, int bytes_per_pixel, qboolean update )
+{
+	const VkDeviceSize offsetAlign = ( bytes_per_pixel == 3 ) ? 3 : 4;
+	VkBufferImageCopy batchRegions[16];
+	int batchCount = 0;
+	VkDeviceSize batchBytes = 0;
+	qboolean transitioned = qfalse;
+	int m;
+
+	for ( m = 0; m < num_regions; m++ ) {
+		const VkDeviceSize rowBytes = (VkDeviceSize)regions[m].imageExtent.width * (VkDeviceSize)bytes_per_pixel;
+		uint32_t rowOffset = 0;
+
+		if ( rowBytes == 0 || rowBytes > vk.staging_buffer.size ) {
+			ri.Error( ERR_FATAL, "Vulkan: staging buffer (%llu bytes) cannot fit a single texture row (%llu bytes)",
+				(unsigned long long)vk.staging_buffer.size, (unsigned long long)rowBytes );
+		}
+
+		while ( rowOffset < regions[m].imageExtent.height ) {
+			VkDeviceSize alignedOffset = ( ( batchBytes + offsetAlign - 1 ) / offsetAlign ) * offsetAlign;
+			uint32_t maxRows;
+			uint32_t rows;
+			VkDeviceSize copyBytes;
+			VkBufferImageCopy strip;
+			qboolean isFinal;
+
+			if ( batchCount >= (int)ARRAY_LEN( batchRegions ) || alignedOffset + rowBytes > vk.staging_buffer.size ) {
+				VkCommandBuffer command_buffer = begin_command_buffer();
+				if ( !transitioned ) {
+					if ( update ) {
+						record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT,
+							VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
+					} else {
+						record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT,
+							VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_HOST_BIT, 0 );
+					}
+					transitioned = qtrue;
+				}
+				qvkCmdCopyBufferToImage( command_buffer, vk.staging_buffer.handle, image->handle,
+					VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)batchCount, batchRegions );
+				end_command_buffer( command_buffer, __func__ );
+				batchCount = 0;
+				batchBytes = 0;
+				alignedOffset = 0;
+			}
+
+			maxRows = (uint32_t)( ( vk.staging_buffer.size - alignedOffset ) / rowBytes );
+			rows = MIN( regions[m].imageExtent.height - rowOffset, maxRows );
+			copyBytes = (VkDeviceSize)rows * rowBytes;
+
+			Com_Memcpy( vk.staging_buffer.ptr + alignedOffset,
+				buf + regions[m].bufferOffset + (VkDeviceSize)rowOffset * rowBytes,
+				(size_t)copyBytes );
+
+			strip = regions[m];
+			strip.bufferOffset = alignedOffset;
+			strip.imageOffset.y = regions[m].imageOffset.y + (int32_t)rowOffset;
+			strip.imageExtent.height = rows;
+			batchRegions[batchCount++] = strip;
+
+			batchBytes = alignedOffset + copyBytes;
+			rowOffset += rows;
+
+			isFinal = ( m == num_regions - 1 && rowOffset == regions[m].imageExtent.height ) ? qtrue : qfalse;
+			if ( isFinal ) {
+				VkCommandBuffer command_buffer = begin_command_buffer();
+				if ( !transitioned ) {
+					if ( update ) {
+						record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT,
+							VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
+					} else {
+						record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT,
+							VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_HOST_BIT, 0 );
+					}
+					transitioned = qtrue;
+				}
+				qvkCmdCopyBufferToImage( command_buffer, vk.staging_buffer.handle, image->handle,
+					VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)batchCount, batchRegions );
+				record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT,
+					VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
+				end_command_buffer( command_buffer, __func__ );
+				batchCount = 0;
+				batchBytes = 0;
+			}
+		}
+	}
+}
+
+
 void vk_upload_image_data( image_t *image, int x, int y, int width, int height, int mipmaps, byte *pixels, int size, qboolean update ) {
 
 	VkCommandBuffer   command_buffer;
 	VkBufferImageCopy regions[16];
 	VkBufferImageCopy region;
+	VkDeviceSize      stagingCap;
+	VkDeviceSize      desiredStaging;
 	byte *buf;
+	int bpp;
 	int n;
 
 	int num_regions = 0;
 	int buffer_size = 0;
 
-	buf = resample_image_data( image->internalFormat, pixels, size, &n /*bpp*/ );
+	buf = resample_image_data( image->internalFormat, pixels, size, &bpp );
 
 	while (qtrue) {
 		Com_Memset(&region, 0, sizeof(region));
@@ -9306,9 +9910,9 @@ void vk_upload_image_data( image_t *image, int x, int y, int width, int height, 
 		regions[num_regions] = region;
 		num_regions++;
 
-		buffer_size += width * height * n;
+		buffer_size += width * height * bpp;
 
-		if ( num_regions >= mipmaps || (width == 1 && height == 1) || num_regions >= ARRAY_LEN( regions ) )
+		if ( num_regions >= mipmaps || (width == 1 && height == 1) || num_regions >= (int)ARRAY_LEN( regions ) )
 			break;
 
 		x >>= 1;
@@ -9321,68 +9925,90 @@ void vk_upload_image_data( image_t *image, int x, int y, int width, int height, 
 		if (height < 1) height = 1;
 	}
 
+#if defined(_WIN64) || defined(__LP64__) || (defined(UINTPTR_MAX) && UINTPTR_MAX > 0xffffffffu)
+	stagingCap = STAGING_BUFFER_SIZE_HI;
+#else
+	stagingCap = STAGING_BUFFER_SIZE_32BIT;
+#endif
+	if ( vk.staging_buffer.soft_cap != 0 && vk.staging_buffer.soft_cap < stagingCap ) {
+		stagingCap = vk.staging_buffer.soft_cap;
+	}
+	desiredStaging = MIN( MAX( (VkDeviceSize)buffer_size, (VkDeviceSize)STAGING_BUFFER_SIZE ), stagingCap );
+
 #ifdef USE_UPLOAD_QUEUE
 	if ( vk_wait_staging_buffer() ) {
 		// wait for vkQueueSubmit() completion before new upload
 	}
 
-	if ( vk.staging_buffer.size - vk.staging_buffer.offset < buffer_size ) {
-		// try to flush staging buffer and reset offset
+	if ( vk.staging_buffer.size == 0 ||
+		( vk.staging_buffer.size < (VkDeviceSize)buffer_size && vk.staging_buffer.size < desiredStaging ) ) {
 		vk_flush_staging_buffer( qfalse );
+		vk_alloc_staging_buffer( desiredStaging );
 	}
 
-	if ( vk.staging_buffer.size /* - vk_world.staging_buffer_offset */ < buffer_size ) {
-		// if still not enough - reallocate staging buffer
-		vk_alloc_staging_buffer( buffer_size );
-	}
-
-	for ( n = 0; n < num_regions; n++ ) {
-		regions[n].bufferOffset += vk.staging_buffer.offset;
-	}
-
-	Com_Memcpy( vk.staging_buffer.ptr + vk.staging_buffer.offset, buf, buffer_size );
-
-	if ( vk.staging_buffer.offset == 0 ) {
-		VkCommandBufferBeginInfo begin_info;
-		begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-		begin_info.pNext = NULL;
-		begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-		begin_info.pInheritanceInfo = NULL;
-		VK_CHECK( qvkBeginCommandBuffer( vk.staging_command_buffer, &begin_info ) );
-	}
-
-	//ri.Printf( PRINT_WARNING, "batch @%6i + %i %s \n", (int)vk_world.staging_buffer_offset, (int)buffer_size, image->imgName );
-	vk.staging_buffer.offset += buffer_size;
-
-	command_buffer = vk.staging_command_buffer;
-
-	if ( update ) {
-		record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
+	if ( vk.staging_buffer.size < (VkDeviceSize)buffer_size ) {
+		vk_flush_staging_buffer( qfalse );
+		vk_upload_image_data_chunked( image, regions, num_regions, buf, bpp, update );
 	} else {
-		record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_HOST_BIT, 0 );
+		if ( vk.staging_buffer.size - vk.staging_buffer.offset < (VkDeviceSize)buffer_size ) {
+			// try to flush staging buffer and reset offset
+			vk_flush_staging_buffer( qfalse );
+		}
+
+		for ( n = 0; n < num_regions; n++ ) {
+			regions[n].bufferOffset += vk.staging_buffer.offset;
+		}
+
+		Com_Memcpy( vk.staging_buffer.ptr + vk.staging_buffer.offset, buf, buffer_size );
+
+		if ( vk.staging_buffer.offset == 0 ) {
+			VkCommandBufferBeginInfo begin_info;
+			begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+			begin_info.pNext = NULL;
+			begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+			begin_info.pInheritanceInfo = NULL;
+			VK_CHECK( qvkBeginCommandBuffer( vk.staging_command_buffer, &begin_info ) );
+		}
+
+		//ri.Printf( PRINT_WARNING, "batch @%6i + %i %s \n", (int)vk_world.staging_buffer_offset, (int)buffer_size, image->imgName );
+		vk.staging_buffer.offset += buffer_size;
+
+		command_buffer = vk.staging_command_buffer;
+
+		if ( update ) {
+			record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
+		} else {
+			record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_HOST_BIT, 0 );
+		}
+
+		qvkCmdCopyBufferToImage( command_buffer, vk.staging_buffer.handle, image->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, num_regions, regions );
+
+		// final transition after upload comleted
+		record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
 	}
-
-	qvkCmdCopyBufferToImage( command_buffer, vk.staging_buffer.handle, image->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, num_regions, regions );
-
-	// final transition after upload comleted
-	record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
 #else
-	if ( vk.staging_buffer.size < buffer_size ) {
-		vk_alloc_staging_buffer( buffer_size );
+	(void)n;
+	if ( vk.staging_buffer.size == 0 ||
+		( vk.staging_buffer.size < (VkDeviceSize)buffer_size && vk.staging_buffer.size < desiredStaging ) ) {
+		vk_alloc_staging_buffer( desiredStaging );
 	}
 
-	Com_Memcpy( vk.staging_buffer.ptr, buf, buffer_size );
-
-	command_buffer = begin_command_buffer();
-	// record_buffer_memory_barrier( command_buffer, vk_world.staging_buffer, VK_WHOLE_SIZE, 0, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT );
-	if ( update ) {
-		record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
+	if ( vk.staging_buffer.size < (VkDeviceSize)buffer_size ) {
+		vk_upload_image_data_chunked( image, regions, num_regions, buf, bpp, update );
 	} else {
-		record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_HOST_BIT, 0 );
+		Com_Memcpy( vk.staging_buffer.ptr, buf, buffer_size );
+
+		command_buffer = begin_command_buffer();
+		// record_buffer_memory_barrier( command_buffer, vk_world.staging_buffer, VK_WHOLE_SIZE, 0, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT );
+		if ( update ) {
+			record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 0 );
+		} else {
+			record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_HOST_BIT, 0 );
+		}
+		qvkCmdCopyBufferToImage( command_buffer, vk.staging_buffer.handle, image->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, num_regions, regions );
+		record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
+		end_command_buffer( command_buffer, __func__ );
 	}
-	qvkCmdCopyBufferToImage( command_buffer, vk.staging_buffer.handle, image->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, num_regions, regions );
-	record_image_layout_transition( command_buffer, image->handle, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 0 );
-	end_command_buffer( command_buffer, __func__ );
 #endif
 
 	if ( buf != pixels ) {
@@ -13451,6 +14077,9 @@ void vk_begin_frame( void )
 
 static void vk_resize_geometry_buffer( void )
 {
+	const VkDeviceSize oldSize = vk.geometry_buffer_size;
+	const VkDeviceSize requestedSize = vk.geometry_buffer_size_new;
+	VkResult res = VK_SUCCESS;
 	int i;
 
 	vk_end_render_pass();
@@ -13471,7 +14100,14 @@ static void vk_resize_geometry_buffer( void )
 
 	vk_release_geometry_buffers();
 
-	vk_create_geometry_buffers( vk.geometry_buffer_size_new );
+	if ( !vk_try_create_geometry_buffers( requestedSize, &res ) ) {
+		ri.Printf( PRINT_WARNING,
+			"Vulkan: geometry buffer resize to %llu KiB failed (%s); keeping %llu KiB\n",
+			(unsigned long long)( ( requestedSize + 1023 ) / 1024 ),
+			vk_result_string( res ),
+			(unsigned long long)( ( oldSize + 1023 ) / 1024 ) );
+		vk_create_geometry_buffers( oldSize );
+	}
 	vk.geometry_buffer_size_new = 0;
 
 	for ( i = 0; i < NUM_COMMAND_BUFFERS; i++ )
@@ -13897,12 +14533,21 @@ static qboolean vk_create_cubemap_capture( uint32_t faceSize )
 	}
 	vk.cubemap_capture.invalidate_readback =
 		( memoryFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT ) ? qfalse : qtrue;
-	vk_allocate_memory( &vk.cubemap_capture.readback_allocation, memoryRequirements.size,
-		memoryType, VK_MEMORY_CATEGORY_READBACK, "cubemap readback buffer memory", NULL );
-	VK_CHECK( qvkBindBufferMemory( vk.device, vk.cubemap_capture.readback_buffer,
-		vk.cubemap_capture.readback_allocation.memory, 0 ) );
-	VK_CHECK( qvkMapMemory( vk.device, vk.cubemap_capture.readback_allocation.memory,
-		0, VK_WHOLE_SIZE, 0, (void **)&vk.cubemap_capture.readback_ptr ) );
+	if ( vk_try_allocate_memory( &vk.cubemap_capture.readback_allocation, memoryRequirements.size,
+		memoryType, VK_MEMORY_CATEGORY_READBACK, "cubemap readback buffer memory", NULL ) != VK_SUCCESS ) {
+		ri.Printf( PRINT_WARNING, "WARNING: cubemap capture readback memory allocation failed (%llu KiB).\n",
+			(unsigned long long)( ( memoryRequirements.size + 1023 ) / 1024 ) );
+		vk_release_cubemap_capture();
+		return qfalse;
+	}
+	if ( qvkBindBufferMemory( vk.device, vk.cubemap_capture.readback_buffer,
+		vk.cubemap_capture.readback_allocation.memory, 0 ) != VK_SUCCESS ||
+		qvkMapMemory( vk.device, vk.cubemap_capture.readback_allocation.memory,
+		0, VK_WHOLE_SIZE, 0, (void **)&vk.cubemap_capture.readback_ptr ) != VK_SUCCESS ) {
+		ri.Printf( PRINT_WARNING, "WARNING: cubemap capture readback buffer map failed.\n" );
+		vk_release_cubemap_capture();
+		return qfalse;
+	}
 	SET_OBJECT_NAME( vk.cubemap_capture.readback_buffer, "cubemap readback buffer",
 		VK_DEBUG_REPORT_OBJECT_TYPE_BUFFER_EXT );
 
@@ -13921,15 +14566,29 @@ static qboolean vk_create_cubemap_capture( uint32_t faceSize )
 		imageDesc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 		imageDesc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 		imageDesc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		VK_CHECK( qvkCreateImage( vk.device, &imageDesc, NULL,
-			&vk.cubemap_capture.image ) );
+		if ( qvkCreateImage( vk.device, &imageDesc, NULL, &vk.cubemap_capture.image ) != VK_SUCCESS ) {
+			ri.Printf( PRINT_WARNING, "WARNING: cubemap capture image creation failed.\n" );
+			vk_release_cubemap_capture();
+			return qfalse;
+		}
 		qvkGetImageMemoryRequirements( vk.device, vk.cubemap_capture.image, &memoryRequirements );
-		memoryType = find_memory_type( memoryRequirements.memoryTypeBits,
-			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT );
-		vk_allocate_memory( &vk.cubemap_capture.image_allocation, memoryRequirements.size,
-			memoryType, VK_MEMORY_CATEGORY_ATTACHMENTS, "cubemap capture image memory", NULL );
-		VK_CHECK( qvkBindImageMemory( vk.device, vk.cubemap_capture.image,
-			vk.cubemap_capture.image_allocation.memory, 0 ) );
+		if ( !vk_try_allocate_memory_with_properties( &vk.cubemap_capture.image_allocation, memoryRequirements.size,
+			memoryRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+			VK_MEMORY_CATEGORY_ATTACHMENTS, "cubemap capture image memory", NULL, NULL ) &&
+			!vk_try_allocate_memory_with_properties( &vk.cubemap_capture.image_allocation, memoryRequirements.size,
+			memoryRequirements.memoryTypeBits, 0,
+			VK_MEMORY_CATEGORY_ATTACHMENTS, "cubemap capture image memory", NULL, NULL ) ) {
+			ri.Printf( PRINT_WARNING, "WARNING: cubemap capture image memory allocation failed (%llu KiB).\n",
+				(unsigned long long)( ( memoryRequirements.size + 1023 ) / 1024 ) );
+			vk_release_cubemap_capture();
+			return qfalse;
+		}
+		if ( qvkBindImageMemory( vk.device, vk.cubemap_capture.image,
+			vk.cubemap_capture.image_allocation.memory, 0 ) != VK_SUCCESS ) {
+			ri.Printf( PRINT_WARNING, "WARNING: cubemap capture image bind failed.\n" );
+			vk_release_cubemap_capture();
+			return qfalse;
+		}
 
 		Com_Memset( &viewDesc, 0, sizeof( viewDesc ) );
 		viewDesc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;

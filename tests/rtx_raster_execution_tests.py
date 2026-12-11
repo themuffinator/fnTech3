@@ -359,6 +359,17 @@ int main(void) {
 #include <string.h>
 typedef uint64_t VkDeviceSize;
 typedef unsigned char byte;
+typedef int qboolean;
+typedef int VkResult;
+typedef unsigned VkMemoryPropertyFlags;
+typedef int vk_memory_category_t;
+enum { qfalse = 0, qtrue = 1 };
+enum { VK_SUCCESS = 0, VK_ERROR_OUT_OF_HOST_MEMORY = -1, VK_ERROR_OUT_OF_DEVICE_MEMORY = -2,
+       VK_ERROR_MEMORY_MAP_FAILED = -5, VK_NULL_HANDLE = 0 };
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define VERTEX_BUFFER_MIN_SIZE (1 * 1024 * 1024)
+#define PRINT_WARNING 1
+#define ERR_FATAL 0
 typedef struct { VkDeviceSize size; uint32_t memoryTypeBits; } VkMemoryRequirements;
 typedef struct {
     int sType; const void *pNext; unsigned flags, sharingMode, queueFamilyIndexCount;
@@ -367,9 +378,10 @@ typedef struct {
 typedef struct {
     int sType; const void *pNext; VkDeviceSize allocationSize; uint32_t memoryTypeIndex;
 } VkMemoryAllocateInfo;
-typedef struct { int memory; } allocation_t;
+typedef struct { int memory; } vk_memory_allocation_t;
 typedef struct {
-    int vertex_buffer; byte *vertex_buffer_ptr; VkDeviceSize vertex_buffer_offset;
+    int vertex_buffer; vk_memory_allocation_t vertex_buffer_allocation;
+    byte *vertex_buffer_ptr; VkDeviceSize vertex_buffer_offset;
 } command_t;
 enum { NUM_COMMAND_BUFFERS = 2, VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
        VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, VK_SHARING_MODE_EXCLUSIVE,
@@ -382,8 +394,13 @@ enum { NUM_COMMAND_BUFFERS = 2, VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
 #define Com_Memset memset
 #define Com_Memcpy memcpy
 #define SET_OBJECT_NAME(...) ((void)0)
+static const char *va(const char *fmt, ...) { return fmt; }
+static void ri_printf(int level, const char *fmt, ...) { (void)level; (void)fmt; }
+static void ri_error(int code, const char *fmt, ...) { (void)code; (void)fmt; assert(0); }
+static struct { void (*Printf)(int, const char *, ...); void (*Error)(int, const char *, ...); } ri = { ri_printf, ri_error };
+static const char *vk_result_string(VkResult r) { (void)r; return "ERR"; }
 static struct {
-    int device, geometry_buffer_memory; allocation_t geometry_buffer_allocation;
+    int device, geometry_buffer_memory; vk_memory_allocation_t geometry_buffer_allocation;
     command_t tess[NUM_COMMAND_BUFFERS], *cmd;
     VkDeviceSize geometry_buffer_size, geometry_buffer_size_new;
     struct { int marker; } stats;
@@ -397,33 +414,36 @@ static int qvkCreateBuffer(int device, const VkBufferCreateInfo *desc, const voi
     assert(desc->size == requestedSize);
     *buffer = ++created; return 0;
 }
+static void qvkDestroyBuffer(int device, int buffer, const void *allocator) {
+    (void)device; (void)buffer; (void)allocator;
+}
 static void qvkGetBufferMemoryRequirements(int device, int buffer, VkMemoryRequirements *req) {
     (void)device; assert(buffer > 0 && buffer <= NUM_COMMAND_BUFFERS);
     /* A legal driver can require a larger allocation than the buffer range. */
     req->size = 256; req->memoryTypeBits = 7;
 }
-static uint32_t find_memory_type(uint32_t bits, uint32_t flags) {
-    assert(bits == 7 && flags == 3); return 2;
-}
-static int qvkAllocateMemory(int device, const VkMemoryAllocateInfo *desc, const void *allocator, int *memory) {
-    (void)device; (void)allocator; assert(desc->memoryTypeIndex == 2);
-    allocationSize = desc->allocationSize; *memory = 9; return 0;
-}
-static void vk_allocate_memory(allocation_t *allocation, VkDeviceSize size, uint32_t type,
-    int category, const char *name, const void *flags) {
-    (void)name; (void)flags; assert(type == 2 && category == VK_MEMORY_CATEGORY_GEOMETRY);
+static qboolean vk_try_allocate_memory_with_properties(vk_memory_allocation_t *allocation, VkDeviceSize size,
+    uint32_t memory_type_bits, VkMemoryPropertyFlags properties, vk_memory_category_t category,
+    const char *name, const void *pNext, VkResult *out_result) {
+    (void)name; (void)pNext;
+    assert(memory_type_bits == 7 && properties == 3 && category == VK_MEMORY_CATEGORY_GEOMETRY);
     allocationSize = size; allocation->memory = 9;
+    if (out_result) *out_result = VK_SUCCESS;
+    return qtrue;
+}
+static void vk_free_memory_allocation(vk_memory_allocation_t *allocation) {
+    allocation->memory = 0;
 }
 static int qvkMapMemory(int device, int memory, VkDeviceSize offset, VkDeviceSize size, int flags, void **data) {
     (void)device; (void)flags; assert(memory == 9 && offset == 0);
     mappedSize = size; *data = mapped; return 0;
 }
+static void qvkUnmapMemory(int device, int memory) { (void)device; (void)memory; }
 static int qvkBindBufferMemory(int device, int buffer, int memory, VkDeviceSize offset) {
     (void)device; assert(memory == 9 && buffer == bound + 1);
     assert(offset == (VkDeviceSize)bound * 256); ++bound; return 0;
 }
 static void vk_reset_transient_stats(void) {}
-static void vk_lifetime_mark_create(int resource, const char *name) { (void)resource; (void)name; }
 static uint32_t log2pad(uint32_t size, int step) {
     uint32_t result = 1; (void)step; while (result < size) result *= 2; return result;
 }
@@ -457,6 +477,9 @@ int main(void) {
             with self.subTest(renderer=renderer):
                 source = (ROOT / "code" / renderer / "vk.c").read_text(encoding="utf-8")
                 self.run_fixture(harness + '\n'.join(function(source, signature) for signature in (
+                    "static qboolean vk_is_oom_result( VkResult res )",
+                    "static void vk_release_geometry_buffers( void )",
+                    "static qboolean vk_try_create_geometry_buffers( VkDeviceSize size, VkResult *outResult )",
                     "static void vk_create_geometry_buffers( VkDeviceSize size )",
                     "uint32_t vk_tess_index(")) + checks)
 

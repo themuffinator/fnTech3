@@ -2511,6 +2511,13 @@ static void Com_InitHunkMemory( void ) {
 	Cvar_CheckRange( cv, XSTRING( MIN_COMHUNKMEGS ), NULL, CV_INTEGER );
 	Cvar_SetDescription( cv, "The size of the hunk memory segment." );
 
+#if !defined(DEDICATED) && !defined(_WIN64) && !defined(__LP64__) && !(defined(UINTPTR_MAX) && UINTPTR_MAX > 0xffffffffu)
+	if ( cv->integer > 512 ) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: com_hunkMegs %i reserves a large share of 32-bit virtual address space and may leave too little room for GPU drivers or renderer buffers; 256-512 is recommended.\n",
+			cv->integer );
+	}
+#endif
+
 	s_hunkTotal = cv->integer * 1024 * 1024;
 
 	s_hunkData = calloc( s_hunkTotal + 63, 1 );
