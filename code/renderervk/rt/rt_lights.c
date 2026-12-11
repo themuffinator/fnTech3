@@ -63,7 +63,8 @@ Included by vk.c.
 ===========================================================================
 */
 
-#define RT_LIGHT_POINT_SCALE		7500.0f		// q3map pointScale
+#define RT_LIGHT_POINT_SCALE		7500.0f		// q3map & F.A.K.K.2 pointScale
+#define RT_LIGHT_ALICE_POINT_SCALE	30000.0f	// Alice pointScale (alice.exe 0x005004a0, r_mapOverBrightBits 0)
 #define RT_LIGHT_LINEAR_SCALE		( 1.0f / 8000.0f )
 #define RT_LIGHT_AREA_SCALE			0.25f		// q3map areaScale
 #define RT_LIGHT_FORM_FACTOR_SCALE	3.0f		// q3map formFactorValueScale
@@ -480,7 +481,7 @@ static void RT_AddPointLight( const vec3_t origin, const vec3_t color, float pho
 	rtGpuLight_t *light;
 	float reach;
 
-	if ( !( photons > 0.0f ) || !RT_FloatValid( photons, RT_LIGHT_MAX_VALUE * RT_LIGHT_POINT_SCALE ) ||
+	if ( !( photons > 0.0f ) || !RT_FloatValid( photons, RT_LIGHT_MAX_VALUE * RT_LIGHT_ALICE_POINT_SCALE ) ||
 		!RT_Vec3Valid( origin, RT_LIGHT_MAX_COORD ) || !RT_Vec3Valid( color, RT_LIGHT_MAX_VALUE ) ||
 		!( fade > 0.0f ) || !RT_FloatValid( fade, RT_LIGHT_MAX_VALUE ) ||
 		( spotAxis && ( !RT_Vec3Valid( spotAxis, 1.01f ) || !RT_FloatValid( radiusByDist, RT_LIGHT_MAX_VALUE ) ) ) ) {
@@ -554,6 +555,8 @@ static void RT_WorldspawnLight( const rtLightEntity_t *ent )
 static void RT_AddEntityLights( void )
 {
 	const qboolean mohaa = ( ri.gameId == COM_GAME_MOHAA ) ? qtrue : qfalse;
+	const qboolean alice = ( ri.gameId == COM_GAME_ALICE ) ? qtrue : qfalse;
+	const float pointScale = alice ? RT_LIGHT_ALICE_POINT_SCALE : RT_LIGHT_POINT_SCALE;
 	rtLightEntity_t *entities;
 	uint32_t count, i;
 	qboolean complete = qtrue;
@@ -613,6 +616,8 @@ static void RT_AddEntityLights( void )
 			skip = RT_LIGHT_NO_MODELS;
 		} else if ( mohaa && ( ( ent->spawnflags & 2 ) || ent->noEntityLight ) ) {
 			skip = RT_LIGHT_NO_MODELS;
+		} else if ( alice && ( ent->spawnflags & 2 ) ) {
+			skip = RT_LIGHT_NO_MODELS;
 		} else {
 			skip = 0;
 		}
@@ -649,7 +654,7 @@ static void RT_AddEntityLights( void )
 					dist = 64.0f;
 				}
 				// every compiler: a spotlight is inverse square with the cosine
-				RT_AddPointLight( ent->origin, color, intensity * RT_LIGHT_POINT_SCALE, qfalse, qtrue, 1.0f, axis,
+				RT_AddPointLight( ent->origin, color, intensity * pointScale, qfalse, qtrue, 1.0f, axis,
 					( radius + 16.0f ) / dist, skip );
 				continue;
 			}
@@ -659,15 +664,15 @@ static void RT_AddEntityLights( void )
 				s_rtLights.untargetedLights++;
 				continue;
 			}
-		} else if ( mohaa && ent->hasAngles ) {
-			// 2015's compiler: a light with no target is a spotlight along
-			// its "angles", (radius + 16) / 64 wide a unit along, or
-			// tan( spot_angle ) where that is set
+		} else if ( ( mohaa || alice ) && ent->hasAngles ) {
+			// 2015's and Alice's compilers: a light with no target is a
+			// spotlight along its "angles", (radius + 16) / 64 wide a unit
+			// along, or tan( spot_angle ) where that is set (MOHAA)
 			vec3_t axis;
 			float radiusByDist;
 
 			AngleVectors( ent->angles, axis, NULL, NULL );
-			if ( ent->spotAngle > 0.0f && ent->spotAngle < 90.0f ) {
+			if ( mohaa && ent->spotAngle > 0.0f && ent->spotAngle < 90.0f ) {
 				radiusByDist = tanf( DEG2RAD( ent->spotAngle ) );
 			} else {
 				const float radius = ent->radius != 0.0f ? ent->radius : 64.0f;
@@ -676,11 +681,11 @@ static void RT_AddEntityLights( void )
 				}
 				radiusByDist = ( radius + 16.0f ) / 64.0f;
 			}
-			RT_AddPointLight( ent->origin, color, intensity * RT_LIGHT_POINT_SCALE, qfalse, qtrue, 1.0f, axis,
+			RT_AddPointLight( ent->origin, color, intensity * pointScale, qfalse, qtrue, 1.0f, axis,
 				radiusByDist, skip );
 			continue;
 		}
-		RT_AddPointLight( ent->origin, color, intensity * RT_LIGHT_POINT_SCALE, linear, angle, fade, NULL, 0.0f, skip );
+		RT_AddPointLight( ent->origin, color, intensity * pointScale, linear, angle, fade, NULL, 0.0f, skip );
 	}
 	RT_HostFree( entities );
 }
@@ -2545,7 +2550,8 @@ static qboolean RT_BuildLights( void )
 	ri.Printf( PRINT_ALL, "Vulkan RT: %u lights (%u point, %u surface triangles, %s model), grid %dx%dx%d of %.0f units, "
 		"%u list entries, %.1f ms\n",
 		s_rtLights.numLights, s_rtLights.pointLights, s_rtLights.triangleLights,
-		s_rtLights.wolf ? "Wolfenstein" : s_rtLights.q3map2 ? "q3map2" : ri.gameId == COM_GAME_MOHAA ? "2015" : "q3map",
+		s_rtLights.wolf ? "Wolfenstein" : s_rtLights.q3map2 ? "q3map2" :
+			ri.gameId == COM_GAME_MOHAA ? "2015" : ri.gameId == COM_GAME_ALICE ? "Alice" : "q3map",
 		s_rtLights.dims[0], s_rtLights.dims[1], s_rtLights.dims[2], s_rtLights.cellSize, s_rtLights.numIndices,
 		vk_rt_elapsed_ms( start, vk_rt_now_microseconds() ) );
 	ri.Printf( PRINT_ALL, "Vulkan RT light grid: %u overflow cells, %llu omitted local entries, %.2f%% local importance; "

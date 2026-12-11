@@ -55,9 +55,12 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from windows_private_process import WindowsPrivateProcess
 
 GAMES = {'q3': 'baseq3', 'ql': 'baseq3', 'rtcw-sp': 'main', 'rtcw-mp': 'main', 'stvef-sp': 'baseEF',
-         'stvef-mp': 'baseEF'}
+         'stvef-mp': 'baseEF', 'alice': 'base', 'fakk2': 'fakk'}
 # Record sizes of the Q3/RTCW lumps; QL's BSP 47 adds an 18th lump of 128-byte advertisements.
 RECORDS = [1, 72, 16, 36, 48, 4, 4, 40, 12, 8, 44, 4, 72, 104, 128 * 128 * 3, 8, 1]
+# FAKK 42 (Alice) and FAKK 12 (F.A.K.K.2) lump record sizes (code/qcommon/bsp_fakk.h).
+FAKK_RECORDS = [76, 16, 128 * 128 * 3, 108, 44, 4, 4, 4, 48, 36, 8, 12, 72, 40, 1, 1, 8, 60, 4, 52]
+FAKK_PROFILES = {'alice', 'fakk2'}
 LOADED = 'BSP_FAULT_LOADED'
 ERROR = re.compile(r'^ERROR: .*$', re.M)
 # win_main.cpp's exception filter reports a caught hardware exception this way.
@@ -75,32 +78,42 @@ def map_from_paks(installation, game, name):
     raise SystemExit(f'{member} not found in {installation / game}')
 
 
+def bsp_layout(profile):
+    if profile in FAKK_PROFILES:
+        records = list(FAKK_RECORDS)
+        if profile == 'fakk2':
+            records[17] = 56
+        return dict(ident=b'FAKK', table_offset=12, count=20, nodes=9, entities=14, records=records)
+    return dict(ident=b'IBSP', table_offset=8, count=18 if profile == 'ql' else 17,
+                nodes=3, entities=0, records=RECORDS + [128])
+
+
 def lumps(data, profile):
+    spec = bsp_layout(profile)
     ident, version = struct.unpack_from('<4si', data, 0)
-    if ident != b'IBSP':
-        raise SystemExit('not an IBSP map')
-    count = 18 if profile == 'ql' else 17
-    return version, [struct.unpack_from('<ii', data, 8 + 8 * i) for i in range(count)]
+    if ident != spec['ident']:
+        raise SystemExit(f"not a {spec['ident'].decode()} map")
+    return version, [struct.unpack_from('<ii', data, spec['table_offset'] + 8 * i) for i in range(spec['count'])]
 
 
-def with_lump(data, index, offset, length):
+def with_lump(data, index, offset, length, table_offset=8):
     out = bytearray(data)
-    struct.pack_into('<ii', out, 8 + 8 * index, offset, length)
+    struct.pack_into('<ii', out, table_offset + 8 * index, offset, length)
     return bytes(out)
 
 
-def with_children(data, table, changes):
+def with_children(data, table, changes, node_lump=3, node_record=36):
     """The map with the children of some nodes replaced: {node: (front, back)}."""
     out = bytearray(data)
     for node, children in changes.items():
-        struct.pack_into('<2i', out, table[3][0] + RECORDS[3] * node + 4, *children)
+        struct.pack_into('<2i', out, table[node_lump][0] + node_record * node + 4, *children)
     return bytes(out)
 
 
-def deepest_path(data, table):
+def deepest_path(data, table, node_lump=3, node_record=36):
     """Each node's children, and the nodes down the longest path from node 0."""
-    offset, length = table[3]
-    children = [struct.unpack_from('<2i', data, offset + RECORDS[3] * node + 4) for node in range(length // RECORDS[3])]
+    offset, length = table[node_lump]
+    children = [struct.unpack_from('<2i', data, offset + node_record * node + 4) for node in range(length // node_record)]
     height, stack = {}, [(0, False)]
     while stack:
         node, below = stack.pop()
@@ -117,15 +130,19 @@ def deepest_path(data, table):
 
 
 def variants(data, profile, fuzz, seed):
+    spec = bsp_layout(profile)
     version, table = lumps(data, profile)
-    records = RECORDS + [128]
+    records = spec['records']
+    t_off = spec['table_offset']
+    node_lump = spec['nodes']
+    entity_lump = spec['entities']
     out = {}
     for index, (offset, length) in enumerate(table):
-        out[f'lump{index}-offset-past-end'] = with_lump(data, index, len(data) + 16, length)
-        out[f'lump{index}-offset-negative'] = with_lump(data, index, -4, length)
+        out[f'lump{index}-offset-past-end'] = with_lump(data, index, len(data) + 16, length, t_off)
+        out[f'lump{index}-offset-negative'] = with_lump(data, index, -4, length, t_off)
         if records[index] > 1 and length > 0:
-            out[f'lump{index}-length-odd'] = with_lump(data, index, offset, length + 1)
-        out[f'lump{index}-length-huge'] = with_lump(data, index, offset, 0x7fffffff)
+            out[f'lump{index}-length-odd'] = with_lump(data, index, offset, length + 1, t_off)
+        out[f'lump{index}-length-huge'] = with_lump(data, index, offset, 0x7fffffff, t_off)
     out['header-version'] = data[:4] + struct.pack('<i', version - 1) + data[8:]
     out['header-ident'] = b'XBSP' + data[4:]
     out['truncated-half'] = data[:len(data) // 2]
@@ -133,15 +150,17 @@ def variants(data, profile, fuzz, seed):
     out['truncated-last-lump'] = data[:last_offset + max(1, last_length // 2)]
     # Node trees whose every index stays inside its table: no descent of a
     # cycle ends, and a share at every node doubles a walk of the whole tree.
-    children, path = deepest_path(data, table)
+    children, path = deepest_path(data, table, node_lump, records[node_lump])
     last = len(children) - 1
-    out['tree-cycle'] = with_children(data, table, {last: (0, children[last][1])})
-    out['tree-self'] = with_children(data, table, {last: (last, children[last][1])})
-    out['tree-shared-path'] = with_children(data, table, {node: (below, below) for node, below in zip(path, path[1:])})
+    out['tree-cycle'] = with_children(data, table, {last: (0, children[last][1])}, node_lump, records[node_lump])
+    out['tree-self'] = with_children(data, table, {last: (last, children[last][1])}, node_lump, records[node_lump])
+    out['tree-shared-path'] = with_children(data, table, {node: (below, below) for node, below in zip(path, path[1:])},
+                                            node_lump, records[node_lump])
     # Each fuzz variant damages one lump, in turn, so lumps the collision loader
     # checks first cannot hide the ones only the renderer reads.
     rng = random.Random(seed)
-    spans = [(index, offset, length) for index, (offset, length) in enumerate(table) if index != 0 and length > 0]
+    spans = [(index, offset, length) for index, (offset, length) in enumerate(table)
+             if index != entity_lump and length > 0]
     for n in range(fuzz):
         buffer = bytearray(data)
         index, offset, length = spans[n % len(spans)]
@@ -166,14 +185,15 @@ def play(client, installation, profile, name, payload, output):
     bsp = game / 'maps' / 'bspfault.bsp'
     bsp.write_bytes(payload)
     load = 'map bspfault ffa' if profile == 'ql' else 'map bspfault'
+    wait = 'wait 2500' if profile in FAKK_PROFILES else 'wait 120'
     (game / 'probe.cfg').write_text('set sv_pure 0\nset bot_enable 0\nset cl_allowDownload 0\nset com_introplayed 1\n'
-                                    f'{load}\nwait 120\necho {LOADED}\nquit\n', encoding='utf-8')
+                                    f'{load}\n{wait}\necho {LOADED}\nquit\n', encoding='utf-8')
     command = [str(client)]
     for key, value in dict(com_gameProfile=profile, fs_basepath=str(installation), fs_homepath=str(home), fs_game='',
                            r_fullscreen='0', r_mode='3', in_mouse='0', in_joystick='0', in_nograb='1',
                            s_initsound='0', com_steamIntegration='0', fs_skipWorkshop='1', cl_webuiEnable='0',
-                           cl_renderer='glx', logfile='2', net_port='0', sv_errorExit='0', sv_master1='',
-                           sv_master2='', sv_master3='').items():
+                           cl_renderer='glx', logfile='2', net_ip='127.0.0.1', net_port='0', net_enabled='1',
+                           sv_errorExit='0', sv_master1='', sv_master2='', sv_master3='').items():
         command += ['+set', key, value]
     command += ['+exec', 'probe.cfg']
     log = game / 'qconsole.log'

@@ -194,7 +194,7 @@ class AliceSnapshotSourceTests(unittest.TestCase):
         # One branch, after the entity check and before the common frame is built.
         self.assertEqual(build.count('Com_GameIsRitual()'), 1)
         ordered(self, build, ['if ( !client->gentity ) {', ALICE_BRANCH,
-                              'SV_BuildCommonSnapshot();', 'SV_AddEntitiesVisibleFromPoint( org, frame, entityNumbers, false );'])
+                              'SV_BuildCommonSnapshot();', 'SV_AddEntitiesVisibleFromPoint( org, frame, entityNumbers, false, cl );'])
         rest = build.replace(ALICE_BRANCH, '')
         self.assertNotIn('lice', rest)
         for signature in ('static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin',

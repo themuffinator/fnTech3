@@ -42,8 +42,11 @@ qboolean RA_TikiIsSkeletal( const void *model );
  * becomes the first, with frame 0, and a frame its animation does not have
  * becomes 0 (0x004a6421). The entity is corrected in place, as retail
  * corrects its own copy, and each correction is reported to `print` at
- * PRINT_DEVELOPER in retail's words; `name` is the model's name. */
-void RA_TikiCheckAnimation( const void *model, aliceRenderEntity_t *entity, const char *name,
+ * PRINT_DEVELOPER in retail's words; `name` is the model's name. Returns
+ * qfalse and reports "couldn't get anim" when a required animation's file is
+ * missing (0x004a63f1, 0x004a6499, 0x004a1fbf), so the caller stops drawing
+ * the entity, as retail does. */
+qboolean RA_TikiCheckAnimation( const void *model, aliceRenderEntity_t *entity, const char *name,
 	void ( QDECL *print )( printParm_t level, const char *fmt, ... ) );
 
 /* Pose an entity's skeleton for this frame. The result lives until the next

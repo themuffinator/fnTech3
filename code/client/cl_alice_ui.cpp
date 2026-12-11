@@ -5782,6 +5782,19 @@ qboolean CL_AliceUIMenuUp( void ) {
 	return CL_AliceUIMenuIsUp() ? qtrue : qfalse;
 }
 
+/* UI_UpdateMenus (0x0040ad60) -> MenuManager::UpdateAllMenus (0x004c36f0) ->
+ * Menu::Update (0x004c5070): refresh every loaded menu's widgets in order,
+ * UpdateUIElement (+0x3c) then UpdateData (+0x38). */
+void CL_AliceUIUpdateMenus( void ) {
+	if ( !uiInitialized ) return;
+	for ( Menu &menu : menus ) {
+		for ( int i = 0; i < static_cast<int>( menu.widgets.size() ); ++i ) {
+			UpdateUIElement( menu, i );
+			UpdateData( menu, i );
+		}
+	}
+}
+
 /* The desktop's windows in their order (0x004bdac1..0x004bdb0a, later ones on
  * top): F.A.K.K.2's HUD menus, which show only with no menu up, under its
  * inventory, under the menus, under a pulldown's open list.

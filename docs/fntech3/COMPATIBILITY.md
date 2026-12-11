@@ -3665,6 +3665,25 @@ Both Outcast profiles are available in every build under the
 
 ## Alice gate matrix
 
+The [2026-12-11 compatibility round](2026-12-11-alice-compatibility-round.md)
+closes the remaining non-SafeDisc engine, renderer, UI and Vulkan path-tracing
+gaps: polygon `renderfx` view filtering and sky-portal fog skip (`REF_API_VERSION`
+36, `AddAlicePolyToScene`), missing TIKI animation guards, true additive screen
+fades (`<aliceAdditiveWhite>`, `GL_ONE` / `GL_ONE`), `s_loadas8bit` and the
+`updatemenus` server command, Vulkan RT Alice TIKI parity (`R_AliceTraceable`,
+`R_AliceTracePose`, Ritual `entityNumber` motion), Alice's 30,000 point-light
+scale / `spawnflags 2` / `angles` spotlights in `rt_lights.c`, and mapping
+unset Ritual `RF_SHADOW` (`0x800`) to `RF_NOSHADOW` so `noshadow` fixtures
+(such as `obj_chandelier.tik` in `funhouse`) no longer seal off lights inside
+them (`funhouse` pit brightness rose from `2.73` to `73.61` in `r_rt_lighting 0`).
+All 39 campaign transitions (36 unique maps plus all 3 hub returns) completed
+in one client session with persistent `.spv` state and reloaded 39/39 in fresh
+processes; damaged-input probes passed for demos (23/23), savegames (32/32)
+and FAKK 42 BSPs (100/100) with 0 crashes, faults or hangs; both OpenAL (EFX)
+and legacy SDL3 audio backends ran cleanly on `garden1` and `gvillage`
+(Source, Unit, Live subset). Retail `alice.exe` remains SafeDisc-blocked on
+this host, so no gate closes.
+
 The [2026-10-26 model frame-time record](2026-10-26-ritual-model-frame-time.md)
 builds each TIKI surface once a frame for every pass that draws it. With
 Alice held by its own `pause` -- `timescale 0` leaves its camera moving, and

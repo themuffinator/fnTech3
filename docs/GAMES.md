@@ -757,21 +757,28 @@ sounds are all different. fnTech3 has separate support for them.
 **What you need:** an installed Alice with `base/pak0.pk3`, `base/fgamex86.dll`
 and `base/cgamex86.dll`.
 
-**Status:** experimental, in the Windows download. The original game code runs. The opening logos
-lead to the menus, New Game plays the opening movie into the first level, and
-the garden draws Alice and her HUD in both renderers. Games save and
-load, and demos record and play back. Nothing has yet been swapped with the
-original game -- no saves, demos or online games -- and no picture has been
-compared with the original's. See the
+**Status:** experimental, in the Windows download. The original game code runs.
+The opening logos lead to the menus, New Game plays the opening movie into the
+first level, and the full 36-map campaign (including hub returns) transitions,
+saves and reloads cleanly across GLx, Vulkan and Vulkan path tracing. Demos
+record and play back, and both OpenAL and legacy audio backends run the game's
+sound and music. Nothing has yet been swapped with the original game -- no
+saves, demos or online games -- and no picture has been compared with the
+original's, because retail `alice.exe` is SafeDisc-protected and cannot run on
+modern Windows test hosts. See the
 [Alice details](fntech3/COMPATIBILITY.md#alice-gate-matrix).
 
 **Good to know:**
 
 - The menus are the game's own menu files, drawn by the engine, as in the
-  original.
-- fnTech3 brings a sound zone and map lights for each of the 36 maps. On a
-  widescreen display the gauges and cards keep their size at the edges of the
-  screen and the view widens ([Widescreen guide](ASPECT_CORRECTION.md)).
+  original. The Audio Options **Force 8bits** toggle (`s_loadas8bit`) is
+  preserved for menu compatibility while fnTech3 keeps full sample precision.
+- fnTech3 brings a sound zone and map lights for each of the 36 maps, and
+  Vulkan path tracing (`r_rt_mode 1`) reads Alice's map lights, spotlights and
+  `noshadow` light fixtures directly
+  ([2026-12-11 compatibility round](fntech3/2026-12-11-alice-compatibility-round.md)).
+  On a widescreen display the gauges and cards keep their size at the edges of
+  the screen and the view widens ([Widescreen guide](ASPECT_CORRECTION.md)).
 - Alice draws each map at its own brightness, as its engine did:
   `r_overBrightBits` and `r_mapOverBrightBits` start at `0` here, where the
   other games' brighter values would make its levels two to three times too

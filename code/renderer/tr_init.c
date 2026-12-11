@@ -4000,6 +4000,7 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.SetWolfETGlobalFog = RE_SetWolfETGlobalFog;
 	re.AddAdditiveLightToScene = RE_AddAdditiveLightToScene;
 	re.AddAliceLightToScene = RE_AddAliceLightToScene;
+	re.AddAlicePolyToScene = RE_AddAlicePolyToScene;
 	re.AddLinearLightToScene = RE_AddLinearLightToScene;
 	re.AddLiquidInteractionToScene = RE_AddLiquidInteractionToScene;
 	re.SetUnderwaterView = RE_SetUnderwaterView;

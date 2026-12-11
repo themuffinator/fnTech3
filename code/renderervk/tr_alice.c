@@ -354,8 +354,11 @@ void R_AddAliceTikiSurfaces( trRefEntity_t *ent, dlightShadowCasterContext_t *ca
 #endif
 
 	/* Retail corrects the animation and frame numbers before anything reads
-	 * them, culling included (alice.exe 0x004a63a0..0x004a64e3, 0x004a1f60). */
-	RA_TikiCheckAnimation( mod->aliceModel, &ent->e.alice, mod->name, ri.Printf );
+	 * them, culling included (alice.exe 0x004a63a0..0x004a64e3, 0x004a1f60).
+	 * A missing required animation file stops drawing the entity. */
+	if ( !RA_TikiCheckAnimation( mod->aliceModel, &ent->e.alice, mod->name, ri.Printf ) ) {
+		return;
+	}
 
 	personalModel = ( ent->e.renderfx & RF_THIRD_PERSON ) && !R_ViewPassIsPortal( &tr.viewParms );
 	personalShadowCaster = personalModel && !( ent->e.renderfx & ( RF_NOSHADOW | RF_DEPTHHACK ) );
@@ -594,6 +597,73 @@ const shader_t *R_AliceSurfaceShader( const trRefEntity_t *ent, const aliceSurfa
 		return R_AliceSkinShader( surface, ( state & 2 ) + ent->e.skinNum );
 	}
 	return R_AliceSkinShader( surface, ( state & 3 ) + ent->e.skinNum );
+}
+
+/*
+==================
+R_AliceTraceable
+
+Whether the path tracer carries a Ritual TIKI entity (RT_EntityClass): sky
+and portal-only entities never belong in the main world's TLAS, and an entity
+that layers a second shader over any drawn surface (crossfade second skin or
+customShaderPass) stays with raster, which draws both passes (as R_MOHAATraceable
+does for Medal of Honor).
+==================
+*/
+qboolean R_AliceTraceable( const trRefEntity_t *ent, const model_t *mod ) {
+	int i;
+
+	if ( !ent || !mod || mod->type != MOD_ALICE_TIKI || !mod->aliceModel ) {
+		return qfalse;
+	}
+	if ( ent->e.alice.renderfx & ( FNTECH3_ALICE_RF_SKYENTITY | FNTECH3_ALICE_RF_PORTALENTITY ) ) {
+		return qfalse;
+	}
+	for ( i = 0; i < mod->numAliceSurfaces; i++ ) {
+		const aliceSurface_t *surface = &mod->aliceSurfaces[i];
+		const int state = i < (int)ARRAY_LEN( ent->e.alice.surfaces ) ? ent->e.alice.surfaces[i] : 0;
+		if ( ( surface->flags & ALICE_SURFACE_NODRAW ) || ( state & 4 ) ||
+			!surface->numVerts || !surface->numIndexes ) {
+			continue;
+		}
+		if ( ent->e.customShader && ent->e.alice.customShaderPass ) {
+			return qfalse;
+		}
+		if ( !ent->e.customShader && !( ent->e.customSkin > 0 && ent->e.customSkin < tr.numSkins ) &&
+			( state & 0x40 ) && surface->numSkins > 1 ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+/*
+==================
+R_AliceTracePose
+
+Prepare a copy of an Alice TIKI entity's animation state and skeleton pose for
+the path tracer. An entity the main view drew already holds its pose; a
+frustum-culled entity (still able to cast shadows or appear in reflections) is
+validated and posed now without mutating the back-end entity.
+==================
+*/
+qboolean R_AliceTracePose( const trRefEntity_t *ent, const model_t *mod, aliceRenderEntity_t *outState ) {
+	if ( !ent || !mod || mod->type != MOD_ALICE_TIKI || !mod->aliceModel || !outState ) {
+		return qfalse;
+	}
+	*outState = ent->e.alice;
+	if ( !RA_TikiCheckAnimation( mod->aliceModel, outState, mod->name, NULL ) ) {
+		return qfalse;
+	}
+	if ( RA_TikiIsSkeletal( mod->aliceModel ) ) {
+		if ( !outState->bones ) {
+			outState->bones = RA_TikiPose( mod->aliceModel, outState );
+		}
+		if ( !outState->bones ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
 }
 
 qboolean R_AliceTikiTessellateTraceSurface( const trRefEntity_t *ent, const aliceSurface_t *surface,
@@ -877,6 +947,26 @@ qboolean R_AliceEntityInView( const trRefEntity_t *ent ) {
 	const qboolean skyPass = ( tr.viewParms.passFlags & VPF_ALICE_SKY_PORTAL ) ? qtrue : qfalse;
 	const qboolean portal = R_ViewPassIsPortal( &tr.viewParms ) && !skyPass;
 
+	if ( skyPass != ( ( fx & FNTECH3_ALICE_RF_SKYENTITY ) ? qtrue : qfalse ) ) {
+		return qfalse;
+	}
+	if ( portal ) {
+		return ( fx & ( FNTECH3_ALICE_RF_PORTALENTITY | FNTECH3_ALICE_RF_DUALENTITY ) ) ? qtrue : qfalse;
+	}
+	return ( fx & FNTECH3_ALICE_RF_PORTALENTITY ) ? qfalse : qtrue;
+}
+
+/* Retail's polygon filter (R_AddPolygonSurfaces 0x00491387..0x004913c2):
+ * third-person polygons skip non-portal views, sky polygons draw only in the
+ * sky portal pass, and portal/dual polygons follow the entity view rules. */
+qboolean R_AlicePolyInView( const srfPoly_t *poly ) {
+	const int fx = poly->aliceRenderfx;
+	const qboolean skyPass = ( tr.viewParms.passFlags & VPF_ALICE_SKY_PORTAL ) ? qtrue : qfalse;
+	const qboolean portal = R_ViewPassIsPortal( &tr.viewParms ) && !skyPass;
+
+	if ( ( fx & FNTECH3_ALICE_RF_THIRD_PERSON ) && !portal ) {
+		return qfalse;
+	}
 	if ( skyPass != ( ( fx & FNTECH3_ALICE_RF_SKYENTITY ) ? qtrue : qfalse ) ) {
 		return qfalse;
 	}

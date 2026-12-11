@@ -7287,6 +7287,11 @@ void CL_Init( void ) {
 		Cvar_Get( "s_milesdriver", "auto", CVAR_ARCHIVE );
 		Cvar_Get( "s_speaker_type", "0", CVAR_ARCHIVE );
 		Cvar_Get( "s_khz", "22", CVAR_ARCHIVE_ND | CVAR_LATCH );
+		/* Alice's Audio Options checkbox ("Force 8bits", ui/controls.urc)
+		 * links s_loadas8bit (alice.exe 0x0044c765, default "1", ARCHIVE |
+		 * SOUND_LATCH); fnTech3's audio pipelines mix full-precision samples. */
+		Cvar_SetDescription( Cvar_Get( "s_loadas8bit", "1", CVAR_ARCHIVE_ND | CVAR_LATCH ),
+			"Retail Alice's 8-bit sample option, shown in Audio Options. fnTech3's audio backends keep full sample precision and do not downsample." );
 		/* Their input registers the joystick threshold the controls menu
 		 * shows (fakk2.exe 0x0045768a, alice.exe 0x0046adba); this engine's
 		 * reads it only where its input has joystick support. */

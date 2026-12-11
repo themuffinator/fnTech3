@@ -349,8 +349,11 @@ void R_AddAliceTikiSurfaces( trRefEntity_t *ent, dlightShadowCasterContext_t *ca
 #endif
 
 	/* Retail corrects the animation and frame numbers before anything reads
-	 * them, culling included (alice.exe 0x004a63a0..0x004a64e3, 0x004a1f60). */
-	RA_TikiCheckAnimation( mod->aliceModel, &ent->e.alice, mod->name, ri.Printf );
+	 * them, culling included (alice.exe 0x004a63a0..0x004a64e3, 0x004a1f60).
+	 * A missing required animation file stops drawing the entity. */
+	if ( !RA_TikiCheckAnimation( mod->aliceModel, &ent->e.alice, mod->name, ri.Printf ) ) {
+		return;
+	}
 
 	personalModel = ( ent->e.renderfx & RF_THIRD_PERSON ) && !R_ViewPassIsPortal( &tr.viewParms );
 	personalShadowCaster = personalModel && !( ent->e.renderfx & ( RF_NOSHADOW | RF_DEPTHHACK ) );
@@ -810,6 +813,26 @@ qboolean R_AliceEntityInView( const trRefEntity_t *ent ) {
 	const qboolean skyPass = ( tr.viewParms.passFlags & VPF_ALICE_SKY_PORTAL ) ? qtrue : qfalse;
 	const qboolean portal = R_ViewPassIsPortal( &tr.viewParms ) && !skyPass;
 
+	if ( skyPass != ( ( fx & FNTECH3_ALICE_RF_SKYENTITY ) ? qtrue : qfalse ) ) {
+		return qfalse;
+	}
+	if ( portal ) {
+		return ( fx & ( FNTECH3_ALICE_RF_PORTALENTITY | FNTECH3_ALICE_RF_DUALENTITY ) ) ? qtrue : qfalse;
+	}
+	return ( fx & FNTECH3_ALICE_RF_PORTALENTITY ) ? qfalse : qtrue;
+}
+
+/* Retail's polygon filter (R_AddPolygonSurfaces 0x00491387..0x004913c2):
+ * third-person polygons skip non-portal views, sky polygons draw only in the
+ * sky portal pass, and portal/dual polygons follow the entity view rules. */
+qboolean R_AlicePolyInView( const srfPoly_t *poly ) {
+	const int fx = poly->aliceRenderfx;
+	const qboolean skyPass = ( tr.viewParms.passFlags & VPF_ALICE_SKY_PORTAL ) ? qtrue : qfalse;
+	const qboolean portal = R_ViewPassIsPortal( &tr.viewParms ) && !skyPass;
+
+	if ( ( fx & FNTECH3_ALICE_RF_THIRD_PERSON ) && !portal ) {
+		return qfalse;
+	}
 	if ( skyPass != ( ( fx & FNTECH3_ALICE_RF_SKYENTITY ) ? qtrue : qfalse ) ) {
 		return qfalse;
 	}

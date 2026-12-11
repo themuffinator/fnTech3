@@ -455,7 +455,8 @@ static void CheckVertexCorrections() {
 	CHECK( e.frame == 0 );
 
 	/* An animation whose file the image names but the installation lacks is
-	 * left alone; retail stops drawing there instead of checking. */
+	 * left alone, reported in retail's words, and returns qfalse so the
+	 * renderer stops drawing (alice.exe 0x004a63f1). */
 	Model missing{};
 	missing.scale = 1.0f;
 	missing.animations.push_back( Anim( three.get() ) );
@@ -463,8 +464,10 @@ static void CheckVertexCorrections() {
 	e = Entity();
 	e.anim = 1; e.frame = 9; e.oldanim = 7; e.oldframe = 9;
 	reports.clear();
-	RA_TikiCheckAnimation( &missing, &e, name, Capture );
-	CHECK( e.anim == 1 && e.frame == 9 && e.oldanim == 7 && reports.empty() );
+	CHECK( !RA_TikiCheckAnimation( &missing, &e, name, Capture ) );
+	CHECK( e.anim == 1 && e.frame == 9 && e.oldanim == 7 && reports.size() == 1 );
+	CHECK( reports[0].first == PRINT_DEVELOPER );
+	CHECK( reports[0].second == "R_AddTikiSurfaces: couldn't get anim 1 in 'models/test/mesh.tik'\n" );
 
 	/* What the renderer reads for an entity nobody corrected is frame 0 as
 	 * well: its level-of-detail sphere, its lighting point and its vertices. */
@@ -651,11 +654,82 @@ static void CheckTessellationKey() {
 	RA_TikiBeginFrame();
 }
 
+static void CheckMissingAnimationFiles() {
+	/* Vertex-animated model whose animation entry has no file (frames < 0):
+	 * retail prints "R_AddTikiSurfaces: couldn't get anim" at PRINT_DEVELOPER
+	 * and aborts drawing (alice.exe 0x004a63f1, 0x004a6499). */
+	const auto valid = Tan( 3, 10.0f );
+	Model vm{};
+	vm.scale = 1.0f;
+	vm.animations.push_back( Anim( valid.get() ) );
+	vm.animations.push_back( Anim( nullptr ) );
+
+	aliceRenderEntity_t e = Entity();
+	e.anim = 1;
+	e.oldanim = 0;
+	reports.clear();
+	CHECK( !RA_TikiCheckAnimation( &vm, &e, "models/test/missing.tik", Capture ) );
+	CHECK( reports.size() == 1 && reports[0].first == PRINT_DEVELOPER );
+	CHECK( reports[0].second == "R_AddTikiSurfaces: couldn't get anim 1 in 'models/test/missing.tik'\n" );
+
+	e = Entity();
+	e.anim = 0;
+	e.oldanim = 1;
+	reports.clear();
+	CHECK( !RA_TikiCheckAnimation( &vm, &e, "models/test/missing.tik", Capture ) );
+	CHECK( reports.size() == 1 && reports[0].first == PRINT_DEVELOPER );
+	CHECK( reports[0].second == "R_AddTikiSurfaces: couldn't get anim 1 in 'models/test/missing.tik'\n" );
+
+	e = Entity();
+	e.anim = 0;
+	e.oldanim = 0;
+	reports.clear();
+	CHECK( RA_TikiCheckAnimation( &vm, &e, "models/test/missing.tik", Capture ) );
+	CHECK( reports.empty() );
+
+	/* Skeletal model whose legs or torso animation has no file: retail prints
+	 * "R_AddSkelSurfaces: couldn't get anim" at PRINT_DEVELOPER and aborts
+	 * drawing (alice.exe 0x004a1fbf). */
+	const auto skeleton = LoadSkeleton( Skeleton() );
+	const auto walk = LoadSkeletalAnim( SkeletalAnim( 2 ) );
+	Model sm{};
+	sm.skeleton = skeleton.get();
+	sm.scale = 1.0f;
+	sm.animations.push_back( Anim( walk.get() ) );
+	sm.animations.push_back( Anim( nullptr ) );
+
+	e = Entity();
+	e.useLegs = qtrue;
+	e.anim = 1;
+	reports.clear();
+	CHECK( !RA_TikiCheckAnimation( &sm, &e, "models/test/missing_skel.tik", Capture ) );
+	CHECK( reports.size() == 1 && reports[0].first == PRINT_DEVELOPER );
+	CHECK( reports[0].second == "R_AddSkelSurfaces: couldn't get anim 1 in 'models/test/missing_skel.tik'\n" );
+
+	e = Entity();
+	e.useLegs = qtrue;
+	e.anim = 0;
+	e.useTorso = qtrue;
+	e.torsoAnim = 1;
+	reports.clear();
+	CHECK( !RA_TikiCheckAnimation( &sm, &e, "models/test/missing_skel.tik", Capture ) );
+	CHECK( reports.size() == 1 && reports[0].first == PRINT_DEVELOPER );
+	CHECK( reports[0].second == "R_AddSkelSurfaces: couldn't get anim 1 in 'models/test/missing_skel.tik'\n" );
+
+	e = Entity();
+	e.useLegs = qtrue;
+	e.anim = 0;
+	reports.clear();
+	CHECK( RA_TikiCheckAnimation( &sm, &e, "models/test/missing_skel.tik", Capture ) );
+	CHECK( reports.empty() );
+}
+
 int main() {
 	CheckSkeletalSurfaces();
 	CheckInstalledSkeletons();
 	CheckVertexCorrections();
 	CheckSkeletalCorrections();
+	CheckMissingAnimationFiles();
 	CheckTessellationKey();
 	std::cout << "alice tiki render tests passed\n";
 	return 0;

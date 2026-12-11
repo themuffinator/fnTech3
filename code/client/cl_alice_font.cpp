@@ -21,6 +21,7 @@
 
 #include "client_alice_ui.hpp"
 
+#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -38,10 +39,12 @@ struct CachedFont {
 std::vector<CachedFont> aliceFonts;
 std::unordered_map<std::string, qhandle_t> aliceShaders;
 qhandle_t aliceWhite = 0;
+qhandle_t aliceWhiteAdditive = 0;
 /* Bumped whenever the renderer starts; a handle from an older epoch names a
  * shader that no longer exists. */
 int aliceArtEpoch = 1;
 int aliceWhiteEpoch = 0;
+int aliceWhiteAdditiveEpoch = 0;
 
 std::string LowerName( const char *name ) {
 	std::string lowered( name ? name : "" );
@@ -292,10 +295,36 @@ qhandle_t CL_AliceWhite( void ) {
 	return aliceWhite;
 }
 
+qhandle_t CL_AliceWhiteAdditive( void ) {
+	if ( aliceWhiteAdditiveEpoch == aliceArtEpoch ) {
+		return aliceWhiteAdditive;
+	}
+	aliceWhiteAdditiveEpoch = aliceArtEpoch;
+	aliceWhiteAdditive = re.RegisterShaderNoMip( "<aliceAdditiveWhite>" );
+	return aliceWhiteAdditive;
+}
+
 void CL_AliceFill( float x, float y, float w, float h, const float *rgba ) {
 	re.SetColor( rgba );
 	CL_RitualStretchPic( x, y, w, h, 0, 0, 1, 1, CL_AliceWhite() );
 	re.SetColor( nullptr );
+}
+
+void CL_AliceFillAdditive( float x, float y, float w, float h, const float *rgba ) {
+	const qhandle_t shader = CL_AliceWhiteAdditive();
+	if ( shader ) {
+		re.SetColor( rgba );
+		CL_RitualStretchPic( x, y, w, h, 0, 0, 1, 1, shader );
+		re.SetColor( nullptr );
+		return;
+	}
+	/* Fallback for a renderer that does not provide <aliceAdditiveWhite>. */
+	const float peak = std::max( rgba[0], std::max( rgba[1], rgba[2] ) );
+	if ( peak > 0.0f ) {
+		const float a = std::min( peak, 1.0f );
+		const float fallback[4] = { rgba[0] / peak, rgba[1] / peak, rgba[2] / peak, a };
+		CL_AliceFill( x, y, w, h, fallback );
+	}
 }
 
 void CL_AliceDrawPic( float x, float y, float w, float h, const float *rgba, qhandle_t shader ) {
@@ -410,4 +439,5 @@ void CL_AliceArtRendererStarted( void ) {
 	++aliceArtEpoch;
 	aliceShaders.clear();
 	aliceWhite = 0;
+	aliceWhiteAdditive = 0;
 }

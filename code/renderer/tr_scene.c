@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../renderercommon/tr_wolfet_decal_scene.h"
 #include "../renderercommon/tr_rtcw_engine_lights.h"
 #include "../renderercommon/tr_spot_cone.h"
+#include "../compat/alice_render_abi.h"
 
 static int			r_firstSceneDrawSurf;
 #ifdef USE_PMLIGHT
@@ -271,11 +272,15 @@ void R_AddPolygonSurfaces( void ) {
 	int			i;
 	shader_t	*sh;
 	const srfPoly_t	*poly;
+	const qboolean ritual = COM_GAME_ID_IS_RITUAL( ri.gameId ) ? qtrue : qfalse;
 
 	tr.currentEntityNum = REFENTITYNUM_WORLD;
 	tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
 
 	for ( i = 0, poly = tr.refdef.polys; i < tr.refdef.numPolys ; i++, poly++ ) {
+		if ( ritual && !R_AlicePolyInView( poly ) ) {
+			continue;
+		}
 		sh = R_GetShaderByHandle( poly->hShader );
 		R_AddDrawSurf( ( void * )poly, sh, poly->fogIndex, 0 );
 	}
@@ -290,7 +295,8 @@ RE_AddPolyToScene
 #include "../renderercommon/tr_q3_ihv_particle_scene.h"
 #include "../renderercommon/tr_q3_ihv_entity_scene.h"
 
-void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys ) {
+static void R_AddPolyToSceneInternal( qhandle_t hShader, int numVerts, const polyVert_t *verts,
+	int numPolys, int aliceRenderfx, qboolean skipFog ) {
 	srfPoly_t	*poly;
 	int			i, j;
 	int			fogIndex;
@@ -323,6 +329,7 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 		poly->hShader = hShader;
 		poly->numVerts = numVerts;
 		poly->verts = &backEndData->polyVerts[r_numpolyverts];
+		poly->aliceRenderfx = aliceRenderfx;
 		
 		Com_Memcpy( poly->verts, &verts[numVerts*j], numVerts * sizeof( *verts ) );
 #if 0
@@ -337,8 +344,8 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 		r_numpolys++;
 		r_numpolyverts += numVerts;
 
-		// if no world is loaded
-		if ( tr.world == NULL ) {
+		// if no world is loaded, or a Ritual sky-portal polygon
+		if ( skipFog || tr.world == NULL ) {
 			fogIndex = 0;
 		}
 		// see if it is in a fog volume
@@ -368,6 +375,16 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 		}
 		poly->fogIndex = fogIndex;
 	}
+}
+
+void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int numPolys ) {
+	R_AddPolyToSceneInternal( hShader, numVerts, verts, numPolys, 0, qfalse );
+}
+
+void RE_AddAlicePolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts, int renderfx ) {
+	const qboolean skipFog = ( ( renderfx & FNTECH3_ALICE_RF_SKYENTITY ) ||
+		( tr.viewParms.passFlags & VPF_ALICE_SKY_PORTAL ) ) ? qtrue : qfalse;
+	R_AddPolyToSceneInternal( hShader, numVerts, verts, 1, renderfx, skipFog );
 }
 
 

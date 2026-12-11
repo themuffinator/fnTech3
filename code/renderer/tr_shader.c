@@ -4899,6 +4899,16 @@ static void CreateInternalShaders( void ) {
 	stages[0].stateBits = GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
 	tr.whiteShader = FinishShader();
 
+	/* Alice and F.A.K.K.2 additive 2D box (alice.exe DrawAddBox 0x00499250,
+	 * GL_State 0x422 = depth-test off, ONE / ONE). */
+	InitShader( "<aliceAdditiveWhite>", LIGHTMAP_NONE );
+	stages[0].bundle[0].image[0] = tr.whiteImage;
+	stages[0].bundle[0].tcGen = TCGEN_TEXTURE;
+	stages[0].active = qtrue;
+	stages[0].rgbGen = CGEN_EXACT_VERTEX;
+	stages[0].stateBits = GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
+	tr.aliceAdditiveWhiteShader = FinishShader();
+
 	// shadow shader is just a marker
 	InitShader( "<stencil shadow>", LIGHTMAP_NONE );
 	stages[0].bundle[0].image[0] = tr.defaultImage;
