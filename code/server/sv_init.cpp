@@ -22,6 +22,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/profile_frame_time.h"
 #include "server.h"
+#include "ql_extension_engine.hpp"
+#include "ql_client_packages.hpp"
 #include "../compat/rtcw_game_abi.h"
 #include "server_stvef_policy.hpp"
 
@@ -718,6 +720,23 @@ clients are not checked. SV_RemainingGameState measures that gamestate.
 static void SV_SetPurePaks( void ) {
 	const char *p;
 
+	if ( Com_GameIsQuakeLive() ) {
+		std::array<char, MAX_STRING_CHARS> accepted{};
+		sv.numFnqlClientPaks = 0;
+		if ( sv.pure && Cvar_VariableIntegerValue( "sv_fnqlClientModules" ) ) {
+			// Only the first visible pak for each client name is eligible.
+			sv.numFnqlClientPaks = fnql::server::ClientPackageChecksums(
+				"fnql_cgame" ARCH_STRING DLL_EXT, sv.fnqlClientPakChecksums,
+				[]( const char *name, int *out, int ) {
+					return FS_FileIsInPAK( name, out, nullptr ) ? 1 : 0;
+				} );
+		}
+		for ( int i = 0; i < sv.numFnqlClientPaks; ++i ) {
+			Q_strcat( accepted.data(), static_cast<int>( accepted.size() ),
+				va( i ? " %i" : "%i", sv.fnqlClientPakChecksums[i] ) );
+		}
+		Cvar_Set( "sv_fnqlClientPaks", accepted.data() );
+	}
 	Cvar_Set( "sv_paks", "" );
 	// Q3 and QL clients ignore the loaded-pak names. Retail ET stores them next
 	// to the checksums and then dereferences them for its official-pak check, so
@@ -811,6 +830,9 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 		bspName = SV_AlicePrepareSpawn( mapname, aliceBsp, sizeof( aliceBsp ) );
 	}
 
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::host.dispatch( QL_EXT_MAP_END, sv.time );
+#endif
 	// shut down the existing game if it is running
 	if ( !Com_GameIsQuake3IHV() ) SV_ShutdownGameProgs();
 
@@ -1241,6 +1263,9 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 	Com_Printf ("-----------------------------------\n");
 
 	Sys_SetStatus( "Running map %s", mapname );
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::MapStart( mapname );
+#endif
 	if ( Com_GameIsQuakeLive() ) {
 		SV_MapPoolRefreshCvars();
 	}
@@ -1352,6 +1377,9 @@ void SV_Init( void )
 	const bool quakeLive = Com_GameIsQuakeLive() != 0;
 
 	SV_AddOperatorCommands();
+#if defined(__linux__) && defined(DEDICATED)
+	if ( Com_GameIsQuakeLive() ) fnql::extensions::Init();
+#endif
 
 	if ( com_dedicated->integer )
 		SV_AddDedicatedCommands();
@@ -1527,6 +1555,8 @@ void SV_Init( void )
 	sv_referencedPakNames = Cvar_Get( "sv_referencedPakNames", "", CVAR_SYSTEMINFO | CVAR_ROM );
 	Cvar_SetDescription( sv_referencedPakNames, "Variable holds a list of all the pack archives the server loaded data from." );
 	if ( quakeLive ) {
+		Cvar_Get( "sv_fnqlClientModules", "0", CVAR_ARCHIVE | CVAR_LATCH );
+		Cvar_Get( "sv_fnqlClientPaks", "", CVAR_SYSTEMINFO | CVAR_ROM );
 		cvar_t *svReferencedSteamworks = Cvar_Get( "sv_referencedSteamworks", "", CVAR_ROM );
 		Cvar_SetDescription( svReferencedSteamworks,
 			"Space-separated Workshop item IDs required by the current server map." );
@@ -1797,6 +1827,9 @@ void SV_Shutdown( const char *finalmsg ) {
 		SV_FinalMessage( finalmsg );
 	}
 
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::Shutdown();
+#endif
 	SV_RemoveOperatorCommands();
 	SV_ClearPendingAdminCommands();
 	SV_MasterShutdown();

@@ -133,7 +133,9 @@ typedef enum fnqlSteamCapability_e {
 	FNQL_STEAM_CAP_SERVER_DETAILS = 1ull << 24,
 	/* The provider consumes game_server_account from the size-tagged server
 	 * configuration and uses it for the native GameServer login path. */
-	FNQL_STEAM_CAP_GAME_SERVER_ACCOUNT = 1ull << 25
+	FNQL_STEAM_CAP_GAME_SERVER_ACCOUNT = 1ull << 25,
+	/* Honours suppress_heartbeats before publication and on metadata updates. */
+	FNQL_STEAM_CAP_GAME_SERVER_HEARTBEATS = 1ull << 26
 } fnqlSteamCapability_t;
 
 typedef enum fnqlSteamAvatarSize_e {
@@ -175,7 +177,8 @@ typedef enum fnqlSteamEventType_e {
 	FNQL_STEAM_EVENT_UGC_DOWNLOAD_COMPLETE,
 	FNQL_STEAM_EVENT_USER_STATS_RECEIVED,
 	/* Final asynchronous validation for an accepted begin_auth_session request.
-	 * subject_id is the ticket SteamID; only RESULT_OK authenticates it. */
+	 * subject_id is the ticket SteamID. Only RESULT_OK authenticates it.
+	 * On failure, value carries the Steam response code (zero if unknown). */
 	FNQL_STEAM_EVENT_AUTH_RESULT,
 	FNQL_STEAM_EVENT_GAME_SERVER_CONNECTED,
 	FNQL_STEAM_EVENT_GAME_SERVER_DISCONNECTED,
@@ -385,6 +388,8 @@ typedef struct fnqlSteamGameServerConfig_s {
 	/* Optional protected GSLT/account token. Providers compiled against the
 	 * preceding structure size continue to use anonymous GameServer login. */
 	char game_server_account[FNQL_STEAM_NAME_CAPACITY];
+	/* Optional tail. Zero preserves the original publication policy. */
+	fnqlSteamBool_t suppress_heartbeats;
 } fnqlSteamGameServerConfig_t;
 
 typedef struct fnqlSteamProvider_s {

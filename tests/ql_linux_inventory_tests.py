@@ -17,6 +17,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import ql_linux_inventory as inventory
+from scripts import ql_linux_steam_probe as steam
 
 
 def elf(bits: int, kind: int = 3) -> bytes:
@@ -52,6 +53,33 @@ class LinuxInventoryTests(unittest.TestCase):
             self.assertEqual(inventory.main(list(map(str, args))), expected)
         self.assertNotIn("private install", output.getvalue())
         return json.loads(output.getvalue())
+
+    def test_runtime_requires_both_libraries_for_the_selected_process(self):
+        for arch, folder, bits in (("i686", self.root, 32),
+                                   ("x86_64", self.root / "linux64", 64)):
+            with self.subTest(arch=arch):
+                with self.assertRaises(ValueError):
+                    steam.runtime(self.root, arch)
+                client = folder / "steamclient.so"
+                client.write_bytes(elf(96 - bits))
+                with self.assertRaisesRegex(ValueError, "architecture"):
+                    steam.runtime(self.root, arch)
+                client.write_bytes(elf(bits))
+                self.assertEqual(steam.runtime(self.root, arch),
+                                 ((folder / "libsteam_api.so").resolve(), client.resolve()))
+        with self.assertRaises(ValueError):
+            steam.runtime(self.root, "aarch64")
+
+    def test_live_gate_requires_callback_and_the_same_players_ticket(self):
+        log = ("Steam provider: active\ngame server logged on: yes\n"
+               '"sv_steamServerState" is:"connected^7"\n'
+               "Platform authentication validated client 3.\nClientBegin: 1\n")
+        self.assertTrue(steam.report(log)["connected"])
+        self.assertFalse(steam.report(log)["ticket"])
+        self.assertTrue(steam.report(log + "ClientBegin: 3\n")["ticket"])
+        lost = steam.report(log + "Steam provider: active\ngame server logged on: no\n")
+        self.assertFalse(lost["connected"])
+        self.assertFalse(lost["logged_on"])
 
     def test_dual_arch_depot_only_reads_named_files_and_is_repeatable(self):
         report = self.run_cli("--qlds", self.root)

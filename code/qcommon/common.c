@@ -4490,6 +4490,11 @@ static void Com_InitGameProfile( void ) {
 			selectable[0] ? selectable : "a profile this build enables" );
 	}
 
+#if defined( FNTECH3_QL_LINUX_SERVER )
+	if ( detection.profile->id != COM_GAME_QUAKELIVE ) {
+		Com_Error( ERR_FATAL, "This experimental Linux server supports only +set com_gameProfile quakelive." );
+	}
+#endif
 	if ( detection.profile->id == COM_GAME_STVEF_SP ) {
 		char nativeModule[MAX_QPATH];
 		if ( !Com_GameManagerNativeModuleFilename( detection.profile, "qagame",

@@ -375,6 +375,15 @@ class ReleasePackagingTests(unittest.TestCase):
         for renderer in release.PUBLIC_RENDERERS:
             self.assertEqual(members[f"fnql_{renderer}_x86.so"].mode, 0o755)
 
+    def test_linux_distributions_exclude_private_and_depot_runtimes(self) -> None:
+        for filename in ("libsteam_api.so", "linux64/steamclient.so", "libsteamwebrtc.so",
+                         "libfnql_steam.so", "fnql_steam.so", "nested/LIBSTEAM_API.SO.1"):
+            with self.subTest(filename=filename), self.assertRaisesRegex(ValueError, "unapproved Steam runtime"):
+                release.validate_linux_distribution_files(
+                    [release.ReleaseArchiveMember(filename, make_elf_i386(), 0o755)],
+                    archive_name="test.tar.gz",
+                )
+
     def test_linux_release_tarball_requires_client_server_and_renderers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

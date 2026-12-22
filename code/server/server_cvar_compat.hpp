@@ -182,6 +182,21 @@ inline constexpr char kRetailSteamServerProduct[] = "Quake Live";
 		? names[gametype] : std::string_view( "Unknown Gametype" );
 }
 
+// QLDS build 1168250 contains these messages in both ELF images. The
+// Steam response selects wording only. A canceled ticket never grants access.
+[[nodiscard]] inline std::string SteamAuthFailure( std::uint64_t response )
+{
+	static constexpr const char *reasons[] = {
+		"User not connected to Steam", "License expired", "VAC ban on record",
+		"User is logged in elsewhere", "VAC check timed out", "Issuer canceled auth ticket",
+		"Auth ticket already used", "Auth ticket invalid", "Game ban on record"
+	};
+	if ( !response ) return "Platform authentication failed"; // Legacy provider.
+	const std::string prefix = "Failed to authenticate with Steam: ";
+	if ( response <= std::size( reasons ) ) return prefix + reasons[response - 1];
+	return prefix + "(Err:" + std::to_string( response ) + ")";
+}
+
 struct SteamTagInputs {
 	int gametype = 0;
 	bool cheats = false;

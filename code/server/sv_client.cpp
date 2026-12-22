@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_client.cpp -- server code for dealing with clients
 
 #include "server.h"
+#include "ql_extension_engine.hpp"
 #include "server_wolfet_client.hpp"
 #include "../compat/wolfet_module_abi.h"
 #include "../qcommon/protocol_contract_profile.hpp"
@@ -29,6 +30,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/rtcw_handshake.hpp"
 #include "../platform/fnql_steam.h"
 #include "retail_auth_challenge.hpp"
+#include "server_cvar_compat.hpp"
+#include "ql_client_packages.hpp"
 #include "stats_contract.hpp"
 #include "stats_event.hpp"
 #include "stats_report.hpp"
@@ -1446,7 +1449,7 @@ void SV_FlushAllSteamStats( void ) {
 }
 
 void SV_HandleSteamProviderEvent( unsigned int type, int result,
-		uint64_t subjectId ) {
+		uint64_t subjectId, uint64_t response ) {
 	if ( !Com_GameIsQuakeLive() ) {
 		return;
 	}
@@ -1471,7 +1474,8 @@ void SV_HandleSteamProviderEvent( unsigned int type, int result,
 				Com_Printf( S_COLOR_YELLOW
 					"Platform authentication rejected client %d (result %d).\n",
 					clientNum, result );
-				SV_DropClient( &client, "Platform authentication failed" );
+				const auto message = fnql::server::cvars::SteamAuthFailure( response );
+				SV_DropClient( &client, message.c_str() );
 			}
 		} else if ( type == FNQL_STEAM_EVENT_USER_STATS_RECEIVED ) {
 			if ( result == FNQL_STEAM_RESULT_OK ) {
@@ -2367,6 +2371,10 @@ void SV_DropClient( client_t *drop, const char *reason ) {
 	}
 
 	isBot = drop->netchan.remoteAddress.type == NA_BOT;
+#if defined(__linux__) && defined(DEDICATED)
+	if ( fnql::extensions::host.active() )
+		fnql::extensions::host.dispatch( QL_EXT_DROP, sv.time, SV_ClientIndex( drop ) );
+#endif
 
 	Q_strncpyz( name.data(), drop->name, SV_ArraySize(name) );	// for further DPrintf() because drop->name will be nuked in SV_SetUserinfo()
 
@@ -2841,6 +2849,9 @@ void SV_ClientEnterWorld( client_t *client, const usercmd_t *cmd ) {
 
 	// call the game begin function
 	VM_Call( gvm, 1, GAME_CLIENT_BEGIN, clientNum );
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::host.dispatch( QL_EXT_BEGIN, sv.time, clientNum );
+#endif
 }
 
 
@@ -3502,6 +3513,7 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 
 		nBinChkSum = nUiChkSum = nChkSum1 = 0;
 		const bool qvmProof = Com_GameProfile()->pureProof == COM_PURE_PROOF_QVM;
+		bool retailModuleKnown = true;
 		// Medal of Honor proves its general references alone: its modules are
 		// loose files, and its cp names no server id (OpenMoHAA).
 		const bool referencesOnly = Com_GameProfile()->pureProof == COM_PURE_PROOF_MOHAA_REFERENCES;
@@ -3513,7 +3525,8 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 				bGood = false;
 			}
 		} else if ( Com_GameProfile()->pureProof == COM_PURE_PROOF_QL_NATIVE ) {
-			bGood = FS_FileIsInPAK( QL_NATIVE_CGAME_DLL, &nBinChkSum, nullptr );
+			retailModuleKnown = FS_FileIsInPAK( QL_NATIVE_CGAME_DLL, &nBinChkSum, nullptr ) != qfalse;
+			bGood = retailModuleKnown || ( Com_GameIsQuakeLive() && sv.numFnqlClientPaks > 0 );
 		} else if ( Com_PureProofIsNativeModulePair( Com_GameProfile() ) ) {
 			char name[MAX_QPATH];
 			bGood = Com_GameManagerPureModuleFilename( Com_GameProfile(), 0, ARCH_STRING,
@@ -3571,7 +3584,10 @@ static void SV_VerifyPaks_f( client_t *cl ) {
 				// verify first to be the binary checksum
 				pArg = Cmd_Argv(nCurArg++);
 				int moduleChecksum;
-				if ( !SV_ParsePureChecksum( pArg, moduleChecksum ) || moduleChecksum != nBinChkSum ) {
+				if ( !SV_ParsePureChecksum( pArg, moduleChecksum ) ||
+					( ( !retailModuleKnown || moduleChecksum != nBinChkSum ) &&
+					!( Com_GameIsQuakeLive() && fnql::server::AcceptedClientPackage( moduleChecksum,
+						sv.fnqlClientPakChecksums, sv.numFnqlClientPaks ) ) ) ) {
 					bGood = false;
 					break;
 				}

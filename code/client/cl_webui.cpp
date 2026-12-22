@@ -1330,15 +1330,18 @@ qhandle_t CL_Steam_RegisterShader( const char *url ) {
 }
 
 static void CL_WebUI_RegisterCvars( void ) {
+	// Request the retail document on enabled Linux clients too. Backend
+	// availability is checked separately before using the browser or its input.
 	cl_webuiEnable = Cvar_Get( "cl_webuiEnable",
-#if defined( _WIN32 ) && ( defined( _M_IX86 ) || defined( __i386__ ) )
+#if ( defined( _WIN32 ) && ( defined( _M_IX86 ) || defined( __i386__ ) ) ) || \
+	( defined( __linux__ ) && ( defined( __i386__ ) || defined( __x86_64__ ) ) )
 		"1",
 #else
 		"0",
 #endif
 		CVAR_ARCHIVE_ND );
 	Cvar_CheckRange( cl_webuiEnable, "0", "1", CV_INTEGER );
-	Cvar_SetDescription( cl_webuiEnable, "Enable the Quake Live WebUI host when a supported Awesomium backend is available." );
+	Cvar_SetDescription( cl_webuiEnable, "Request the Quake Live WebUI when a supported browser backend is available." );
 
 	cl_webZoom = Cvar_Get( "web_zoom", "100", CVAR_ARCHIVE );
 	Cvar_CheckRange( cl_webZoom, "25", "400", CV_INTEGER );

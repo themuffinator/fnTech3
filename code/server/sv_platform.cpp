@@ -70,6 +70,7 @@ fnqlSteamGameServerConfig_t BuildSteamGameServerConfig( const char *mapName )
 		&& ( !sv_vac || sv_vac->integer != 0 );
 
 	config.size = sizeof( config );
+	config.suppress_heartbeats = sv_masterAdvertise && !sv_masterAdvertise->integer ? 1u : 0u;
 	config.game_port = gamePort > 0 && gamePort <= 65535
 		? static_cast<uint16_t>( gamePort ) : 0u;
 	config.query_port = 0xffffu;
@@ -137,6 +138,7 @@ bool SteamGameServerConfigsEqual( const fnqlSteamGameServerConfig_t &left,
 		&& std::strcmp( left.server_name, right.server_name ) == 0
 		&& std::strcmp( left.map_name, right.map_name ) == 0
 		&& std::strcmp( left.game_tags, right.game_tags ) == 0
+		&& left.suppress_heartbeats == right.suppress_heartbeats
 		&& std::strcmp( left.game_server_account,
 			right.game_server_account ) == 0;
 }
@@ -210,11 +212,14 @@ void SteamProviderEvent( const fnqlSteamEvent_t *event, void * ) {
 	}
 	if ( event->type == FNQL_STEAM_EVENT_GAME_SERVER_CONNECTED
 		&& event->result == FNQL_STEAM_RESULT_OK ) {
+		Cvar_Set( "sv_steamServerState", "connected" );
 		PublishSteamGameServerIdentity();
 		SV_PublishWorkshopReferences();
 		PublishSteamGameServerInfo();
+	} else if ( event->type == FNQL_STEAM_EVENT_GAME_SERVER_DISCONNECTED ) {
+		Cvar_Set( "sv_steamServerState", "disconnected" );
 	}
-	SV_HandleSteamProviderEvent( event->type, event->result, event->subject_id );
+	SV_HandleSteamProviderEvent( event->type, event->result, event->subject_id, event->value );
 }
 
 constexpr std::array<svPlatformServiceStatus_t, SV_PLATFORM_CAPABILITY_COUNT> fallbackServiceStatus = {{
@@ -410,22 +415,37 @@ void SV_SteamGameServerStart( const char *mapName ) {
 	const bool hasAccount = config.game_server_account[0] != '\0';
 	const bool accountSupported = FNQL_Steam_Available(
 		FNQL_STEAM_CAP_GAME_SERVER_ACCOUNT );
+	if ( std::strlen( Cvar_VariableString( "sv_setSteamAccount" ) ) >= sizeof( config.game_server_account ) ) {
+		SetReadOnlyStatus( "sv_steamAccountState", "invalid",
+			"Steam GameServer login policy for the external provider." );
+		Com_Printf( S_COLOR_YELLOW "sv_setSteamAccount is too long. Skipping GameServer login.\n" );
+		return;
+	}
 	PublishSteamAccountState( config );
 	if ( !FNQL_Steam_Available( FNQL_STEAM_CAP_GAME_SERVER )
 		|| config.game_port == 0 ) {
 		return;
 	}
 
+	if ( config.suppress_heartbeats
+		&& !FNQL_Steam_Available( FNQL_STEAM_CAP_GAME_SERVER_HEARTBEATS ) ) {
+		Com_Printf( S_COLOR_YELLOW "Steam provider cannot suppress heartbeats for sv_master 0. Skipping GameServer login.\n" );
+		SetReadOnlyStatus( "sv_steamServerState", "unlisted-unsupported",
+			"Steam GameServer runtime state for the external provider." );
+		return;
+	}
 	const fnqlSteamResult_t result = FNQL_Steam_StartGameServer( &config );
 	if ( result == FNQL_STEAM_RESULT_OK || result == FNQL_STEAM_RESULT_PENDING ) {
 		lastGameServerConfig = config;
 		hasLastGameServerConfig = true;
 		PublishSteamGameServerInfo();
 	}
-	SetReadOnlyStatus( "sv_steamServerState",
-		( result == FNQL_STEAM_RESULT_OK || result == FNQL_STEAM_RESULT_PENDING )
-			? "starting" : "failed",
-		"Steam GameServer runtime state for the external provider." );
+	if ( firstPublication || result != FNQL_STEAM_RESULT_OK ) {
+		SetReadOnlyStatus( "sv_steamServerState",
+			hasLastGameServerConfig && ( result == FNQL_STEAM_RESULT_PENDING
+				|| result == FNQL_STEAM_RESULT_OK ) ? "starting" : "failed",
+			"Steam GameServer runtime state for the external provider." );
+	}
 	if ( result != FNQL_STEAM_RESULT_OK && result != FNQL_STEAM_RESULT_PENDING ) {
 		Com_Printf( S_COLOR_YELLOW "Steam GameServer startup failed with result %d; legacy master publication remains active.\n",
 			(int)result );

@@ -177,7 +177,7 @@ class SteamProviderSourceTests(unittest.TestCase):
         for resolved in (
             "com_steamProvider must be an absolute path or a bare library name.",
             "Steam provider library was not found or could not be loaded: %s",
-            "Steam API path is unavailable or com_steamApi is not absolute.",
+            "Steam API unavailable. Check fs_steampath, the library architecture and the absolute com_steamApi path.",
             "Steam provider ABI is incompatible or incomplete.",
             "Steam provider exposed no usable capabilities.",
         ):
