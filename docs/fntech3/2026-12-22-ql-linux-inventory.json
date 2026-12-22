@@ -1,0 +1,99 @@
+{
+  "same_module_bytes": {
+    "qagamei386.so": true,
+    "qagamex64.so": true
+  },
+  "schema": 1,
+  "sources": {
+    "qlds": {
+      "complete": true,
+      "files": {
+        "baseq3/bin.pk3": {
+          "bytes": 1381099,
+          "sha256": "0587e55a98516d9645d2dd7ad894822db4bc5190f53e11f82e7486876b753ce0"
+        },
+        "baseq3/bin.pk3/qagamei386.so": {
+          "arch": "i686",
+          "bytes": 859698,
+          "elf_class": 1,
+          "elf_type": 3,
+          "expected": "i686",
+          "machine": 3,
+          "sha256": "7b85cefcdd850092f1499185f745b2e4bad0dc12647ce51f60bbf0bc6f730b68"
+        },
+        "baseq3/bin.pk3/qagamex64.so": {
+          "arch": "x86_64",
+          "bytes": 872930,
+          "elf_class": 2,
+          "elf_type": 3,
+          "expected": "x86_64",
+          "machine": 62,
+          "sha256": "091d568f46a280afbf2deda4a5ba4c8bd5e02ed6d070ef56300b1f47c5f729be"
+        },
+        "libsteam_api.so": {
+          "arch": "i686",
+          "bytes": 201866,
+          "elf_class": 1,
+          "elf_type": 3,
+          "expected": "i686",
+          "machine": 3,
+          "sha256": "8d601e70ba1e344ad34d41da6a64b01d17c95bb384ccbb4eaf23dd2c3a8752dc"
+        },
+        "linux64/libsteam_api.so": {
+          "arch": "x86_64",
+          "bytes": 193049,
+          "elf_class": 2,
+          "elf_type": 3,
+          "expected": "x86_64",
+          "machine": 62,
+          "sha256": "acb705c7006a7c0ef615c64a0e038f30e9366aa5c22a7bb5cb5137411d5c29d6"
+        },
+        "qzeroded.x64": {
+          "arch": "x86_64",
+          "bytes": 1756976,
+          "elf_class": 2,
+          "elf_type": 2,
+          "expected": "x86_64",
+          "machine": 62,
+          "sha256": "6fd0e87811facfd81ea34e10e2f6c486e7d4951dcab3cb2fa7f48dcb164c7b2e"
+        },
+        "qzeroded.x86": {
+          "arch": "i686",
+          "bytes": 1771876,
+          "elf_class": 1,
+          "elf_type": 2,
+          "expected": "i686",
+          "machine": 3,
+          "sha256": "a5d7ce9f94e229e16b8cbe0de558974eb880b24d706518710b38e37dc0224f03"
+        }
+      }
+    },
+    "retail": {
+      "complete": true,
+      "files": {
+        "baseq3/bin.pk3": {
+          "bytes": 1381099,
+          "sha256": "0587e55a98516d9645d2dd7ad894822db4bc5190f53e11f82e7486876b753ce0"
+        },
+        "baseq3/bin.pk3/qagamei386.so": {
+          "arch": "i686",
+          "bytes": 859698,
+          "elf_class": 1,
+          "elf_type": 3,
+          "expected": "i686",
+          "machine": 3,
+          "sha256": "7b85cefcdd850092f1499185f745b2e4bad0dc12647ce51f60bbf0bc6f730b68"
+        },
+        "baseq3/bin.pk3/qagamex64.so": {
+          "arch": "x86_64",
+          "bytes": 872930,
+          "elf_class": 2,
+          "elf_type": 3,
+          "expected": "x86_64",
+          "machine": 62,
+          "sha256": "091d568f46a280afbf2deda4a5ba4c8bd5e02ed6d070ef56300b1f47c5f729be"
+        }
+      }
+    }
+  }
+}

@@ -14,15 +14,15 @@ under [`roadmap/`](roadmap/), linked from its section below.
 - [RTX parity inventory](RTX_Q2RTX_PARITY.md): Vulkan path-tracing feature
   comparison and remaining Q2RTX parity gaps.
 
-Status reconciled on 10 December 2026 against the task checkboxes and source
+Status reconciled on 22 December 2026 against the task checkboxes and source
 tree. Uncommitted work and other branches are not credited.
 
 ## Progress overview
 
 | Measure | Result |
 | --- | --- |
-| Roadmap tasks closed | **0 / 9** (9 open) |
-| Categories | 1: 0 complete, 0 partial, 1 not started |
+| Roadmap tasks closed | **0 / 19** (19 open) |
+| Categories | 2 total, 0 complete, 1 partial, 1 not started |
 | Profile compatibility gates | Tracked separately in [COMPATIBILITY.md](COMPATIBILITY.md) (no profile has full sign-off) |
 
 Completion estimates are engineering judgments, accurate to about ±10 points,
@@ -32,14 +32,15 @@ not measured effort; do not average them. See
 | Category | Estimate | Closed | Main remaining work |
 | --- | ---: | ---: | --- |
 | [Loading and asset pipeline (LOAD)](#loading-and-asset-pipeline) | 0% | 0 / 9 | Load-stage profiling, batched Vulkan staging, single-pass image stats and O(1) lookup index, PNG/patch/BSP fixes, worker pool and parallel pak I/O, parallel world/PBR/audio/RT/geometry loading, cross-map retention, DDS/KTX2, >2048 textures, parallel pipeline/shader warming |
+| [Quake Live on Linux (QLINUX)](#quake-live-on-linux) | 5% | 0 / 10 | QLDS evidence, Steam, retail joins, AMD64 and ARM64 targets, extensions, minqlx, WebUI and native client purity |
 
 ## Priorities and sequence
 
 **P0** establishes safety, truthful scope and baseline measurements, **P1**
 closes high-impact runtime or product gaps, **P2** adds broader measured
 improvements and modern format support, and **P3** is optional or deferred
-exploration. Independent workstreams may run in parallel; each increment
-passes through the same stages:
+exploration. The Linux server investigation can proceed independently of
+the following loading stages.
 
 1. **Baseline and measurement**: establish reproducible stage timings,
    invariants and regression harnesses before optimizing.
@@ -76,3 +77,23 @@ nine tasks remain open.
 - **LOAD-09** Parallel cold Vulkan pipeline warming and GLX shader caching. *P2, not started.*
 
 Checkpoints, acceptance and evidence: [roadmap/loading.md](roadmap/loading.md).
+
+## Quake Live on Linux
+
+Start with a dedicated server that accepts retail clients. The first
+inventory confirms the Linux server inputs. AMD64 and ARM64 still need
+fnTech3 target approval and their own tests. Windows x86 remains the
+shared retail client target.
+
+- **QLINUX-01** Inventory QLDS and compare the desktop installation. *P0, partial.*
+- **QLINUX-02** Qualify the Linux Steam server provider. *P1, not started.*
+- **QLINUX-03** Verify retail clients on Linux hosts and operator workflows. *P1, not started.*
+- **QLINUX-04** Qualify dedicated ARM64 hosting and packaging. *P2, decision pending.*
+- **QLINUX-05** Expose server events and administrative actions to native extensions. *P1, not started.*
+- **QLINUX-06** Support existing minqlx plugins through an optional Python bridge. *P2, decision pending.*
+- **QLINUX-07** Host the retail WebUI on Linux. *P1, decision pending.*
+- **QLINUX-08** Qualify the AMD64 client with Steam and native modules. *P1, decision pending.*
+- **QLINUX-09** Determine ARM64 client feasibility. *P3, decision pending.*
+- **QLINUX-10** Establish a compliant native client path to retail pure servers. *P0, decision pending.*
+
+See [the Linux checkpoints and acceptance criteria](roadmap/ql-linux.md).
