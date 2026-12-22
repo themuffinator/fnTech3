@@ -524,26 +524,32 @@ completion for the same generation. Failed or stale completions retain newer
 changes for retry. Match reports are strictly validated and can be published to
 the optional ZMQ sink independently of provider availability.
 
-Authentication is asynchronous as well. A successful `BeginAuthSession` only
-accepts a ticket for validation; the client remains unverified until the
-provider forwards Steam's matching `ValidateAuthTicketResponse_t`. Rejections
-drop the client and responses that never arrive hit a bounded server timeout.
-An FnQL protocol-91 client sends its provider ticket in the retail-observed
-binary challenge layout: the out-of-band marker and `getchallenge ` command,
-followed immediately by a little-endian 64-bit SteamID and the opaque session
-ticket. There is no FnQL marker or client nonce in this retail wire form. A
-bare `challengeResponse` is classified from the recorded request mode as
-protocol 91, and the raw ticket bytes are erased once that response is accepted.
-The provider ticket handle remains live until disconnect so asynchronous
-server validation cannot be invalidated prematurely.
+### Quake Live session tickets
 
-When identity or ticket acquisition is unavailable, FnQL sends retail's bare
-text `getchallenge` fallback. It still negotiates protocol 91 from the request
-mode and proceeds if the server permits unauthenticated clients; a server that
-requires Steam remains authoritative and its refusal is displayed unchanged.
-FnQL never fabricates a SteamID, ticket, or successful authorization. The
-server retains its parser for the older marked FnQL extension so older FnQL
-clients do not regress, but new clients use the retail packet shape.
+The [Steam session tests](../fntech3/2026-12-22-ql-steam.md) used private
+provider 0.3.5. Its optional event 37 confirms local ticket issuance.
+The client checks that the same account is still signed in before reusing
+a challenge ticket. The server owns authorization.
+
+With `sv_steamSecure 1` and `sv_vac 1`, a network player needs a logged-on
+GameServer. A successful `BeginAuthSession` queues validation. Loading
+and pure negotiation can continue, but the player enters active play
+only after the matching `ValidateAuthTicketResponse_t` reports success.
+Refusals, revocations and missing responses drop the connection. Use
+`steam_ticket_status` on the client and `steam_auth_status` on the host to
+check progress without exposing Steam IDs or ticket bytes.
+
+The fnTech3 client uses the retail protocol-91 challenge format. The
+out-of-band marker and `getchallenge ` command precede a little-endian
+64-bit SteamID and the opaque ticket. The client recognizes a bare
+`challengeResponse` from the request mode. Once it accepts the response,
+it erases the ticket bytes and keeps the handle until disconnect.
+
+Without an identity or ticket, the client sends the retail text
+`getchallenge` request and still negotiates protocol 91. The server
+decides whether to admit the player. The client displays any refusal
+unchanged and never fabricates an ID, ticket or authorization. The
+server can still read the marked extension sent by older FnQL clients.
 
 The live Windows-x86 validation on 2026-07-17 loaded provider 0.3.0 with all
 25 Win32 capabilities, sent the legitimate account's session ticket to retail

@@ -405,20 +405,23 @@ on its servers.
 `C:\Program Files (x86)\Steam\steamapps\common\Quake Live`. fnTech3 finds it
 through Steam. `+set fs_steampath` adds another Steam copy to look in.
 
-**Status:** playable in the normal download. Quake Live's client game code
-and menus only exist for Windows, so its client runs on Windows; on Linux,
-fnTech3 runs a Quake Live dedicated server with Quake Live's own Linux server
-code. Short signed-in sessions with the original Quake
-Live work both ways ([details](fntech3/COMPATIBILITY.md#compatibility-and-gate-matrix)).
+For online play, use the Windows client with your Steam copy. It can join
+original Quake Live servers. The original Windows game can also join
+fnTech3's Linux servers, change maps and reconnect. Steam support needs
+the separate add-on described below.
+
+An experimental Linux i686 client can play locally with FnQL-game.
+Signed-in play on original servers still needs testing on Linux.
+See the [compatibility notes](fntech3/COMPATIBILITY.md#compatibility-and-gate-matrix).
 
 **Good to know:**
 
 - Quake Live's own menus run, using the web runtime in your installation, on
   Windows; they need Quake Live's own `web.pak`. fnTech3 adds pages of its
   own settings to them; elsewhere the engine's own menus are used.
-- Steam features need a separately supplied Steam add-on that fnTech3's
-  download does not include. Without it they say they are unavailable rather
-  than pretending to work; the [Steam notes](fnql/STEAM_PROVIDER.md) explain.
+- Steam features, including ticket checks, require a separate add-on.
+  The fnTech3 download leaves it out. See the
+  [Steam notes](fnql/STEAM_PROVIDER.md) for details.
 - Settings are kept in `qzconfig.cfg` and `repconfig.cfg` in your Quake Live
   profile folder, as in the original. The first time fnTech3 starts without a
   `qzconfig.cfg`, it brings over the settings from an existing

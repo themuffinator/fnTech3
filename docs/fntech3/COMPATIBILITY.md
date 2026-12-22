@@ -81,9 +81,12 @@ Linux Steam, client or interoperability gate closes from this inspection.
 
 The [Linux server runs](2026-12-22-ql-linux-servers.md) add build, unit
 and runtime evidence for `ql`. The i686 and experimental AMD64 servers
-logged on anonymously with retail qagame. Both and the experimental ARM64
-server ran a bot with FnQL-game. ARM64 used QEMU. Real player admission,
-hardware testing and release qualification remain open.
+logged on anonymously and [accepted the retail Steam client](2026-12-22-ql-steam.md)
+with both retail qagame and FnQL-game. Pure play survived a map change
+and a reconnect. Win32 fnTech3 also joined both stock QLDS builds. Linux
+i686 loaded its opt-in client modules on a local pure map. The experimental
+ARM64 server ran a bot under QEMU. Signed-in Linux client play, native ARM64
+hardware and release qualification remain open.
 
 As of 2026-12-11, a second compatibility-gap and optimization round serves remaining Jedi Academy (`jka-mp`) and Jedi Outcast (`jk2-mp`) `.efx` gaps measured in `jamp.exe` 1.01 (`Kind::Flash`, completing 13/13 primitive families with widescreen radius scaling under invariant 11; full `Cylinder` and `Light` curve laws including negative `size2` and live `org2fromTrace`; and `OrientedParticle`/`Line` `setShaderTime` + `depthHack` via internal `RT_JKA_ORIENTED_QUAD`/`RT_JKA_LINE`), lifting fully compiled retail `.efx` files from `309` to `343 / 376` (`91.2%`) in Jedi Academy and `192` to `217 / 229` (`94.8%`, `100%` of non-model-emitter effects) in Jedi Outcast; repairs eight pre-existing broken regression tests on `main` (`8a4f44b9`); resolves 32-bit Win32 virtual-address exhaustion in the Vulkan RT compute world BVH builder on large maps (restoring MOHAA `m1l1`'s 549,248-triangle world BVH from OOM to `334,340` nodes in `259.1 ms`); and optimizes the Vulkan RT dynamic-geometry CPU pipeline via a 64-slot / 16 MiB geometry cache, single-pass zero-copy `RT_AppendCachedEntityFused()`, stack-buffered uniform/light uploads, and dirty-tracked descriptor updates (`-30.9%` cached microbenchmark, `-30.6%` mean `extract` / `-52.7%` cache misses on Q3 `four`, and `-62.5%` steady-median `rest` / `-5.3%` `cpu` vs Round 1 on MOHAA `m1l1`); see the [Round 2 compatibility gaps and RT CPU/VA optimization record](2026-12-11-compat-gaps-and-rt-cpu-opt-round2.md). No compatibility gate closes from this round.
 

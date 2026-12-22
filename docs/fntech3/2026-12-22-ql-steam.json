@@ -1,0 +1,128 @@
+{
+  "date": "2026-12-22",
+  "engine": "fnTech3",
+  "engine_commit": "8c2b5cc64387cbd56aa2a42c6e659d096f0561b8",
+  "profile": "quakelive",
+  "protocol": 91,
+  "linux_host": "Ubuntu 24.04 AMD64 under WSL2 with i686 multilib",
+  "qlds_app": 349090,
+  "qlds_build": 1168250,
+  "retail_client_app": 282440,
+  "provider_version": "0.3.5",
+  "game_commit": "7a6af1d1be1d7501f0917ceba83298d3e373f712",
+  "win32_client_sha256": "57d8817fc3019f032da4ee0f817ca14cea4958dd2a9e49b718c89314737964b2",
+  "network": "private IPv4",
+  "sv_master": 0,
+  "sv_pure": 1,
+  "engine_host_settings": {
+    "sv_steamSecure": 1,
+    "sv_vac": 1,
+    "maps": [
+      "campgrounds",
+      "bloodrun"
+    ],
+    "factory": "ffa"
+  },
+  "live_ticket_verified": true,
+  "signed_in_linux_client_verified": false,
+  "public_listing_verified": false,
+  "vac_enforcement_verified": false,
+  "arm64_steam_verified": false,
+  "release_policy_changed": false,
+  "linux_hosts": [
+    {
+      "arch": "i686",
+      "engine_sha256": "ab2ba4216d1d6f0640bd973e36a11d8c71f7073b90b196d880a8471b04c5aa7c",
+      "stock_qlds_from_win32": {
+        "accepted_ticket_starts": 2,
+        "active_entries": 2,
+        "session_ends": 2,
+        "final_callback_visible": false,
+        "repeat_probe": {
+          "completed_sessions": 2,
+          "client_shutdown": true,
+          "server_shutdown": true
+        }
+      },
+      "secure_engine_from_win32": [
+        {
+          "game_provider": "retail",
+          "retail_sessions_with_only_retail_package": 2,
+          "retail_sessions_with_native_package_advertised": 2,
+          "engine_sessions_with_native_package_advertised": 2,
+          "same_validated_session_across_map_change": true,
+          "rejoined_with_new_session": true,
+          "server_shutdown": true,
+          "retail_settings_restored": true
+        },
+        {
+          "game_provider": "fnql",
+          "retail_sessions_with_only_retail_package": 2,
+          "retail_sessions_with_native_package_advertised": 2,
+          "engine_sessions_with_native_package_advertised": 2,
+          "same_validated_session_across_map_change": true,
+          "rejoined_with_new_session": true,
+          "server_shutdown": true,
+          "retail_settings_restored": true
+        }
+      ],
+      "signed_out_client_refusal": "missing_ticket",
+      "wrong_api_refusal": "server_auth_unavailable"
+    },
+    {
+      "arch": "x86_64",
+      "engine_sha256": "d88f5165049b8d32169ba1106ed71662ca5ea22b8a2bd9ed29d30cbf4e104b89",
+      "stock_qlds_from_win32": {
+        "accepted_ticket_starts": 2,
+        "active_entries": 2,
+        "session_ends": 2,
+        "final_callback_visible": false,
+        "repeat_probe": {
+          "completed_sessions": 2,
+          "client_shutdown": true,
+          "server_shutdown": true
+        }
+      },
+      "secure_engine_from_win32": [
+        {
+          "game_provider": "retail",
+          "retail_sessions_with_only_retail_package": 2,
+          "retail_sessions_with_native_package_advertised": 2,
+          "engine_sessions_with_native_package_advertised": 2,
+          "same_validated_session_across_map_change": true,
+          "rejoined_with_new_session": true,
+          "server_shutdown": true,
+          "retail_settings_restored": true
+        },
+        {
+          "game_provider": "fnql",
+          "retail_sessions_with_only_retail_package": 2,
+          "retail_sessions_with_native_package_advertised": 2,
+          "engine_sessions_with_native_package_advertised": 2,
+          "same_validated_session_across_map_change": true,
+          "rejoined_with_new_session": true,
+          "server_shutdown": true,
+          "retail_settings_restored": true
+        }
+      ],
+      "signed_out_client_refusal": "missing_ticket",
+      "wrong_api_refusal": "server_auth_unavailable"
+    }
+  ],
+  "linux_clients": [
+    {
+      "build": "i686",
+      "engine_sha256": "bf5b8f57c7d36b51673baea18f9b36c7de236ba3e23c6ee9b98de09d5a188aea",
+      "native_package_sha256": "dfa20e1cc078ed61b3d0fef15b9a54a0e7de9ec1e1e9d8fe84fb4a612f0076b7",
+      "local_pure_play": true,
+      "stock_qlds_signed_out_refusal": "missing_ticket",
+      "stock_qlds_native_package_decision": "not reached"
+    }
+  ],
+  "arm64_dedicated": {
+    "engine_sha256": "89462b20d8f80eab3c288463933f75bbad63b85830968a527844072d0882b852",
+    "execution": "qemu-user",
+    "fnql_game_bot": true,
+    "steam_tested": false
+  }
+}

@@ -14,16 +14,16 @@ build on.
   for playing; on Linux, fnTech3 is mainly tested as a dedicated server.
 - **Your own copy of a game.** fnTech3 contains no game files. Quake III Arena
   (Steam, GOG, or a CD copy updated with the 1.32 Point Release patch) and
-  Quake Live (Steam) play with the normal download. The
-  other games are still experimental; the [Games guide](GAMES.md) explains
-  what that means.
+  Quake Live (Steam) play with the normal download. The other games are
+  still experimental. See the [Games guide](GAMES.md) for details.
 - **Up-to-date graphics drivers** with OpenGL or Vulkan. Ray tracing needs a
   little more; see the [Ray Tracing guide](RAYTRACING.md).
 
 > [!NOTE]
-> Quake Live's own menus and client game code only exist for Windows, so its
-> client runs on Windows. On Linux, fnTech3 hosts Quake Live servers with
-> Quake Live's own Linux server code.
+> Use Windows for Quake Live online play and its original menus. Linux
+> servers can host Windows players. Checking Steam tickets requires a
+> separate Steam add-on. The experimental Linux i686 client supports
+> local matches with FnQL-game.
 
 ## Install fnTech3
 

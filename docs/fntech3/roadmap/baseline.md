@@ -39,7 +39,7 @@ installation, service and module choices unchanged.
 
 | Work | Required predecessor or boundary |
 | --- | --- |
-| Hosting | Test QLINUX-03 with real clients on i686 and the opt-in AMD64 dedicated server. Shared builds remain x86. |
+| Hosting | QLINUX-03 has direct retail joins on both x86 servers. Keep those sessions passing while checking listing and browser joins. Shared builds remain x86. |
 | New targets | ARM64 hosting (QLINUX-04) uses FnQL-game under QEMU. It needs a native Steam runtime and hardware validation. Any new target needs its own CI, installation and release evidence. |
 | Operators | QLINUX-05 can start independently of Steam. QLINUX-06 needs the extension interface, plugin survey and licensing decision. Game-owned events need a separate module agreement. |
 | Client | QLINUX-07 can investigate WebUI resources independently. QLINUX-08 needs service, browser, architecture and module decisions. QLINUX-09 needs a separate target review. QLINUX-10 gates claims about playing on unchanged retail pure servers. |

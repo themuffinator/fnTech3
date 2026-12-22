@@ -64,7 +64,7 @@ server and two renderers (`glx` and `vk`, with Vulkan ray tracing built into `vk
 | Game | Name to start it | Status |
 | --- | --- | --- |
 | Quake III Arena | `quake3` (`q3`) | **Playable** in the normal download, on Windows and Linux. Plays online with 1.32, ioquake3 and the original 1.29 to 1.31 releases, and plays demos back to 1.11 ([versions](docs/GAMES.md#quake-iii-arena-quake3)). Vulkan path-traced liquid reflections and refraction tested on `q3dm12` ([guide](docs/RAYTRACING.md#what-you-will-see)). |
-| Quake Live | `quakelive` (`ql`) | **Playable** in the normal download. The client needs Windows, where Quake Live's own game code runs. |
+| Quake Live | `quakelive` (`ql`) | **Playable** on Windows with your Steam copy. The Linux server accepts the original Windows client with the separate Steam add-on. The experimental Linux i686 client supports local play with FnQL-game. |
 | Return to Castle Wolfenstein | `rtcw-sp`, `rtcw-mp` | Experimental; available in every build. Characters cast and receive sun shadows in both renderers ([shadow notes](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). |
 | Wolfenstein: Enemy Territory | `wolfet` (`et`) | Experimental: available in every build. Soldiers support dynamic-light and sun shadows ([guide](docs/DISPLAY.md#dynamic-lighting-and-shadowing)). |
 | Star Trek Voyager: Elite Force | `stvef-sp`, `stvef-mp` | Experimental; available in every build; single player on Windows only. |

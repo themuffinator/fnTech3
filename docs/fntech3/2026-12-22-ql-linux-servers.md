@@ -3,8 +3,9 @@
 On 22 December 2026 we tested fnTech3 under Ubuntu 24.04 in WSL2 against
 [QLDS build 1168250](2026-12-22-ql-linux-inventory.md). These results
 apply to the Quake Live profile. The [test record](2026-12-22-ql-linux-servers.json)
-identifies the local builds. The [roadmap](roadmap/ql-linux.md) tracks
-the remaining gates.
+identifies the initial local builds. The [Steam session record](2026-12-22-ql-steam.md)
+covers the subsequent 0.3.5 checks. The [roadmap](roadmap/ql-linux.md)
+tracks what remains.
 
 | Host | Retail module and Steam | FnQL-game |
 | --- | --- | --- |
@@ -67,6 +68,20 @@ off. With distinct i686 and AMD64 client packages mounted, all three hosts
 published two checksums with the switch on and none with it off. This
 does not prove that a native client can join a stock retail server.
 
+The Linux i686 client now has an explicit Quake Live option for the
+FnQL-game UI and cgame. Put a matching `fnql_game_client.pk3` in
+`baseq3` and select `+set vm_uiProvider fnql +set vm_cgameProvider fnql`.
+For a local match, add `fnql_qagamei386.so`, select `+set vm_gameProvider fnql`
+and enable `+set sv_fnqlClientModules 1` on the pure host. These settings
+leave the other profiles and Win32 module selection alone.
+
+The client pins the local module bytes before connecting. On a pure
+restart it checks those bytes against the first eligible package and
+checks the package against `sv_fnqlClientPaks`. Its proof uses that
+package's checksum. The i686 test entered a local pure Campgrounds match.
+With package acceptance off, the UI was rejected before active play.
+This was a local module test without a signed-in Steam user.
+
 The [opt-in extension host](../fnql/SERVER_EXTENSIONS.md) ran the recorder
 with both game providers on i686 and AMD64, and with FnQL-game under
 ARM64 emulation. An operator message reached the
@@ -78,9 +93,10 @@ events while the same map stayed up.
 The two x86 servers returned protocol 91 to a loopback `getinfo` query.
 Both engines and QLDS changed from Campgrounds to Blood Run. QLDS did
 not answer the timed `getinfo` check. A2S_INFO timed out for all three
-implementations with listing disabled. Live ticket admission, public
-listing, VAC, stats and unattended Workshop remain open. No Windows
-retail client joined a fnTech3 server in these tests.
+implementations with listing disabled. The [later retail checks](2026-12-22-ql-steam.md)
+verified live tickets, pure play, a map change and a reconnect on both
+x86 servers with both game providers. Public listing, VAC enforcement,
+stats and unattended Workshop remain open.
 
 On Linux i686 the WebUI format test identified 1,024 resources in
 the installed version 4 data pack. The Quake Live profile now requests

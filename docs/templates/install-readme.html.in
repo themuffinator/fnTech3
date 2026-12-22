@@ -456,9 +456,9 @@
           <p>Press the key below <strong>Esc</strong> (or <strong>Shift+Esc</strong>) to open the console, where every setting can be changed. <strong>Alt+Enter</strong> switches between a window and fullscreen.</p>
         </article>
       </div>
-      <p class="note"><strong>Which games are available?</strong> Every build includes all sixteen game profiles. Quake III Arena and Quake Live are playable; other games remain experimental, with the limitations described in the <a href="manual/games.html">Games guide</a>. Quake Live's client and games with Windows-only retail modules need Windows. No development build or opt-in flag is required. Complete compatibility is not yet established for any game.</p>
+      <p class="note"><strong>Which games are available?</strong> Every build includes all sixteen game profiles. Quake III Arena and Quake Live are playable with the normal download. Other games remain experimental. Use Windows for Quake Live online play and for games that need Windows-only modules. Quake Live's experimental Linux i686 client supports local play with FnQL-game. The <a href="manual/games.html">Games guide</a> lists the remaining limits for each game.</p>
       <p class="note">Dynamic-light and sun shadows include Enemy Territory's soldiers and the characters of Alice, F.A.K.K.2 and Medal of Honor. Return to Castle Wolfenstein's characters also cast and receive sun shadows; use GLx or Vulkan for these on <code>forest</code>. Alice, F.A.K.K.2 and Medal of Honor use each level's own sun. See the <a href="manual/display.html#dynamic-lighting-and-shadowing">shadow settings and game notes</a>.</p>
-      <p class="footer">The <a href="manual/getting-started.html">Getting Started guide</a> walks through shortcuts, the console, settings files and where your saves and screenshots go. Steam features in Quake Live need a separately supplied Steam add-on, which this download does not include; without it they say they are unavailable rather than pretending to work.</p>
+      <p class="footer">The <a href="manual/getting-started.html">Getting Started guide</a> walks through shortcuts, the console, settings files and where your saves and screenshots go. Quake Live's Steam features require a separate add-on. This download does not include it.</p>
     </section>
 
     <section class="section" id="features">

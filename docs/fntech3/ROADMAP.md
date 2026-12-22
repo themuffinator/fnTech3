@@ -32,7 +32,7 @@ not measured effort; do not average them. See
 | Category | Estimate | Closed | Main remaining work |
 | --- | ---: | ---: | --- |
 | [Loading and asset pipeline (LOAD)](#loading-and-asset-pipeline) | 0% | 0 / 9 | Load-stage profiling, batched Vulkan staging, single-pass image stats and O(1) lookup index, PNG/patch/BSP fixes, worker pool and parallel pak I/O, parallel world/PBR/audio/RT/geometry loading, cross-map retention, DDS/KTX2, >2048 textures, parallel pipeline/shader warming |
-| [Quake Live on Linux (QLINUX)](#quake-live-on-linux) | 20% | 0 / 10 | Live ticket admission, operator checks, ARM64 hardware, extension services, minqlx review, WebUI and client play |
+| [Quake Live on Linux (QLINUX)](#quake-live-on-linux) | 30% | 0 / 10 | Public listing, operator checks, ARM64 hardware, extension services, minqlx review, WebUI and client play |
 
 ## Priorities and sequence
 
@@ -81,12 +81,13 @@ Checkpoints, acceptance and evidence: [roadmap/loading.md](roadmap/loading.md).
 ## Quake Live on Linux
 
 The [server checks](2026-12-22-ql-linux-servers.md) cover i686 and the
-new opt-in AMD64 and ARM64 dedicated targets. Verify a retail player
-joining and playing next. Windows x86 remains the shared retail client target.
+opt-in AMD64 and ARM64 dedicated targets. The [retail Steam checks](2026-12-22-ql-steam.md)
+passed on both Linux x86 servers with both game providers. Windows x86
+remains the shared retail client target.
 
 - **QLINUX-01** Inventory QLDS and compare the desktop installation. *P0, partial.*
-- **QLINUX-02** Qualify the Linux Steam server provider. *P1, partial.*
-- **QLINUX-03** Verify retail clients on Linux hosts and operator workflows. *P1, partial.*
+- **QLINUX-02** Finish Steam account, listing and stats checks on Linux. *P1, partial.*
+- **QLINUX-03** Verify browser joins and operator workflows on Linux hosts. *P1, partial.*
 - **QLINUX-04** Qualify dedicated ARM64 hosting and packaging. *P2, partial.*
 - **QLINUX-05** Expose server events and administrative actions to native extensions. *P1, partial.*
 - **QLINUX-06** Support existing minqlx plugins through an optional Python bridge. *P2, pending licensing review.*
