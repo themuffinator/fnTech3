@@ -109,6 +109,44 @@ class SteamProviderSourceTests(unittest.TestCase):
         self.assertIn("FNQL_STEAM_EVENT_AUTH_RESULT", server)
         self.assertIn("Final asynchronous validation for an accepted begin_auth_session", api)
 
+    def test_client_ticket_is_bound_to_its_account_and_connection(self) -> None:
+        client = (ROOT / "code/client/cl_main.cpp").read_text(encoding="utf-8")
+        acquire = client.split("static bool CL_AcquireSteamChallengeTicket(", 1)[1].split(
+            "static bool CL_SendRetailSteamChallenge(", 1)[0]
+        self.assertLess(acquire.index("!status.client_logged_on"),
+                        acquire.index("steamChallengeTicket.steamId == status.local_steam_id"))
+        self.assertIn("&steamChallengeTicket.handle", acquire)
+        self.assertIn("CL_ClearSteamChallengeTicket();", acquire.split("FNQL_Steam_GetAuthTicket(")[1])
+        event = client.split("static void CL_SteamChallengeEvent(", 1)[1].split(
+            "static bool CL_AcquireSteamChallengeTicket(", 1)[0]
+        self.assertIn("FNQL_STEAM_EVENT_CLIENT_TICKET_RESULT", event)
+        self.assertIn("event->subject_id != steamChallengeTicket.handle", event)
+        self.assertNotIn("FNQL_STEAM_EVENT_AUTH_RESULT", event)
+        disconnect = client.split("qboolean CL_Disconnect( qboolean showMainMenu ) {", 1)[1]
+        self.assertLess(disconnect.index("CL_GameSwitch()"), disconnect.index("CL_WritePacket( 2 )"))
+        self.assertLess(disconnect.index("CL_WritePacket( 2 )"),
+                        disconnect.index("CL_ClearSteamChallengeTicket();"))
+
+    def test_secure_server_requires_its_own_login_and_callback_before_play(self) -> None:
+        platform = (ROOT / "code/server/sv_platform.cpp").read_text(encoding="utf-8")
+        server = (ROOT / "code/server/sv_client.cpp").read_text(encoding="utf-8")
+        init = (ROOT / "code/server/sv_init.cpp").read_text(encoding="utf-8")
+        ready = platform.split("qboolean SV_SteamAuthReady(", 1)[1].split(
+            "void SV_SteamGameServerStart(", 1)[0]
+        self.assertIn("FNQL_STEAM_CAP_GAME_SERVER | FNQL_STEAM_CAP_AUTH", ready)
+        self.assertIn("status.game_server_logged_on", ready)
+        self.assertIn("status.initialized_roles & FNQL_STEAM_ROLE_GAME_SERVER", ready)
+        connect = server.split("void SV_DirectConnect( const netadr_t *from ) {", 1)[1]
+        self.assertLess(connect.index("retailUdp && SV_SteamSecureMode() && !SV_SteamAuthReady()"),
+                        connect.index("SV_FreeClient( newcl );"))
+        self.assertIn("result == FNQL_STEAM_RESULT_OK && !SV_SteamSecureMode()", connect)
+        self.assertIn("result == FNQL_STEAM_RESULT_OK && response == 0", server)
+        self.assertLess(server.index("!cl->platformAuthValidated && SV_SteamSecureMode()"),
+                        server.index("SV_ClientEnterWorld( cl, &cmds[0] )"))
+        self.assertLess(init.rindex("SV_FreeClient( &client );"),
+                        init.rindex("SV_SteamGameServerStop();"))
+        self.assertLess(init.rindex("SV_SteamGameServerStop();"), init.rindex("SV_ClearServer();"))
+
     def test_fnql_client_uses_retail_ticket_shape_and_no_steam_fallback(self) -> None:
         client = (ROOT / "code/client/cl_main.cpp").read_text(encoding="utf-8")
         builder = (ROOT / "code/client/retail_challenge.hpp").read_text(encoding="utf-8")

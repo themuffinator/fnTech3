@@ -3012,6 +3012,12 @@ static const char *CL_UIModuleLoadFailureMessage( void ) {
 		return "VM_Create on UI failed for Elite Force single player; verify "
 			"efuix86.dll is in the installation folder beside stvoy.exe";
 	}
+#ifdef FNTECH3_QL_LINUX_CLIENT
+	if ( Com_GameIsQuakeLive() ) {
+		return "Quake Live needs a local i686 FnQL-game client package on Linux. "
+			"Check fnql_game_client.pk3, vm_uiProvider and vm_cgameProvider.";
+	}
+#endif
 	return "VM_Create on UI failed; retail Quake Live on Windows requires "
 		"the Win32 fnTech3 build and legitimate retail UI modules";
 }
@@ -3119,6 +3125,13 @@ void CL_InitUI( void ) {
 	CL_InitUIImports();
 	uivm = VM_CreateNative( VM_UI, CL_UISystemCalls, UI_DllSyscall, interpret, ql_ui_imports, UI_QL_API_VERSION );
 	if ( !uivm ) {
+#ifdef FNTECH3_QL_LINUX_CLIENT
+		// Never retry a rejected package with the server's pak restrictions cleared.
+		if ( Com_GameIsQuakeLive() && cl_connectedToPureServer ) {
+			Com_Error( ERR_DROP, "Cannot load the local FnQL-game UI from a package accepted by this pure server" );
+			return;
+		}
+#endif
 		if ( cl_connectedToPureServer && CL_GameSwitch() ) {
 			// server-side modification may require and reference only single custom ui.qvm
 			// so allow referencing everything until we download all files

@@ -457,6 +457,10 @@ void VM_Init( void ) {
 		const char *providerDefault = "retail";
 #endif
 		Cvar_Get( "vm_gameProvider", providerDefault, CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_LATCH );
+#ifdef FNTECH3_QL_LINUX_CLIENT
+		Cvar_Get( "vm_cgameProvider", "retail", CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_LATCH );
+		Cvar_Get( "vm_uiProvider", "retail", CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_LATCH );
+#endif
 	}
 
 	Cmd_AddCommand( "vmprofile", VM_VmProfile_f );
@@ -2120,6 +2124,65 @@ static void VM_ReleaseNativeCacheFile( vmIndex_t index ) {
 	vmNativeCacheFiles[index][0] = '\0';
 }
 
+static qboolean VM_QLCompanionSelected( vmIndex_t index ) {
+	if ( !Com_GameIsQuakeLive() ) return qfalse;
+	if ( index == VM_GAME ) {
+		return !Q_stricmp( Cvar_VariableString( "vm_gameProvider" ), "fnql" ) ? qtrue : qfalse;
+	}
+#ifdef FNTECH3_QL_LINUX_CLIENT
+	if ( index == VM_CGAME || index == VM_UI ) {
+		const char *setting = index == VM_CGAME ? "vm_cgameProvider" : "vm_uiProvider";
+		return !Q_stricmp( Cvar_VariableString( setting ), "fnql" ) ? qtrue : qfalse;
+	}
+#endif
+	return qfalse;
+}
+
+#ifdef FNTECH3_QL_LINUX_CLIENT
+// Keep server input out of the local provider cvars. A pure restart may
+// execute only bytes pinned locally, from a pak the server also accepts.
+static qboolean vmQLPure;
+static char vmQLClientPaks[MAX_STRING_CHARS];
+
+void VM_SetQLClientPaks( qboolean pure, const char *checksums ) {
+	vmQLPure = pure;
+	if ( !pure || !checksums || strlen( checksums ) >= sizeof( vmQLClientPaks ) ) {
+		vmQLClientPaks[0] = '\0';
+		return;
+	}
+	Q_strncpyz( vmQLClientPaks, checksums, sizeof( vmQLClientPaks ) );
+}
+
+static qboolean VM_QLPakListed( int checksum ) {
+	const char *token = vmQLClientPaks;
+	char number[16];
+	int length = Com_sprintf( number, sizeof( number ), "%d", checksum );
+	while ( *token ) {
+		const char *end = strchr( token, ' ' );
+		if ( ( end ? (size_t)( end - token ) : strlen( token ) ) == (size_t)length &&
+			!memcmp( token, number, length ) ) return qtrue;
+		if ( !end ) break;
+		token = end + 1;
+	}
+	return qfalse;
+}
+
+qboolean VM_QLClientPureChecksum( vmIndex_t index, int *checksum ) {
+	const vmPinnedNative_t *pinned;
+	char filename[MAX_QPATH];
+	int verified;
+	if ( !vmQLPure || ( index != VM_CGAME && index != VM_UI ) ||
+		!VM_QLCompanionSelected( index ) || !VM_HasPinnedNativeModule( index ) ) return qfalse;
+	pinned = &vmPinnedNative[index];
+	Com_sprintf( filename, sizeof( filename ), "fnql_%s" ARCH_STRING DLL_EXT, vmName[index] );
+	if ( strcmp( pinned->filename, filename ) ||
+		!FS_QLClientModulePak( filename, pinned->bytes, pinned->length, &verified ) ||
+		!VM_QLPakListed( verified ) ) return qfalse;
+	if ( checksum ) *checksum = verified;
+	return qtrue;
+}
+#endif
+
 static void *VM_LoadDllFromPakCache( vmIndex_t index, const char *filename,
 	qboolean installationRoot ) {
 	void	*buffer;
@@ -2136,6 +2199,14 @@ static void *VM_LoadDllFromPakCache( vmIndex_t index, const char *filename,
 		return NULL;
 	}
 
+#ifdef FNTECH3_QL_LINUX_CLIENT
+	if ( index != VM_GAME && VM_QLCompanionSelected( index ) &&
+		( vmQLPure || !FS_QLClientModulePak( filename, buffer, length, NULL ) ) ) {
+		Com_Printf( "VM_LoadDll: %s needs a local FnQL-game client package before connecting.\n", filename );
+		FS_FreeFile( buffer );
+		return NULL;
+	}
+#endif
 	if ( !VM_NativeCachePath( filename, cachePath, sizeof( cachePath ) ) ) {
 		FS_FreeFile( buffer );
 		return NULL;
@@ -2232,10 +2303,11 @@ static qboolean VM_AssignDllFunction( void *destination, size_t destinationSize,
 
 // Only the QL server has a second native owner. A structured qagame receives
 // QL-sized bot records, so older modules lacking that capability cannot run.
-static qboolean VM_QLServerModuleMatches( void *library ) {
+static qboolean VM_QLModuleMatches( void *library, vmIndex_t index ) {
 	fnqlGetModuleInfo_t getInfo = NULL;
 	const fnqlModuleInfo_t *info;
-	const unsigned required = FNQL_MODULE_CAP_RETAIL_WIRE | FNQL_MODULE_CAP_QL_BOT_ENTITIES;
+	const unsigned required = index == VM_GAME
+		? FNQL_MODULE_CAP_RETAIL_WIRE | FNQL_MODULE_CAP_QL_BOT_ENTITIES : FNQL_MODULE_CAP_RETAIL_WIRE;
 	void *symbol = Sys_LoadFunction( library, FNQL_MODULE_INFO_SYMBOL );
 	if ( !symbol || !VM_AssignDllFunction( &getInfo, sizeof( getInfo ), symbol, FNQL_MODULE_INFO_SYMBOL ) ) {
 		return qfalse;
@@ -2244,7 +2316,7 @@ static qboolean VM_QLServerModuleMatches( void *library ) {
 	return info && info->size >= (int)( offsetof( fnqlModuleInfo_t, nativeApi ) + sizeof( info->nativeApi ) )
 		&& info->infoVersion == FNQL_MODULE_INFO_VERSION && info->product && info->module
 		&& info->version && info->version[0] && !strcmp( info->product, FNQL_MODULE_PRODUCT )
-		&& !strcmp( info->module, "qagame" ) && info->nativeApi == VM_GetExpectedNativeApiVersion( VM_GAME )
+		&& !strcmp( info->module, vmName[index] ) && info->nativeApi == VM_GetExpectedNativeApiVersion( index )
 		&& ( info->capabilities & required ) == required ? qtrue : qfalse;
 }
 
@@ -2265,8 +2337,7 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 	int moduleApiVersion = 0;
 	unsigned candidate;
 	int installationRoot;
-	const qboolean companion = index == VM_GAME && Com_GameIsQuakeLive()
-		&& !Q_stricmp( Cvar_VariableString( "vm_gameProvider" ), "fnql" ) ? qtrue : qfalse;
+	const qboolean companion = VM_QLCompanionSelected( index );
 
 	/* Publish callable pointers only after accepting the library. A failed
 	 * native attempt may fall back to QVM loading, where a stale vmMain would
@@ -2282,8 +2353,20 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 	libHandle = NULL;
 	filename[0] = '\0';
 	if ( companion ) {
-		Q_strncpyz( filename, "fnql_qagame" ARCH_STRING DLL_EXT, sizeof( filename ) );
-		libHandle = VM_OpenNativeModule( index, filename, pinnedOnly, qfalse );
+		Com_sprintf( filename, sizeof( filename ), "fnql_%s" ARCH_STRING DLL_EXT, vmName[index] );
+#ifdef FNTECH3_QL_LINUX_CLIENT
+		if ( index != VM_GAME ) {
+			if ( pinnedOnly && !VM_QLClientPureChecksum( index, NULL ) ) {
+				Com_Printf( "VM_LoadDll: pure server does not accept the pinned package for %s.\n", filename );
+				return NULL;
+			}
+			libHandle = pinnedOnly ? VM_LoadPinnedDll( index, filename )
+				: VM_LoadDllFromPakCache( index, filename, qfalse );
+		} else
+#endif
+		{
+			libHandle = VM_OpenNativeModule( index, filename, pinnedOnly, qfalse );
+		}
 	} else {
 		for ( candidate = 0; Com_GameManagerNativeModuleCandidate( Com_GameProfile(),
 			name, ARCH_STRING, DLL_EXT, candidate, filename, sizeof( filename ), &installationRoot ); ++candidate ) {
@@ -2316,8 +2399,8 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 	}
 
 	entryAbi = VM_SelectDllEntryAbi( dllEntry, moduleEntryPoint, dllExports, dllImports, dllApiVersion );
-	if ( companion && ( entryAbi != VM_DLL_ENTRY_STRUCTURED || !VM_QLServerModuleMatches( libHandle ) ) ) {
-		Com_Printf( "VM_LoadDll: rejected incompatible FnQL-game server module '%s'\n", filename );
+	if ( companion && ( entryAbi != VM_DLL_ENTRY_STRUCTURED || !VM_QLModuleMatches( libHandle, index ) ) ) {
+		Com_Printf( "VM_LoadDll: rejected incompatible FnQL-game module '%s'\n", filename );
 		Sys_UnloadLibrary( libHandle );
 		VM_ReleaseNativeCacheFile( index );
 		return NULL;

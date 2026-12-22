@@ -3919,18 +3919,13 @@ int FS_ReadNativeModuleFile( const char *filename, void **buffer, qboolean insta
 	return (int)length;
 }
 
-/* Bind RTCW MP, ET and Academy proof slots to the bytes pinned for execution.
- * Read only the selected allowed pak, never a loose DLL or a lower-priority
+/* Read only the first allowed pak, never a loose file or a lower-priority
  * replacement. Successful reads restore references cleared by a restart. */
-qboolean FS_VerifyNativeModulePak( const char *filename, const void *bytes, int length ) {
+static qboolean FS_MatchNativeModuleBytes( const char *filename, const void *bytes, int length, int *checksum ) {
 	const searchpath_t *search;
 	long fullHash;
 	if ( !filename || !bytes || length <= 0 ||
-		(size_t)length > UINTPTR_MAX - (uintptr_t)bytes ||
-		( Com_GameProfile()->pureProof != COM_PURE_PROOF_RTCW_NATIVE &&
-			Com_GameProfile()->pureProof != COM_PURE_PROOF_WOLFET_NATIVE &&
-			Com_GameProfile()->pureProof != COM_PURE_PROOF_JKA_NATIVE ) ||
-		!FS_ModuleReferenceFlag( filename ) ) return qfalse;
+		(size_t)length > UINTPTR_MAX - (uintptr_t)bytes ) return qfalse;
 	fullHash = FS_HashFileName( filename, 0U );
 	for ( search = fs_searchpaths; search; search = search->next ) {
 		pack_t *pak = search->pack;
@@ -3955,11 +3950,29 @@ qboolean FS_VerifyNativeModulePak( const char *filename, const void *bytes, int 
 				matches = FS_ZipPayloadMatches( fsh[file].handleFiles.file.z, (const byte *)bytes, length );
 			if ( file != FS_INVALID_HANDLE ) FS_FCloseFile( file );
 			if ( !matches ) pak->referenced = previousReferences;
+			else if ( checksum ) *checksum = pak->pure_checksum;
 			return matches;
 		}
 	}
 	return qfalse;
 }
+
+qboolean FS_VerifyNativeModulePak( const char *filename, const void *bytes, int length ) {
+	if ( !filename || ( Com_GameProfile()->pureProof != COM_PURE_PROOF_RTCW_NATIVE &&
+		Com_GameProfile()->pureProof != COM_PURE_PROOF_WOLFET_NATIVE &&
+		Com_GameProfile()->pureProof != COM_PURE_PROOF_JKA_NATIVE ) ||
+		!FS_ModuleReferenceFlag( filename ) ) return qfalse;
+	return FS_MatchNativeModuleBytes( filename, bytes, length, NULL );
+}
+
+#ifdef FNTECH3_QL_LINUX_CLIENT
+qboolean FS_QLClientModulePak( const char *filename, const void *bytes, int length, int *checksum ) {
+	if ( !Com_GameIsQuakeLive() || !filename ||
+		( strcmp( filename, "fnql_cgame" ARCH_STRING DLL_EXT ) &&
+		  strcmp( filename, "fnql_ui" ARCH_STRING DLL_EXT ) ) ) return qfalse;
+	return FS_MatchNativeModuleBytes( filename, bytes, length, checksum );
+}
+#endif
 
 
 /*

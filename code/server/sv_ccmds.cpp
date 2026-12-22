@@ -2204,6 +2204,33 @@ static void SV_RunWorkshopCommand( const char *commandName,
 	}
 }
 
+// Dedicated checks need a current slot snapshot. The retail game module
+// need not print ClientBegin, and a slot can outlive several players.
+static void SV_SteamAuthStatus_f( void ) {
+	if ( !com_sv_running || !com_sv_running->integer || !svs.clients ) {
+		Com_Printf( "Steam auth unavailable.\n" );
+		return;
+	}
+	Com_Printf( "Steam auth state: secure=%d ready=%d time=%u\n",
+		SV_SteamSecureMode() != qfalse, SV_SteamAuthReady() != qfalse,
+		static_cast<unsigned int>( svs.time ) );
+	for ( const SV_ClientSlot slot : SV_ClientSlots() ) {
+		const client_t &client = slot.client;
+		if ( client.state < CS_CONNECTED || !client.platformAuthSession ||
+			!client.platformAuthTicketSession || !client.platformSteamIdValue ||
+			client.netchan.wireProfile != NETCHAN_WIRE_QL_RETAIL ||
+			client.netchan.remoteAddress.type == NA_LOOPBACK ||
+			client.netchan.remoteAddress.type == NA_BOT ) {
+			continue;
+		}
+		Com_Printf( "Steam auth slot=%d start=%u validated=%d active=%d pure=%d\n",
+			slot.index, static_cast<unsigned int>( client.platformAuthStartedTime ),
+			client.platformAuthValidated != qfalse, client.state == CS_ACTIVE,
+			sv.pure != 0 && client.gotCP && client.pureAuthentic );
+	}
+	Com_Printf( "Steam auth end.\n" );
+}
+
 static void SV_SteamDownloadUGC_f( void ) {
 	SV_RunWorkshopCommand( "steam_downloadugc", "download",
 		Com_WorkshopDownloadItem );
@@ -2362,6 +2389,7 @@ void SV_AddOperatorCommands( void ) {
 		Cmd_SetCommandCompletionFunc( "gamemap", SV_CompleteMapName );
 	}
 	if ( Com_GameIsQuakeLive() ) {
+		Cmd_AddCommand( "steam_auth_status", SV_SteamAuthStatus_f );
 		SV_AddCommandSet( qlFactoryCommands );
 	}
 #ifndef PRE_RELEASE_DEMO

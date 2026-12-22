@@ -166,11 +166,14 @@ class FilesystemAndModuleTests(unittest.TestCase):
     def test_companion_is_an_explicit_ql_game_choice_checked_before_dllentry(self) -> None:
         source = read("code/qcommon/vm.c")
         load = body(source, "static void * QDECL VM_LoadDll(", "vm_t *VM_CreateHosted(")
-        self.assertIn("index == VM_GAME && Com_GameIsQuakeLive()", load)
-        self.assertIn('Cvar_VariableString( "vm_gameProvider" ), "fnql"', load)
-        self.assertLess(load.index("VM_QLServerModuleMatches("), load.index("dllEntryNative( &moduleExports"))
+        select = body(source, "static qboolean VM_QLCompanionSelected(", "static void *VM_LoadDllFromPakCache(")
+        self.assertLess(select.index("!Com_GameIsQuakeLive()"), select.index("index == VM_GAME"))
+        self.assertIn('Cvar_VariableString( "vm_gameProvider" ), "fnql"', select)
+        self.assertIn('const qboolean companion = VM_QLCompanionSelected( index )', load)
+        self.assertLess(load.index("VM_QLModuleMatches("), load.index("dllEntryNative( &moduleExports"))
         self.assertIn("FNQL_MODULE_CAP_RETAIL_WIRE | FNQL_MODULE_CAP_QL_BOT_ENTITIES", source)
-        self.assertIn("info->nativeApi == VM_GetExpectedNativeApiVersion( VM_GAME )", source)
+        self.assertIn("!strcmp( info->module, vmName[index] )", source)
+        self.assertIn("info->nativeApi == VM_GetExpectedNativeApiVersion( index )", source)
         self.assertIn("entryAbi != VM_DLL_ENTRY_STRUCTURED", load)
 
 
@@ -199,8 +202,8 @@ class ServerStateTests(unittest.TestCase):
         self.assertEqual(connect.count("if ( reconnectTornDown ) {"), 3)
         for refusal in (
             "A signed-in Steam identity is required for local play.",
-            "A valid platform authentication ticket is required.",
-            "Platform authentication rejected the connection.",
+            "No Steam auth token.",
+            "Failed to verify Steam auth token",
         ):
             after = connect[connect.index(refusal) :]
             self.assertLess(after.index("SV_ClearClient( *newcl );"), after.index("return;"))

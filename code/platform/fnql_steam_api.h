@@ -217,7 +217,10 @@ typedef enum fnqlSteamEventType_e {
 	FNQL_STEAM_EVENT_SERVER_DETAIL_RESPONSE,
 	FNQL_STEAM_EVENT_SERVER_DETAIL_PLAYER,
 	FNQL_STEAM_EVENT_SERVER_DETAIL_RULE,
-	FNQL_STEAM_EVENT_SERVER_DETAIL_COMPLETE
+	FNQL_STEAM_EVENT_SERVER_DETAIL_COMPLETE,
+	/* Optional GetAuthSessionTicketResponse_t. subject_id is the local ticket
+	 * handle, value is EResult. Issuance never validates a remote player. */
+	FNQL_STEAM_EVENT_CLIENT_TICKET_RESULT
 } fnqlSteamEventType_t;
 
 typedef enum fnqlSteamFriendFlag_e {

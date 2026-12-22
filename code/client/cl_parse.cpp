@@ -969,11 +969,20 @@ void CL_SystemInfoChanged( qboolean onlyGame ) {
 
 	// don't set any vars when playing a demo
 	if ( clc.demoplaying ) {
+#ifdef FNTECH3_QL_LINUX_CLIENT
+		VM_SetQLClientPaks( qfalse, "" );
+#endif
 		return;
 	}
 
 	s = Info_ValueForKey( systemInfo, "sv_pure" );
 	cl_connectedToPureServer = std::atoi( s );
+#ifdef FNTECH3_QL_LINUX_CLIENT
+	if ( Com_GameIsQuakeLive() ) {
+		VM_SetQLClientPaks( cl_connectedToPureServer ? qtrue : qfalse,
+			Info_ValueForKey( systemInfo, "sv_fnqlClientPaks" ) );
+	}
+#endif
 
 	// parse/update fs_game in first place
 	s = Info_ValueForKey( systemInfo, "fs_game" );
@@ -1047,6 +1056,11 @@ void CL_SystemInfoChanged( qboolean onlyGame ) {
 			break;
 		}
 
+#ifdef FNTECH3_QL_LINUX_CLIENT
+		if ( Com_GameIsQuakeLive() && !Q_stricmp( key.data(), "sv_fnqlClientPaks" ) ) {
+			continue;
+		}
+#endif
 		// we don't really need any of these server cvars to be set on client-side
 		if ( !Q_stricmp( key.data(), "sv_pure" ) || !Q_stricmp( key.data(), "sv_serverid" ) || !Q_stricmp( key.data(), "sv_fps" ) ) {
 			continue;
