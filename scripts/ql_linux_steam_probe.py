@@ -168,11 +168,16 @@ def report(text: str, map_name: str = "campgrounds") -> dict[str, bool]:
     }
 
 
-def run(args: argparse.Namespace, home: Path) -> bool:
-    ip = ipaddress.IPv4Address(args.bind)
+def private_bind(value: str) -> ipaddress.IPv4Address:
+    ip = ipaddress.IPv4Address(value)
     if not (ip.is_loopback or any(ip in ipaddress.ip_network(net)
             for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
-        raise ValueError("bind to loopback or a private test network")
+        raise ValueError("use loopback or a private IPv4 test network")
+    return ip
+
+
+def run(args: argparse.Namespace, home: Path) -> bool:
+    ip = private_bind(args.bind)
     api, client = runtime(args.qlds, args.arch)
     provider = check_image(args.provider, args.arch)
     engine = check_image(args.engine, args.arch, executable=True)

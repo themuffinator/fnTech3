@@ -20,6 +20,7 @@ from scripts import ql_linux_inventory as inventory
 from scripts import ql_linux_steam_probe as steam
 from scripts import ql_steam_client_probe as client_probe
 from scripts import ql_retail_join_probe as retail_probe
+from scripts import ql_stock_server_probe as stock_probe
 
 
 def elf(bits: int, kind: int = 3) -> bytes:
@@ -231,6 +232,57 @@ class LinuxInventoryTests(unittest.TestCase):
         path.write_bytes(image)
         with self.assertRaises(ValueError):
             client_probe.check_win32(path, dll=True)
+
+    def test_stock_depot_requires_the_recorded_executables_and_api(self):
+        reference = self.root / "reference.json"
+        observed = inventory.inventory(self.root, server=True)
+        reference.write_text(json.dumps({"sources": {"qlds": observed}}), encoding="utf-8")
+        with patch.object(stock_probe, "REFERENCE", reference):
+            self.assertEqual(stock_probe.check_depot(self.root), observed["files"])
+            for name in ("qzeroded.x86", "qzeroded.x64", "libsteam_api.so",
+                         "linux64/libsteam_api.so", "baseq3/bin.pk3"):
+                with self.subTest(name=name):
+                    path = self.root / name
+                    original = path.read_bytes()
+                    path.write_bytes(original + b"changed")
+                    with self.assertRaises(ValueError):
+                        stock_probe.check_depot(self.root)
+                    path.write_bytes(original)
+
+    def test_stock_sessions_match_each_start_to_active_play_and_release(self):
+        begin = "Called BeginAuthSession on steam id 123, got response 0\n"
+        active = "Going from CS_PRIMED to CS_ACTIVE for test player\n"
+        end = "Called EndAuthSession on steam id 123\n"
+        complete = begin + active + end
+        self.assertEqual(stock_probe.sessions(complete * 2), (2, True))
+        for bad in (begin, begin + active, active + end, begin + end, end, active,
+                    begin + complete, begin + active * 2 + end,
+                    begin.replace("response 0", "response 1") + active + end,
+                    begin + active + end.replace("123", "456")):
+            with self.subTest(bad=bad):
+                self.assertEqual(stock_probe.sessions(bad), (0, False))
+        self.assertEqual(stock_probe.sessions(complete + complete.replace("123", "456")),
+                         (1, False))
+        self.assertEqual(stock_probe.sessions("No Steam auth token.\n"), (0, True))
+        report = stock_probe.report(complete * 2)
+        self.assertEqual(report["completed_sessions"], 2)
+        self.assertNotIn("123", json.dumps(report))
+        self.assertNotIn("test player", json.dumps(report))
+
+    def test_stock_server_requires_current_pure_unlisted_state(self):
+        startup = ('Connected to Steam servers\n"sv_master" is:"^20"\n'
+                   '"sv_pure" is:"1"\n"mapname" is:"campgrounds"\n')
+        state = stock_probe.report(startup)
+        for key in ("connected", "pure", "unlisted", "map"):
+            self.assertTrue(state[key])
+        self.assertEqual(state["completed_sessions"], 0)
+        for partial in ('"mapname" is:"camp', '"sv_pure" is:"', '"sv_master" is:"',
+                        "Called BeginAuthSession on steam id 12"):
+            self.assertEqual(stock_probe.report(startup + partial), state)
+        changed = stock_probe.report(startup + '"sv_master" is:"1"\n"sv_pure" is:"0"\n'
+                                     '"mapname" is:"bloodrun"\nDisconnected from Steam servers\n')
+        for key in ("connected", "pure", "unlisted", "map"):
+            self.assertFalse(changed[key])
 
     def test_client_gate_accepts_only_a_local_numeric_endpoint(self):
         for address in ("127.0.0.1:27960", "10.0.1.2:27960", "172.24.0.3:28280"):

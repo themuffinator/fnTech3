@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -15,9 +14,9 @@ import time
 import zipfile
 
 if __package__:
-    from .ql_linux_steam_probe import check_image, runtime, stage_client_package
+    from .ql_linux_steam_probe import check_image, private_bind, runtime, stage_client_package
 else:
-    from ql_linux_steam_probe import check_image, runtime, stage_client_package
+    from ql_linux_steam_probe import check_image, private_bind, runtime, stage_client_package
 
 
 TICKET = re.compile(
@@ -27,10 +26,7 @@ TICKET = re.compile(
 
 def endpoint(value: str) -> str:
     host, _, port = value.rpartition(":")
-    ip = ipaddress.IPv4Address(host)
-    if not (ip.is_loopback or any(ip in ipaddress.ip_network(block)
-            for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
-        raise ValueError("use a loopback or private test server")
+    ip = private_bind(host)
     if not port.isascii() or not port.isdecimal() or not 1024 <= int(port) <= 65535:
         raise ValueError("use an unprivileged server port")
     return f"{ip}:{int(port)}"
