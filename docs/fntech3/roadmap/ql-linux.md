@@ -20,7 +20,7 @@ targets, client providers and release policy are unchanged.
 | QLINUX-04 — Partial | Opt-in ARM64 server and FnQL-game bot under QEMU. | Test hardware, native Steam and packaging. |
 | QLINUX-05 — Partial | [Native event recorder](../../fnql/SERVER_EXTENSIONS.md) with both providers. | Complete actions, scheduling, permissions and game events. |
 | QLINUX-06 — On hold | No minqlx host. | Await licensing review before implementing the bridge. |
-| QLINUX-07 — Partial | The i686 resource and backend tests pass. | Implement and qualify the retail document and script bridge. |
+| QLINUX-07 — Partial | The i686 resource and backend tests pass. | Qualify an in-process browser for the client architecture or a separate browser process. FnQL's AMD64 CEF build cannot load in an i686 process. |
 | QLINUX-08 — Decision pending | Shared builds remain x86. | Qualify AMD64 modules, Steam and play. |
 | QLINUX-09 — Decision pending | ARM64 client disabled. | Assess native dependencies and hardware. |
 | QLINUX-10 — Partial | Opt-in package publication across client architectures. | Establish what a stock server will accept. |
