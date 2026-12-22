@@ -84,5 +84,8 @@ retail client joined a fnTech3 server in these tests.
 
 On Linux i686 the WebUI format test identified 1,024 resources in
 the installed version 4 data pack. The Quake Live profile now requests
-a browser by default. Offscreen CEF integration is still open. The
-minqlx bridge awaits licensing review.
+a browser by default. FnQL's [Linux AMD64 CEF test](https://github.com/themuffinator/FnQL/blob/main/docs/fnql/WEBUI_BACKEND.md#linux-amd64-offscreen-cef)
+rendered the retail menu. The fnTech3 client remains i686, so it cannot
+load that AMD64 library. Its browser integration still needs a compatible
+runtime and a separate test with the Quake Live profile. The minqlx
+bridge awaits licensing review.
