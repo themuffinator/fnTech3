@@ -33,7 +33,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * It retains every profile; native module loaders enforce host ABI limits.
  */
 #if !defined( Q3_VM ) && !defined( __ASSEMBLER__ )
-#if defined( FNTECH3_Q3_ONLY )
+#if defined( FNTECH3_QL_LINUX_SERVER )
+#if !defined( __linux__ ) || ( !defined( __x86_64__ ) && !defined( __aarch64__ ) ) || defined( FNTECH3_Q3_ONLY )
+#error "The experimental QL Linux server requires Linux x86_64 or aarch64"
+#endif
+typedef char fntech3_ql_linux_server_requires_64_bits[( sizeof( void * ) == 8 ) ? 1 : -1];
+#elif defined( FNTECH3_Q3_ONLY )
 #if !defined( _WIN32 ) || ( !defined( _M_AMD64 ) && !defined( __x86_64__ ) )
 #error "fnTech3 Q3-only diagnostic builds require Windows x86_64"
 #endif

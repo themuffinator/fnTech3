@@ -1266,6 +1266,10 @@ class WebUiWiringTests(unittest.TestCase):
         self.assertIn('"ui_resourceBridgeSteamDataSourceFallbackOwner"', source)
         self.assertIn('flags == CVAR_NONEXISTENT', source)
         self.assertIn('"cl_webuiEnable"', source)
+        registered = source.split('cl_webuiEnable = Cvar_Get( "cl_webuiEnable",', 1)[1].split("CVAR_ARCHIVE_ND", 1)[0]
+        self.assertIn("defined( __linux__ )", registered.split('"1"')[0])
+        self.assertIn("defined( __x86_64__ )", registered.split('"1"')[0])
+        self.assertIn("CL_WebUI_RuntimeRequested() && CL_WebUI_RuntimeAvailable()", source)
         self.assertIn('"ui_browserAwesomiumProvider"', source)
         self.assertIn('"fs_game"', source)
         self.assertIn("static const clWebConfigCvarDefault_t cl_webStartMatchCvars[]", source)

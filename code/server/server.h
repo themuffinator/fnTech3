@@ -85,6 +85,8 @@ typedef struct {
 	serverState_t	state;
 	qboolean		restarting;			// if true, send configstring changes during SS_LOADING
 	int				pure;				// fixed at level spawn
+	int				numFnqlClientPaks;
+	int				fnqlClientPakChecksums[8];
 	int				maxclients;			// fixed at level spawn
 	int				serverId;			// changes each server start
 	int				restartedServerId;	// changes each map restart
@@ -740,7 +742,7 @@ void		SV_SteamStats_ProcessEvent( unsigned int steamIdLow, unsigned int steamIdH
 				const void *clientStats, const char *eventName, const void *payload );
 void		SV_FlushAllSteamStats( void );
 void		SV_HandleSteamProviderEvent( unsigned int type, int result,
-				uint64_t subjectId );
+				uint64_t subjectId, uint64_t response );
 // Retail Quake Live qagame query exports (native structured ABI only). Each
 // answers its documented neutral value when the loaded module lacks the slot.
 qboolean	SV_GameQueryExportsAvailable( void );

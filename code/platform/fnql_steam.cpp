@@ -12,6 +12,9 @@ version.
 */
 
 #include "fnql_steam.h"
+#if defined(__linux__)
+# include "steam_linux_runtime.hpp"
+#endif
 
 #include "../qcommon/qcommon.h"
 
@@ -55,7 +58,9 @@ constexpr const char *kSteamApiName = "libsteam_api.dylib";
 using LibraryHandle = void *;
 #else
 constexpr const char *kDefaultProviderName = "libfnql_steam.so";
+# if !defined(__linux__)
 constexpr const char *kSteamApiName = "libsteam_api.so";
+# endif
 using LibraryHandle = void *;
 #endif
 
@@ -446,7 +451,20 @@ void BuildCandidatePaths(const char *configured,
 		baseRoot, PATH_SEP, name);
 }
 
-void BuildSteamApiPath(const char *configured, char *target, size_t capacity) {
+const char *SteamInstallRoot() {
+#if defined(__linux__)
+	// fs_steampath is a protected startup setting. A SteamCMD server may
+	// have no desktop Steam library or user behind it.
+	const char *path = Cvar_VariableString("fs_steampath");
+	if (path && *path) return path;
+#endif
+	return Sys_SteamPath(COM_GAME_QUAKELIVE);
+}
+
+void BuildSteamApiPath(const char *configured, const char *retailPath, char *target, size_t capacity) {
+#if defined(__linux__)
+	fnql::steam::linux_runtime::SelectApi(retailPath, configured, target, capacity);
+#else
 	if (configured && configured[0]) {
 		if (IsAbsolutePath(configured)) {
 			CopyText(target, capacity, configured);
@@ -455,13 +473,13 @@ void BuildSteamApiPath(const char *configured, char *target, size_t capacity) {
 		}
 		return;
 	}
-	const char *retailPath = Sys_SteamPath( COM_GAME_QUAKELIVE );
 	if (!retailPath || !retailPath[0]) {
 		target[0] = '\0';
 		return;
 	}
 	Com_sprintf(target, static_cast<int>(capacity), "%s%c%s",
 		retailPath, PATH_SEP, kSteamApiName);
+#endif
 }
 
 #if defined(_WIN32)
@@ -564,7 +582,8 @@ uint64_t ValidatedCapabilities(const fnqlSteamProvider_t *provider,
 		|| !provider->update_game_server) {
 		capabilities &= ~(FNQL_STEAM_CAP_GAME_SERVER
 			| FNQL_STEAM_CAP_GAME_SERVER_STATS
-			| FNQL_STEAM_CAP_GAME_SERVER_ACCOUNT);
+			| FNQL_STEAM_CAP_GAME_SERVER_ACCOUNT
+			| FNQL_STEAM_CAP_GAME_SERVER_HEARTBEATS);
 	}
 	if (!FNQL_HAS_PROVIDER_FIELD(store_user_stats)
 		|| !provider->get_user_stat_i32 || !provider->set_user_stat_i32
@@ -844,9 +863,9 @@ SteamSession StartSteamProvider(uint32_t roles, const cvar_t *enabled,
 	startup.abi_version = FNQL_STEAM_ABI_VERSION;
 	startup.app_id = kQuakeLiveAppId;
 	startup.roles = roles;
-	CopyText(startup.retail_install_path, sizeof(startup.retail_install_path),
-		Sys_SteamPath(COM_GAME_QUAKELIVE));
-	BuildSteamApiPath(steamApiName, startup.steam_api_path,
+	const char *installRoot = SteamInstallRoot();
+	CopyText(startup.retail_install_path, sizeof(startup.retail_install_path), installRoot);
+	BuildSteamApiPath(steamApiName, installRoot, startup.steam_api_path,
 		sizeof(startup.steam_api_path));
 	if (!startup.steam_api_path[0]) {
 		char providerDisplayName[FNQL_STEAM_NAME_CAPACITY];
@@ -857,7 +876,7 @@ SteamSession StartSteamProvider(uint32_t roles, const cvar_t *enabled,
 		state.library = nullptr;
 		state.provider = nullptr;
 		EnterNonSteamFallback("rejected", providerDisplayName, providerVersion,
-			"Steam API path is unavailable or com_steamApi is not absolute.");
+			"Steam API unavailable. Check fs_steampath, the library architecture and the absolute com_steamApi path.");
 		return SteamSession::Resolved;
 	}
 	CopyText(startup.product_name, sizeof(startup.product_name), "FnQL");

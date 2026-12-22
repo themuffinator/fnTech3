@@ -1,0 +1,88 @@
+# Quake Live Linux dedicated servers
+
+On 22 December 2026 we tested fnTech3 under Ubuntu 24.04 in WSL2 against
+[QLDS build 1168250](2026-12-22-ql-linux-inventory.md). These results
+apply to the Quake Live profile. The [test record](2026-12-22-ql-linux-servers.json)
+identifies the local builds. The [roadmap](roadmap/ql-linux.md) tracks
+the remaining gates.
+
+| Host | Retail module and Steam | FnQL-game |
+| --- | --- | --- |
+| i686 | `qagamei386.so`, connected anonymously | Bot on Campgrounds |
+| AMD64 | `qagamex64.so`, connected anonymously | Bot on Campgrounds |
+| ARM64 under QEMU | Neither service is available in the depot for this CPU | Bot on Campgrounds |
+
+## Reproduce the checks
+
+Use the [dedicated build instructions](../../BUILD.md#linux).
+The new `-Dql-linux-server=true` option requires Linux, the server target
+and a matching 64-bit C and C++ compiler. Meson rejected a client build
+and an i686 build with that option. Without it, shared Linux builds
+remain i686. The experimental binaries reject other profiles before
+activation. They have no release artifacts.
+
+Give `QLDS`, `SERVER`, `PROVIDER` and `MODULE` absolute paths. Choose the
+files for the same architecture. On AMD64 the two checks are
+
+```sh
+python3 scripts/ql_linux_steam_probe.py --arch x86_64 \
+  --qlds "$QLDS" --engine "$SERVER" --provider "$PROVIDER"
+python3 scripts/ql_linux_game_probe.py --arch x86_64 \
+  --qlds "$QLDS" --engine "$SERVER" --module "$MODULE"
+```
+
+Use `--arch i686` for the existing dedicated build. For the ARM64 game
+test use `--arch aarch64 --qemu-arm64` on a cross-build machine. The
+emulator uses the Ubuntu cross sysroot. Only native hardware can qualify
+ARM64 performance and networking.
+
+The first check uses the retail module and a private provider built
+against fnTech3's ABI. It starts an unlisted secure server, checks the
+three actual library mappings, waits for both the logged-on state and
+connected callback, verifies the map and pure mode, and shuts down.
+Repeat with `--explicit-api` for the override. The second check stages
+the matching server module in a fresh home, adds Sarge and verifies the
+module name, map, bot and shutdown.
+
+For manual use, set `fs_steampath` to the QLDS root. Set
+`com_steamProvider` to the matching `libfnql_steam.so`. In the server
+process, set `LD_LIBRARY_PATH` to the depot root on i686 or its
+`linux64` directory on AMD64. This gives Steam access to the matching
+`steamclient.so`. Both the detected API and an absolute override worked.
+Relative, missing and wrong-CPU overrides left the provider inactive.
+The provider and Valve's libraries stay out of release archives.
+
+## Game and package boundaries
+
+Only the Quake Live profile uses `vm_gameProvider fnql`. Place
+`fnql_qagamei386.so`, `fnql_qagamex86_64.so` or `fnql_qagameaarch64.so`
+in the appropriate `baseq3`. The loader checks the product, module, native
+API, structured entry point, retail wire capability and QL bot layout.
+The x86 builds default to the retail module. ARM64 defaults to FnQL-game.
+
+On a pure Quake Live server, `sv_fnqlClientModules 1` advertises checksums
+of trusted packages for enabled Windows and Linux client architectures.
+Each architecture contributes its first visible package. The default is
+off. With distinct i686 and AMD64 client packages mounted, all three hosts
+published two checksums with the switch on and none with it off. This
+does not prove that a native client can join a stock retail server.
+
+The [opt-in extension host](../fnql/SERVER_EXTENSIONS.md) ran the recorder
+with both game providers on i686 and AMD64, and with FnQL-game under
+ARM64 emulation. An operator message reached the
+recorder, an intentional failure unloaded it, and a reload restored
+events while the same map stayed up.
+
+## Evidence limits
+
+The two x86 servers returned protocol 91 to a loopback `getinfo` query.
+Both engines and QLDS changed from Campgrounds to Blood Run. QLDS did
+not answer the timed `getinfo` check. A2S_INFO timed out for all three
+implementations with listing disabled. Live ticket admission, public
+listing, VAC, stats and unattended Workshop remain open. No Windows
+retail client joined a fnTech3 server in these tests.
+
+On Linux i686 the WebUI format test identified 1,024 resources in
+the installed version 4 data pack. The Quake Live profile now requests
+a browser by default. Offscreen CEF integration is still open. The
+minqlx bridge awaits licensing review.

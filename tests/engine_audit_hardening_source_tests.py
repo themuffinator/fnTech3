@@ -155,11 +155,23 @@ class FilesystemAndModuleTests(unittest.TestCase):
         free = body(source, "void VM_Free( vm_t *vm ) {", "void VM_Clear( void ) {")
         self.assertLess(free.index("Sys_UnloadLibraryHeld( vm->dllHandle );"), free.index("VM_ReleaseNativeCacheFile( vm->index );"))
         load = body(source, "static void * QDECL VM_LoadDll(", "vm_t *VM_CreateHosted(")
-        self.assertEqual(load.count("Sys_UnloadLibrary( libHandle );"), 4)
-        self.assertGreaterEqual(load.count("VM_ReleaseNativeCacheFile( index );"), 4)
+        # The fifth rejection path checks the optional QL companion's ABI.
+        self.assertEqual(load.count("Sys_UnloadLibrary( libHandle );"), 5)
+        for rejected in load.split("Sys_UnloadLibrary( libHandle );")[1:]:
+            self.assertTrue(rejected.lstrip().startswith("VM_ReleaseNativeCacheFile( index );"))
         for loader in ("static void *VM_LoadDllFromPakCache(", "static void *VM_LoadPinnedDll("):
             block = body(source, loader, "\n}")
             self.assertIn("VM_DiscardNativeCacheFile( cachePath );", block)
+
+    def test_companion_is_an_explicit_ql_game_choice_checked_before_dllentry(self) -> None:
+        source = read("code/qcommon/vm.c")
+        load = body(source, "static void * QDECL VM_LoadDll(", "vm_t *VM_CreateHosted(")
+        self.assertIn("index == VM_GAME && Com_GameIsQuakeLive()", load)
+        self.assertIn('Cvar_VariableString( "vm_gameProvider" ), "fnql"', load)
+        self.assertLess(load.index("VM_QLServerModuleMatches("), load.index("dllEntryNative( &moduleExports"))
+        self.assertIn("FNQL_MODULE_CAP_RETAIL_WIRE | FNQL_MODULE_CAP_QL_BOT_ENTITIES", source)
+        self.assertIn("info->nativeApi == VM_GetExpectedNativeApiVersion( VM_GAME )", source)
+        self.assertIn("entryAbi != VM_DLL_ENTRY_STRUCTURED", load)
 
 
 class ServerStateTests(unittest.TestCase):

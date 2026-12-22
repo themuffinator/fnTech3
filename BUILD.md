@@ -34,8 +34,9 @@ cannot load them. Build, test, package and run:
 - **Linux i686** -- the dedicated-server proof target, with a maintained client
   for Quake III Arena and engine development.
 
-macOS is disabled and unsupported, and fnTech3 does not build, test, package
-or launch ARM, PowerPC, BSD or other non-x86 targets. The legacy-named Windows x64 RTX
+There is also an opt-in Quake Live [Linux server](#linux) for AMD64 and
+ARM64. Shared builds remain x86. macOS, PowerPC and BSD remain unsupported.
+The legacy-named Windows x64 RTX
 diagnostic build below is x86_64 and makes a narrower, separately documented
 claim; it does not satisfy the shared-profile gates.
 
@@ -572,11 +573,28 @@ run `meson subprojects download fontstash minimp3 imgui` (see
 
 ## Linux
 
+For an experimental Quake Live dedicated server, use one of the following
+builds on Ubuntu 24.04. The ARM64 cross file uses the GNU cross compiler and
+QEMU user mode. These builds accept only the Quake Live profile and leave
+the client and public release targets unchanged.
+
+```sh
+meson setup build/ql-amd64 -Dql-linux-server=true -Dbuild-client=false -Dsdl=disabled
+meson compile -C build/ql-amd64 fntech3.ded.x86_64
+meson setup build/ql-arm64 --cross-file misc/meson/linux-aarch64.ini \
+  -Dql-linux-server=true -Dbuild-client=false -Dsdl=disabled -Dcurl=disabled
+meson compile -C build/ql-arm64 fntech3.ded.aarch64
+```
+
+See the [server checks](docs/fntech3/2026-12-22-ql-linux-servers.md)
+for the Steam runtime paths, the optional FnQL-game provider and the
+limits of the ARM64 tests.
+
 Linux i686 builds serve two purposes:
 
 - **Dedicated servers.** A Quake Live server loads the retail
-  `qagamei386.so` from `baseq3/bin.pk3`; fnTech3 does not build or validate
-  the `qagamex64.so` alternative in the same archive. The archive's Win32
+  `qagamei386.so` from `baseq3/bin.pk3`. The opt-in AMD64 server loads
+  `qagamex64.so` from the same archive. The archive's Win32
   `qagamex86.dll`, `cgamex86.dll` and `uix86.dll` are PE files: `dlopen`
   cannot load PE32 DLLs, so the Linux server does not rename or emulate them.
   Enemy Territory's Linux modules are `qagame.mp.i386.so`, `cgame.mp.i386.so`

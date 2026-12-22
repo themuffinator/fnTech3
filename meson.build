@@ -69,6 +69,7 @@ if darwin
 endif
 cpu_family = host_machine.cpu_family()
 q3_only = get_option('q3-only')
+ql_linux_server = get_option('ql-linux-server')
 # All game profiles are always available; legacy development options are no-ops.
 fnql_x86_target_probe = '''
 #if !defined(_M_IX86) && !defined(__i386__)
@@ -78,7 +79,16 @@ typedef char fnql_pointer_width_must_be_32_bits[(sizeof(void *) == 4) ? 1 : -1];
 int main(void) { return 0; }
 '''
 fnql_target_is_32bit_x86 = cc.compiles(fnql_x86_target_probe, name: '32-bit x86 target')
-if q3_only
+if ql_linux_server
+  if q3_only or not linux or get_option('build-client') or not get_option('build-server') or not ['x86_64', 'aarch64'].contains(cpu_family)
+    error('Use -Dql-linux-server=true only for Linux x86_64 or aarch64 with -Dbuild-client=false -Dbuild-server=true.')
+  endif
+  linux_server_macro = cpu_family == 'aarch64' ? '__aarch64__' : '__x86_64__'
+  linux_server_probe = '#if !defined(__linux__) || !defined(' + linux_server_macro + ')\n#error Wrong server target\n#endif\ntypedef char check_width[sizeof(void*) == 8 ? 1 : -1];'
+  if not cc.compiles(linux_server_probe) or not cpp.compiles(linux_server_probe)
+    error('Linux dedicated server compilers do not target the selected 64-bit ABI.')
+  endif
+elif q3_only
   q3_x64_target_probe = '''
 #if !defined(_WIN32) || (!defined(_M_AMD64) && !defined(__x86_64__))
 #error Q3-only diagnostic builds require Windows x86_64
@@ -120,6 +130,8 @@ binary_suffix = ''
 if q3_only
   renderer_arch = 'x86_64'
   binary_suffix = '-q3'
+elif ql_linux_server
+  binary_suffix = '.' + cpu_family
 endif
 
 client_binary_name = 'fntech3' + binary_suffix
@@ -132,6 +144,9 @@ dll_link_args = []
 if q3_only
   common_c_args += ['-DFNTECH3_Q3_ONLY=1']
   common_cpp_args += ['-DFNTECH3_Q3_ONLY=1']
+elif ql_linux_server
+  common_c_args += ['-DFNTECH3_QL_LINUX_SERVER=1']
+  common_cpp_args += ['-DFNTECH3_QL_LINUX_SERVER=1']
 endif
 
 if cc.get_argument_syntax() == 'gcc'
@@ -2706,6 +2721,28 @@ test('fnql_factory_runtime_source', python,
 test('fnql_retail_factory_probe', python,
   args: [files('tests/retail_factory_probe_tests.py'), '--meson'],
 )
+ql_client_packages_tests = executable('ql_client_packages_tests',
+  'tests/ql_client_packages_tests.cpp',
+  install: false)
+test('ql_client_packages', ql_client_packages_tests)
+
+if linux
+  if build_server
+    ql_recorder = shared_module('ql_extension_recorder', 'tests/ql_extension_recorder.c',
+      install: false)
+    ql_extension_tests = executable('ql_extension_tests', 'tests/ql_extension_tests.cpp',
+      dependencies: cpp.find_library('dl'), install: false)
+    test('ql_extension', ql_extension_tests, args: [ql_recorder])
+  endif
+  linux_steam_runtime_tests = executable('ql_linux_steam_runtime_tests',
+    'tests/steam_linux_runtime_tests.cpp',
+    install: false)
+  test('ql_linux_steam_runtime', linux_steam_runtime_tests)
+endif
+test('ql_linux_inventory', python,
+  args: files('tests/ql_linux_inventory_tests.py'),
+  workdir: meson.project_source_root())
+
 test('fnql_steam_provider_source', python,
   args: files('tests/steam_provider_source_tests.py'),
 )

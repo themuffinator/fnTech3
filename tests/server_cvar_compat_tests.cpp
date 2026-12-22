@@ -107,6 +107,12 @@ void TestSteamIdentity()
 
 	CHECK( std::string_view( fnql::server::cvars::kRetailSteamServerVersion ) == "1069" );
 	CHECK( std::string_view( fnql::server::cvars::kRetailSteamServerProduct ) == "Quake Live" );
+	using fnql::server::cvars::SteamAuthFailure;
+	CHECK( SteamAuthFailure( 0 ) == "Platform authentication failed" );
+	CHECK( SteamAuthFailure( 1 ) == "Failed to authenticate with Steam: User not connected to Steam" );
+	CHECK( SteamAuthFailure( 6 ) == "Failed to authenticate with Steam: Issuer canceled auth ticket" );
+	CHECK( SteamAuthFailure( 9 ) == "Failed to authenticate with Steam: Game ban on record" );
+	CHECK( SteamAuthFailure( 10 ) == "Failed to authenticate with Steam: (Err:10)" );
 	CHECK( SteamGameDescription( 0 ) == "Free For All" );
 	CHECK( SteamGameDescription( 1 ) == "Duel" );
 	CHECK( SteamGameDescription( 4 ) == "Clan Arena" );

@@ -35,6 +35,7 @@ and one exported function: Perform
 */
 
 #include "vm_local.h"
+#include "fnql_module.h"
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -449,6 +450,14 @@ void VM_Init( void ) {
 	Cvar_Get( "vm_cgame", moduleDefault, CVAR_ARCHIVE | CVAR_PROTECTED );
 #endif
 	Cvar_Get( "vm_game", moduleDefault, CVAR_ARCHIVE | CVAR_PROTECTED );
+	if ( Com_GameIsQuakeLive() ) {
+#if defined( FNTECH3_QL_LINUX_SERVER ) && defined( __aarch64__ )
+		const char *providerDefault = "fnql";
+#else
+		const char *providerDefault = "retail";
+#endif
+		Cvar_Get( "vm_gameProvider", providerDefault, CVAR_ARCHIVE | CVAR_PROTECTED | CVAR_LATCH );
+	}
 
 	Cmd_AddCommand( "vmprofile", VM_VmProfile_f );
 	Cmd_AddCommand( "vminfo", VM_VmInfo_f );
@@ -2221,6 +2230,24 @@ static qboolean VM_AssignDllFunction( void *destination, size_t destinationSize,
 	return qtrue;
 }
 
+// Only the QL server has a second native owner. A structured qagame receives
+// QL-sized bot records, so older modules lacking that capability cannot run.
+static qboolean VM_QLServerModuleMatches( void *library ) {
+	fnqlGetModuleInfo_t getInfo = NULL;
+	const fnqlModuleInfo_t *info;
+	const unsigned required = FNQL_MODULE_CAP_RETAIL_WIRE | FNQL_MODULE_CAP_QL_BOT_ENTITIES;
+	void *symbol = Sys_LoadFunction( library, FNQL_MODULE_INFO_SYMBOL );
+	if ( !symbol || !VM_AssignDllFunction( &getInfo, sizeof( getInfo ), symbol, FNQL_MODULE_INFO_SYMBOL ) ) {
+		return qfalse;
+	}
+	info = getInfo();
+	return info && info->size >= (int)( offsetof( fnqlModuleInfo_t, nativeApi ) + sizeof( info->nativeApi ) )
+		&& info->infoVersion == FNQL_MODULE_INFO_VERSION && info->product && info->module
+		&& info->version && info->version[0] && !strcmp( info->product, FNQL_MODULE_PRODUCT )
+		&& !strcmp( info->module, "qagame" ) && info->nativeApi == VM_GetExpectedNativeApiVersion( VM_GAME )
+		&& ( info->capabilities & required ) == required ? qtrue : qfalse;
+}
+
 static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 		vmMainFunc_t *entryPoint, dllSyscall_t systemcalls, void **dllExports,
 		void *dllImports, int *dllApiVersion, qboolean pinnedOnly ) {
@@ -2238,6 +2265,8 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 	int moduleApiVersion = 0;
 	unsigned candidate;
 	int installationRoot;
+	const qboolean companion = index == VM_GAME && Com_GameIsQuakeLive()
+		&& !Q_stricmp( Cvar_VariableString( "vm_gameProvider" ), "fnql" ) ? qtrue : qfalse;
 
 	/* Publish callable pointers only after accepting the library. A failed
 	 * native attempt may fall back to QVM loading, where a stale vmMain would
@@ -2252,11 +2281,16 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 
 	libHandle = NULL;
 	filename[0] = '\0';
-	for ( candidate = 0; Com_GameManagerNativeModuleCandidate( Com_GameProfile(),
-		name, ARCH_STRING, DLL_EXT, candidate, filename, sizeof( filename ), &installationRoot ); ++candidate ) {
-		libHandle = VM_OpenNativeModule( index, filename, pinnedOnly, installationRoot ? qtrue : qfalse );
-		if ( libHandle ) {
-			break;
+	if ( companion ) {
+		Q_strncpyz( filename, "fnql_qagame" ARCH_STRING DLL_EXT, sizeof( filename ) );
+		libHandle = VM_OpenNativeModule( index, filename, pinnedOnly, qfalse );
+	} else {
+		for ( candidate = 0; Com_GameManagerNativeModuleCandidate( Com_GameProfile(),
+			name, ARCH_STRING, DLL_EXT, candidate, filename, sizeof( filename ), &installationRoot ); ++candidate ) {
+			libHandle = VM_OpenNativeModule( index, filename, pinnedOnly, installationRoot ? qtrue : qfalse );
+			if ( libHandle ) {
+				break;
+			}
 		}
 	}
 
@@ -2282,6 +2316,12 @@ static void * QDECL VM_LoadDll( vmIndex_t index, const char *name,
 	}
 
 	entryAbi = VM_SelectDllEntryAbi( dllEntry, moduleEntryPoint, dllExports, dllImports, dllApiVersion );
+	if ( companion && ( entryAbi != VM_DLL_ENTRY_STRUCTURED || !VM_QLServerModuleMatches( libHandle ) ) ) {
+		Com_Printf( "VM_LoadDll: rejected incompatible FnQL-game server module '%s'\n", filename );
+		Sys_UnloadLibrary( libHandle );
+		VM_ReleaseNativeCacheFile( index );
+		return NULL;
+	}
 	moduleApi = VM_ModuleApiForDllEntryAbi( entryAbi );
 	if ( !Com_GameProfileAllowsModuleApi( Com_GameProfile(), moduleApi ) ) {
 		Com_Printf( "VM_LoadDll(%s) rejected %s native module for the %s profile\n",

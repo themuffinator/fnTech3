@@ -856,6 +856,14 @@ def validate_linux_distribution_files(
     *,
     archive_name: str,
 ) -> None:
+    # QLDS owns these libraries. The private provider has no pinned Linux
+    # release yet. A local qualification binary must stay out of archives.
+    excluded = {"libsteam_api.so", "steamclient.so", "libsteamwebrtc.so",
+                "libfnql_steam.so", "fnql_steam.so"}
+    for member in members:
+        filename = member.name.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        if any(filename == name or filename.startswith(name + ".") for name in excluded):
+            raise ValueError(f"{archive_name} contains an unapproved Steam runtime: {member.name}")
     by_name = {member.name: member for member in members}
     required_elf_names = set(LINUX_RELEASE_EXECUTABLES)
     missing_executables = [

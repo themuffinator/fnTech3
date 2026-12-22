@@ -8,22 +8,22 @@ and the [compatibility ledger](../COMPATIBILITY.md).
 
 ## QLINUX completion checkpoints
 
-As of 22 December 2026, all ten tasks remain open. The estimated 5% covers
-the first comparison of the files shipped by Steam. Shared build targets,
-client providers and release policy are unchanged.
+As of 22 December 2026, all ten tasks remain open. The estimated 20% includes
+the [local server tests](../2026-12-22-ql-linux-servers.md). Shared build
+targets, client providers and release policy are unchanged.
 
 | Task / state | Evidence so far | Remaining work |
 | --- | --- | --- |
 | QLINUX-01 — Partial | [QLDS and desktop inventory](../2026-12-22-ql-linux-inventory.md) | Compare startup, calls, traffic and operator requirements. |
-| QLINUX-02 — Not started | Linux provider loader exists. | Qualify the actual runtime on each eligible architecture. |
-| QLINUX-03 — Not started | The baseline supports protocol 91. | Validate retail clients on Linux hosts. |
-| QLINUX-04 — Decision pending | No retail ARM64 module in the observed package. | Decide target and game provider, then test on hardware. |
-| QLINUX-05 — Not started | Existing RCON and stats integrations remain available. | Design and test a native extension interface. |
-| QLINUX-06 — Decision pending | No minqlx host. | Review plugin needs and Python distribution. |
-| QLINUX-07 — Decision pending | Retail Awesomium is Windows x86. | Determine how to host the retail document on Linux. |
+| QLINUX-02 — Partial | Live anonymous GameServer login on i686 and AMD64. | Verify player tickets, listing, stats and Workshop. |
+| QLINUX-03 — Partial | Protocol 91 query and map changes on both x86 servers. | Validate real retail joins, play and operator traffic. |
+| QLINUX-04 — Partial | Opt-in ARM64 server and FnQL-game bot under QEMU. | Test hardware, native Steam and packaging. |
+| QLINUX-05 — Partial | [Native event recorder](../../fnql/SERVER_EXTENSIONS.md) with both providers. | Complete actions, scheduling, permissions and game events. |
+| QLINUX-06 — On hold | No minqlx host. | Await licensing review before implementing the bridge. |
+| QLINUX-07 — Partial | The i686 resource and backend tests pass. | Implement and qualify the retail document and script bridge. |
 | QLINUX-08 — Decision pending | Shared builds remain x86. | Qualify AMD64 modules, Steam and play. |
 | QLINUX-09 — Decision pending | ARM64 client disabled. | Assess native dependencies and hardware. |
-| QLINUX-10 — Decision pending | The retail purity proof names `cgamex86.dll`. | Establish what a stock server will accept. |
+| QLINUX-10 — Partial | Opt-in package publication across client architectures. | Establish what a stock server will accept. |
 
 ## QLINUX task evidence and acceptance
 
@@ -40,11 +40,10 @@ client providers and release policy are unchanged.
 - [ ] **QLINUX-03 — P1, qualification. Host retail clients.**
   Prove direct and browser joins, pure play, Workshop retrieval, map changes
   and reconnects with stock clients. Compare A2S and ZMQ against QLDS.
-  Repeat on AMD64 only after target approval. Check staged binaries, game
+  Repeat on the AMD64 dedicated target. Check staged binaries, game
   discovery and the other profiles before release.
-- [ ] **QLINUX-04 — P2, decision. Establish ARM64 hosting requirements.**
-  Review [deferred FnQL-game hosting](../2026-12-10-fnql-upstream-sync.md#not-ported)
-  and the availability of a legitimate ARM64 Steam runtime. Require native
+- [ ] **QLINUX-04 — P2, qualification. Establish ARM64 hosting requirements.**
+  Verify the availability of a legitimate ARM64 Steam runtime. Require native
   Ubuntu hardware, module, network and package tests before support claims.
 - [ ] **QLINUX-05 — P1, implementation. Add optional server extensions.**
   Define a versioned interface for commands, events, permissions, logging
@@ -54,8 +53,8 @@ client providers and release policy are unchanged.
   Review licensing and runtime ownership first. Test an optional Python
   adapter with unmodified plugins, event ordering, commands, storage and
   reload. Publish the supported capabilities for each game module.
-- [ ] **QLINUX-07 — P1, decision. Run the retail WebUI.**
-  Evaluate Linux runtime options, including offscreen CEF if approved.
+- [ ] **QLINUX-07 — P1, implementation. Run the retail WebUI.**
+  Use offscreen CEF on Linux.
   Keep Windows x86 Awesomium intact. Verify the installed `web.pak`,
   `asset://ql/`, synchronous `qz_instance` calls, input and renderer restarts.
 - [ ] **QLINUX-08 — P1, decision. Establish the AMD64 client path.**
