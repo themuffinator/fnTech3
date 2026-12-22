@@ -28,6 +28,22 @@ All roadmap work must uphold the twelve architecture invariants in
 | Loader static scratch | `R_LoadImage` (`static char localName`), `va()` rotating buffers and `cm_patch.c` static arrays are single-threaded and must move to stack or per-worker storage before off-thread execution. |
 | GPU context rules | OpenGL uploads remain on the main context thread; Vulkan image creation/binding (`allocate_and_bind_image_memory`) stays serialized or explicitly synchronized while uploads batch through a staging ring. |
 
+## Quake Live on Linux
+
+The [QLINUX track](ql-linux.md) follows the same task IDs as FnQL. Its
+first comparison uses fnTech3 at `a4be501b`. Share observations about the
+retail files, then qualify each engine separately. fnTech3's [build
+rules](../../../BUILD.md) still limit shared builds to x86. Portability code
+alone does not enable an architecture. Keep the other fifteen profiles'
+installation, service and module choices unchanged.
+
+| Work | Required predecessor or boundary |
+| --- | --- |
+| Hosting | Start QLINUX-01 and the QLINUX-10 purity decision together. Use the inventory for QLINUX-02, then test QLINUX-03 with real clients. Prove i686 first. AMD64 needs its own shared-build decision, module ABI tests, real host and packaging checks. |
+| New targets | ARM64 hosting (QLINUX-04) needs an approved module provider, a native Steam runtime and hardware validation. Any new target needs its own CI, installation and release evidence. |
+| Operators | QLINUX-05 can start independently of Steam. QLINUX-06 needs the extension interface, plugin survey and licensing decision. Game-owned events need a separate module agreement. |
+| Client | QLINUX-07 can investigate WebUI resources independently. QLINUX-08 needs service, browser, architecture and module decisions. QLINUX-09 needs a separate target review. QLINUX-10 gates claims about playing on unchanged retail pure servers. |
+
 ## Delivery sequence and dependencies
 
 | Stage | Work to conduct | Exit condition |

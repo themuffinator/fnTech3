@@ -25,6 +25,9 @@ codebase:
 - [FnQL](https://github.com/themuffinator/FnQL) supplies the QL-oriented engine
   compatibility baseline. The imported reference is pinned at
   [`fce44fe714564621e6ceb79e3da7c53089646af2`](https://github.com/themuffinator/FnQL/commit/fce44fe714564621e6ceb79e3da7c53089646af2).
+  The Linux dedicated server inventory and its synthetic tests come from
+  [FnQL commit `a88af21`](https://github.com/themuffinator/FnQL/commit/a88af21346fd5b2d8ab16c2ea70d33ba8d67c2c4)
+  under GPL-2.0-or-later.
 
 The FnQuake3 worktree had uncommitted renderer, documentation, build, and test
 changes when the merger began. fnTech3 records only the pinned committed
