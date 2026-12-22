@@ -32,6 +32,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "filesystem_write_bounds.h"
+#include "filesystem_listing.h"
+#include <limits.h>
 #include "q3_pak_contract.h"
 #include "unzip.h"
 #include "quakelive_pk3_xor.h"
@@ -356,7 +358,7 @@ static	cvar_t		*fs_excludeReference;
 static	cvar_t		*fs_skipWorkshop;
 
 static	searchpath_t	*fs_searchpaths;
-static	int			fs_readCount;			// total bytes read
+static	unsigned int	fs_readCount;			// total bytes read
 static	int			fs_loadCount;			// total files read
 static	int			fs_loadStack;			// total files in memory
 static	int			fs_packFiles;			// total number of files in all loaded packs
@@ -712,17 +714,14 @@ static int FS_FileLengthByHandle( fileHandle_t f ) {
 FS_FileLength
 ================
 */
-static int FS_FileLength( FILE* h ) 
+static int FS_FileLength( FILE *h )
 {
-	int		pos;
-	int		end;
-
-	pos = ftell( h );
-	fseek( h, 0, SEEK_END );
+	long pos = ftell( h );
+	long end;
+	if ( pos < 0 || fseek( h, 0, SEEK_END ) ) return -1;
 	end = ftell( h );
-	fseek( h, pos, SEEK_SET );
-
-	return end;
+	if ( fseek( h, pos, SEEK_SET ) || end < 0 || end > INT_MAX ) return -1;
+	return (int)end;
 }
 
 
@@ -2085,6 +2084,7 @@ void FS_FCloseFile( fileHandle_t f ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
 
+	if ( f <= 0 || f >= MAX_FILE_HANDLES ) return;
 	fd = &fsh[ f ];
 
 	if ( fd->zipFile && fd->pak ) {
@@ -2574,7 +2574,7 @@ static int FS_ModuleReferenceFlag( const char *filename ) {
 
 static int FS_OpenFileInPak( fileHandle_t *file, pack_t *pak, fileInPack_t *pakFile, qboolean uniqueFILE ) {
 	fileHandleData_t *f;
-	unz_s *zfi;
+	fileHandle_t slot;
 	unzFile zipHandle;
 	FILE *temp;
 
@@ -2587,7 +2587,13 @@ static int FS_OpenFileInPak( fileHandle_t *file, pack_t *pak, fileInPack_t *pakF
 	}
 	pak->referenced |= FS_ModuleReferenceFlag( pakFile->name );
 
+	// Both the handle length and the public return value are signed ints.
+	*file = FS_INVALID_HANDLE;
+	if ( pakFile->size > INT_MAX ) return -1;
+	slot = FS_HandleForFile();
+
 	if ( pak->format == PACK_FORMAT_PAK ) {
+		if ( pakFile->pos > (unsigned long)INT_MAX - pakFile->size ) return -1;
 		temp = Sys_FOpen( pak->pakFilename, "rb" );
 		if ( temp == NULL ) {
 			Com_Printf( S_COLOR_RED "Error opening %s@%s\n", pak->pakBasename, pakFile->name );
@@ -2602,7 +2608,7 @@ static int FS_OpenFileInPak( fileHandle_t *file, pack_t *pak, fileInPack_t *pakF
 			return -1;
 		}
 
-		*file = FS_HandleForFile();
+		*file = slot;
 		f = &fsh[ *file ];
 		FS_InitHandle( f );
 
@@ -2633,38 +2639,35 @@ static int FS_OpenFileInPak( fileHandle_t *file, pack_t *pak, fileInPack_t *pakF
 		}
 	}
 
+	// A nested read must never reset or free another open entry's decoder.
+	if ( ((unz_s *)pak->handle)->pfile_in_zip_read ) uniqueFILE = qtrue;
+	zipHandle = pak->handle;
 	if ( uniqueFILE ) {
-		// open a new file on the pakfile
 		zipHandle = unzReOpen( pak->readFilename ? pak->readFilename : pak->pakFilename, pak->handle );
-		if ( zipHandle == NULL ) {
-			Com_Printf( S_COLOR_RED "Couldn't reopen %s", pak->readFilename ? pak->readFilename : pak->pakFilename );
-			*file = FS_INVALID_HANDLE;
-			return -1;
-		}
-	} else {
-		zipHandle = pak->handle;
 	}
 
-	*file = FS_HandleForFile();
-	f = &fsh[ *file ];
-	FS_InitHandle( f );
+	if ( !zipHandle || unzSetCurrentFileInfoPosition( zipHandle, pakFile->pos ) != UNZ_OK ||
+		((unz_s *)zipHandle)->cur_file_info.uncompressed_size != pakFile->size ||
+		unzOpenCurrentFile( zipHandle ) != UNZ_OK ) {
+		if ( uniqueFILE && zipHandle ) unzClose( zipHandle );
+		if ( !pak->handleUsed ) {
+#ifdef USE_HANDLE_CACHE
+			if ( pak->next_h ) FS_RemoveFromHandleList( pak );
+#endif
+			unzClose( pak->handle );
+			pak->handle = NULL;
+		}
+		Com_Printf( S_COLOR_RED "Error opening %s@%s\n", pak->pakBasename, pakFile->name );
+		return -1;
+	}
 
+	*file = slot;
+	f = &fsh[slot];
+	FS_InitHandle( f );
 	f->zipFile = qtrue;
 	f->handleFiles.file.z = zipHandle;
 	f->handleFiles.unique = uniqueFILE;
-
 	Q_strncpyz( f->name, pakFile->name, sizeof( f->name ) );
-	zfi = (unz_s *)f->handleFiles.file.z;
-	// in case the file was new
-	temp = zfi->file;
-	// set the file position in the zip file (also sets the current file info)
-	unzSetCurrentFileInfoPosition( pak->handle, pakFile->pos );
-	// copy the file info into the unzip structure
-	Com_Memcpy( zfi, pak->handle, sizeof( *zfi ) );
-	// we copy this back into the structure
-	zfi->file = temp;
-	// open the file in the zip
-	unzOpenCurrentFile( f->handleFiles.file.z );
 	f->zipFilePos = pakFile->pos;
 	f->zipFileLen = pakFile->size;
 	f->pakIndex = pak->index;
@@ -2684,7 +2687,7 @@ static int FS_OpenFileInPak( fileHandle_t *file, pack_t *pak, fileInPack_t *pakF
 			pakFile->name, pak->pakFilename );
 	}
 
-	return zfi->cur_file_info.uncompressed_size;
+	return f->zipFileLen;
 }
 
 
@@ -2953,7 +2956,7 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
 
-	if ( f <= 0 || f >= MAX_FILE_HANDLES ) {
+	if ( f <= 0 || f >= MAX_FILE_HANDLES || len <= 0 || !buffer || !fsh[f].handleFiles.file.v ) {
 		return 0;
 	}
 
@@ -2962,7 +2965,7 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 	if ( !fsh[f].zipFile && fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) {
 		file = fsh[f].handleFiles.file.o;
 		entryPos = ftell( file );
-		if ( entryPos < 0 ) {
+		if ( entryPos < fsh[f].zipFilePos ) {
 			return 0;
 		}
 		entryRemaining = fsh[f].zipFileLen - ( entryPos - fsh[f].zipFilePos );
@@ -3087,102 +3090,54 @@ int FS_Seek( fileHandle_t f, long offset, fsOrigin_t origin ) {
 		return -1;
 	}
 
-	if ( fsh[f].zipFile == qtrue ) {
-		//FIXME: this is really, really crappy
-		//(but better than what was here before)
-		byte	buffer[PK3_SEEK_BUFFER_SIZE];
-		int		remainder;
-		int		currentPosition = FS_FTell( f );
+	if ( f <= 0 || f >= MAX_FILE_HANDLES || !fsh[f].handleFiles.file.v ) return -1;
 
-		// change negative offsets into FS_SEEK_SET
-		if ( offset < 0 ) {
-			switch( origin ) {
-				case FS_SEEK_END:
-					remainder = fsh[f].zipFileLen + offset;
-					break;
+	if ( fsh[f].zipFile || ( fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) ) {
+		const int length = fsh[f].zipFileLen;
+		const int current = FS_FTell( f );
+		int base, target;
+		unzFile zip;
+		byte buffer[PK3_SEEK_BUFFER_SIZE];
 
-				case FS_SEEK_CUR:
-					remainder = currentPosition + offset;
-					break;
+		if ( current < 0 || current > length ) return -1;
+		switch ( origin ) {
+		case FS_SEEK_SET: base = 0; break;
+		case FS_SEEK_CUR: base = current; break;
+		case FS_SEEK_END: base = length; break;
+		default:
+			Com_Error( ERR_FATAL, "Bad origin in FS_Seek" );
+			return -1;
+		}
+		// Clamp before addition, including LONG_MIN and LONG_MAX on Win32.
+		if ( offset < -base ) target = 0;
+		else if ( offset > length - base ) target = length;
+		else target = base + (int)offset;
 
-				case FS_SEEK_SET:
-				default:
-					remainder = 0;
-					break;
-			}
+		if ( !fsh[f].zipFile ) {
+			return fseek( FS_FileForHandle( f ), fsh[f].zipFilePos + target, SEEK_SET );
+		}
 
-			if ( remainder < 0 ) {
-				remainder = 0;
-			}
-
-			origin = FS_SEEK_SET;
+		// ZIP callers expect the requested offset on success, even when clamped.
+		if ( target == current ) return (int)offset;
+		zip = fsh[f].handleFiles.file.z;
+		if ( !((unz_s *)zip)->cur_file_info.compression_method ) {
+			return unzSeekStored( zip, target ) == UNZ_OK ? (int)offset : -1;
+		}
+		if ( target < current ) {
+			if ( unzSetCurrentFileInfoPosition( zip, fsh[f].zipFilePos ) != UNZ_OK ||
+				unzOpenCurrentFile( zip ) != UNZ_OK ) return -1;
 		} else {
-			if ( origin == FS_SEEK_END ) {
-				remainder = fsh[f].zipFileLen - currentPosition + offset;
-			} else {
-				remainder = offset;
-			}
+			// Reuse the inflater for all forward seeks, including absolute ones.
+			target -= current;
 		}
-
-		switch( origin ) {
-			case FS_SEEK_SET:
-				if ( remainder == currentPosition ) {
-					return offset;
-				}
-				if ( remainder > currentPosition ) {
-					// Absolute forward seeks can continue the current inflate stream.
-					// Restarting it here repeatedly decompresses the same prefix when
-					// codecs probe headers and seek within a packed sound.
-					remainder -= currentPosition;
-				} else {
-					unzSetCurrentFileInfoPosition( fsh[f].handleFiles.file.z, fsh[f].zipFilePos );
-					unzOpenCurrentFile( fsh[f].handleFiles.file.z );
-				}
-				//fallthrough
-
-			case FS_SEEK_END:
-			case FS_SEEK_CUR:
-				while( remainder > PK3_SEEK_BUFFER_SIZE ) {
-					FS_Read( buffer, PK3_SEEK_BUFFER_SIZE, f );
-					remainder -= PK3_SEEK_BUFFER_SIZE;
-				}
-				FS_Read( buffer, remainder, f );
-				return offset;
-
-			default:
-				Com_Error( ERR_FATAL, "Bad origin in FS_Seek" );
-				return -1;
+		while ( target > 0 ) {
+			int chunk = target > PK3_SEEK_BUFFER_SIZE ? PK3_SEEK_BUFFER_SIZE : target;
+			if ( FS_Read( buffer, chunk, f ) != chunk ) return -1;
+			target -= chunk;
 		}
+		return (int)offset;
 	} else {
-		FILE *file;
-		file = FS_FileForHandle( f );
-
-		if ( fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) {
-			long target;
-
-			switch ( origin ) {
-			case FS_SEEK_SET:
-				target = offset;
-				break;
-			case FS_SEEK_CUR:
-				target = FS_FTell( f ) + offset;
-				break;
-			case FS_SEEK_END:
-				target = fsh[f].zipFileLen + offset;
-				break;
-			default:
-				Com_Error( ERR_FATAL, "Bad origin in FS_Seek" );
-				return -1;
-			}
-
-			if ( target < 0 ) {
-				target = 0;
-			} else if ( target > fsh[f].zipFileLen ) {
-				target = fsh[f].zipFileLen;
-			}
-
-			return fseek( file, fsh[f].zipFilePos + target, SEEK_SET );
-		}
+		FILE *file = FS_FileForHandle( f );
 
 		switch( origin ) {
 		case FS_SEEK_CUR:
@@ -5644,59 +5599,12 @@ DIRECTORY SCANNING FUNCTIONS
 =================================================================================
 */
 
-static int FS_ReturnPath( const char *zname, char *zpath, int *depth ) {
-	int len, at, newdep;
-
-	newdep = 0;
-	zpath[0] = '\0';
-	len = 0;
-	at = 0;
-
-	while(zname[at] != 0)
-	{
-		if (zname[at]=='/' || zname[at]=='\\') {
-			len = at;
-			newdep++;
-		}
-		at++;
-	}
-	strcpy(zpath, zname);
-	zpath[len] = '\0';
-	*depth = newdep;
-
-	return len;
-}
-
-
 char *FS_CopyString( const char *in ) {
 	char *out;
 	//out = S_Malloc( strlen( in ) + 1 );
 	out = Z_Malloc( strlen( in ) + 1 );
 	strcpy( out, in );
 	return out;
-}
-
-
-/*
-==================
-FS_AddFileToList
-==================
-*/
-static int FS_AddFileToList( const char *name, char **list, int nfiles ) {
-	int		i;
-
-	if ( nfiles == MAX_FOUND_FILES - 1 ) {
-		return nfiles;
-	}
-	for ( i = 0 ; i < nfiles ; i++ ) {
-		if ( !Q_stricmp( name, list[i] ) ) {
-			return nfiles; // already in list
-		}
-	}
-	list[ nfiles ] = FS_CopyString( name );
-	nfiles++;
-
-	return nfiles;
 }
 
 
@@ -5739,9 +5647,8 @@ from all search paths
 ===============
 */
 static char **FS_ListFilteredFiles( const char *path, const char *extension, const char *filter, int *numfiles, int flags ) {
-	int				nfiles;
+	fsFileList_t	list;
 	char			**listCopy;
-	char			*list[MAX_FOUND_FILES];
 	const searchpath_t	*search;
 	int				i;
 	int				pathLength;
@@ -5749,7 +5656,6 @@ static char **FS_ListFilteredFiles( const char *path, const char *extension, con
 	int				length, pathDepth, temp;
 	pack_t			*pak;
 	fileInPack_t	*buildBuffer;
-	char			zpath[MAX_ZPATH];
 	qboolean		hasPatterns;
 	const char		*x;
 
@@ -5779,13 +5685,14 @@ static char **FS_ListFilteredFiles( const char *path, const char *extension, con
 		extension++;
 	}
 
-	pathLength = strlen( path );
+	pathLength = FS_ListPathInfo( path, &pathDepth, &temp );
 	if ( pathLength > 0 && ( path[pathLength-1] == '\\' || path[pathLength-1] == '/' ) ) {
 		pathLength--;
 	}
 
-	nfiles = 0;
-	FS_ReturnPath( path, zpath, &pathDepth );
+	list.count = 0;
+	list.slots = NULL;
+	list.mask = 0;
 
 	//
 	// search through the path, one element at a time, adding to list
@@ -5815,18 +5722,18 @@ static char **FS_ListFilteredFiles( const char *path, const char *extension, con
 					if ( !Com_FilterPath( filter, name ) )
 						continue;
 					// unique the match
-					nfiles = FS_AddFileToList( name, list, nfiles );
+					FS_AddFileToList( &list, name );
 				}
 				else {
 
-					zpathLen = FS_ReturnPath(name, zpath, &depth);
-
-					if ( (depth-pathDepth)>2 || pathLength > zpathLen || Q_stricmpn( name, path, pathLength ) ) {
+					// Reject unrelated directories before scanning the entire name.
+					if ( pathLength && Q_stricmpn( name, path, pathLength ) ) {
 						continue;
 					}
-
-					// check for extension match
-					length = (int)strlen( name );
+					length = FS_ListPathInfo( name, &depth, &zpathLen );
+					if ( depth - pathDepth > 2 || pathLength > zpathLen ) {
+						continue;
+					}
 
 					if ( fnamecallback ) {
 						// use custom filter
@@ -5854,7 +5761,7 @@ static char **FS_ListFilteredFiles( const char *path, const char *extension, con
 					if (pathLength) {
 						temp++;		// include the '/'
 					}
-					nfiles = FS_AddFileToList( name + temp, list, nfiles );
+					FS_AddFileToList( &list, name + temp );
 				}
 			}
 		} else if ( search->dir && ( search->policy != DIR_DENY || (flags & FS_MATCH_EXTERN) != 0 ) ) { // scan for files in the filesystem
@@ -5878,25 +5785,19 @@ static char **FS_ListFilteredFiles( const char *path, const char *extension, con
 						continue;
 				} // else - should be already filtered by Sys_ListFiles
 
-				nfiles = FS_AddFileToList( name, list, nfiles );
+				FS_AddFileToList( &list, name );
 			}
 			Sys_FreeFileList( sysFiles );
 		}		
 	}
 
-	// return a copy of the list
-	*numfiles = nfiles;
+	if ( list.slots ) Z_Free( list.slots );
+	*numfiles = list.count;
+	if ( !list.count ) return NULL;
 
-	if ( nfiles == 0 ) {
-		return NULL;
-	}
-
-	listCopy = Z_Malloc( ( nfiles + 1 ) * sizeof( listCopy[0] ) );
-	for ( i = 0; i < nfiles; i++ ) {
-		listCopy[i] = list[i];
-	}
-	listCopy[i] = NULL;
-
+	listCopy = Z_Malloc( ( list.count + 1 ) * sizeof( listCopy[0] ) );
+	Com_Memcpy( listCopy, list.names, list.count * sizeof( listCopy[0] ) );
+	listCopy[list.count] = NULL;
 	return listCopy;
 }
 
@@ -8676,22 +8577,26 @@ int	FS_FOpenFileByMode( const char *qpath, fileHandle_t *f, fsMode_t mode ) {
 
 
 int FS_FTell( fileHandle_t f ) {
-	int pos;
+	long pos;
+	if ( f <= 0 || f >= MAX_FILE_HANDLES || !fsh[f].handleFiles.file.v ) return -1;
 	if ( fsh[f].zipFile ) {
 		pos = unztell( fsh[f].handleFiles.file.z );
 	} else {
 		pos = ftell( fsh[f].handleFiles.file.o );
 		if ( fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) {
+			if ( pos < fsh[f].zipFilePos ) return -1;
 			pos -= fsh[f].zipFilePos;
 		}
 	}
-	return pos;
+	return pos < 0 || pos > INT_MAX ? -1 : (int)pos;
 }
 
 
 void FS_Flush( fileHandle_t f ) 
 {
-	fflush( fsh[f].handleFiles.file.o );
+	if ( f > 0 && f < MAX_FILE_HANDLES && !fsh[f].zipFile && fsh[f].handleFiles.file.o ) {
+		fflush( fsh[f].handleFiles.file.o );
+	}
 }
 
 

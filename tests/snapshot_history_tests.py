@@ -16,13 +16,13 @@ class SnapshotHistoryTests(unittest.TestCase):
         if not compiler:
             self.skipTest("C++ compiler unavailable")
         source = (ROOT / "code/client/cl_cgame.cpp").read_text(encoding="utf-8")
-        start = source.index("static clSnapshot_t *CL_FindSnapshot(")
+        start = source.index("static const clSnapshot_t *CL_FindSnapshot(")
         stop = source.index("static qboolean CL_GetSnapshot(", start)
         harness = r'''
 #include <cassert>
 #include <climits>
 #include <cstring>
-#include "code/qcommon/netchan_safety.hpp"
+#include "code/client/snapshot_history.hpp"
 constexpr int PACKET_BACKUP = 32, PACKET_MASK = 31, MAX_PARSE_ENTITIES = 2048;
 constexpr int ERR_DROP = 1;
 struct clSnapshot_t { bool valid; int messageNum, parseEntitiesNum, numEntities; };

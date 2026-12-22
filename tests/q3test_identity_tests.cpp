@@ -42,18 +42,25 @@ static Bytes Module(std::uint32_t stamp,std::initializer_list<const char *> name
 	return data;
 }
 struct Member { const char *name; std::uint32_t size,crc; };
-/* A central directory and end record only; the recognizer never reads the
- * members themselves. */
+/* The directory declares retail sizes and checksums, but each member has
+ * only one placeholder byte. The recognizer never reads the payloads. */
 static Bytes Pak(std::initializer_list<Member> members) {
-	Bytes directory;
+	Bytes data,directory;
 	for(const auto &member : members) {
-		Bytes record(46+std::strlen(member.name));
-		Put(record,0,4,0x02014b50u); Put(record,16,4,member.crc); Put(record,20,4,member.size);
-		Put(record,24,4,member.size); Put(record,28,2,static_cast<unsigned>(std::strlen(member.name)));
-		std::memcpy(record.data()+46,member.name,std::strlen(member.name));
+		const auto length=static_cast<unsigned>(std::strlen(member.name));
+		const auto offset=static_cast<std::uint32_t>(data.size());
+		Bytes local(30+length+1);
+		Put(local,0,4,0x04034b50u); Put(local,14,4,member.crc); Put(local,18,4,1);
+		Put(local,22,4,member.size); Put(local,26,2,length);
+		std::memcpy(local.data()+30,member.name,length);
+		data.insert(data.end(),local.begin(),local.end());
+		Bytes record(46+length);
+		Put(record,0,4,0x02014b50u); Put(record,16,4,member.crc); Put(record,20,4,1);
+		Put(record,24,4,member.size); Put(record,28,2,length); Put(record,42,4,offset);
+		std::memcpy(record.data()+46,member.name,length);
 		directory.insert(directory.end(),record.begin(),record.end());
 	}
-	Bytes data(64,0); const auto offset=static_cast<std::uint32_t>(data.size());
+	const auto offset=static_cast<std::uint32_t>(data.size());
 	data.insert(data.end(),directory.begin(),directory.end());
 	Bytes end(22); Put(end,0,4,0x06054b50u);
 	Put(end,8,2,static_cast<unsigned>(members.size())); Put(end,10,2,static_cast<unsigned>(members.size()));
@@ -83,7 +90,31 @@ static void Metadata() {
 	const auto module=Module(0x37a67322u,{"GetBotAIAPI","GetGameAPI"});
 	CHECK(q3t::Exports(module,"GetGameAPI") && q3t::Exports(module,"GetBotAIAPI") && !q3t::Exports(module,"vmMain"));
 	CHECK(q3t::Stamp(module)==0x37a67322u);
-	CHECK(q3t::EqualsFolded("MAPS/Q3Test1.BSP","maps/q3test1.bsp") && !q3t::EqualsFolded("maps/q3test1.bsp2","maps/q3test1.bsp"));
+}
+static void PakDirectory(const fs::path &scratch) {
+	const auto &release=q3t::releases[0];
+	const auto path=scratch/"metadata.pk3";
+	const Member config{"DEFAULT.CFG",q3t::defaultConfigSize,q3t::defaultConfigCrc};
+	const Member map{"MAPS\\Q3Test1.BSP",release.mapSize,release.mapCrc};
+	const auto valid=Pak({config,map});
+	Write(path,valid); CHECK(q3t::Pak(path,release));
+	Write(path,Pak({config,{"maps/q3test1.bsp2",release.mapSize,release.mapCrc}}));
+	CHECK(!q3t::Pak(path,release));
+	const auto directory=fntech3::install::LE32(valid.data()+valid.size()-6);
+	for(unsigned field : {8u,10u,34u,42u}) {
+		auto malformed=valid;
+		// Encrypted, unsupported method, split archive or impossible local offset.
+		Put(malformed,directory+field,2,0xffff);
+		Write(path,malformed); CHECK(!q3t::Pak(path,release));
+	}
+	auto truncated=valid;
+	Put(truncated,directory+42,4,directory-31);
+	Write(path,truncated); CHECK(!q3t::Pak(path,release));
+	// A third record after both valid signatures cannot shadow the config
+	// through a C-string prefix. Its directory name contains an embedded NUL.
+	auto shadow=Pak({config,map,{"default.cfg!",1,1}});
+	shadow[shadow.size()-23]=0;
+	Write(path,shadow); CHECK(!q3t::Pak(path,release));
 }
 static void Releases(const fs::path &scratch) {
 	unsigned seen=0;
@@ -189,7 +220,7 @@ static void Profile() {
 int main(int argc,char **argv) {
 	const auto scratch=fs::current_path()/".tmp"/"q3test-identity-tests";
 	fs::create_directories(scratch);
-	Metadata(); Releases(scratch); Profile();
+	Metadata(); PakDirectory(scratch); Releases(scratch); Profile();
 	fs::remove_all(scratch);
 	for(int i=1;i<argc;++i) {
 		const auto release=q3t::Recognize(fs::u8path(argv[i]));

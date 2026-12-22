@@ -68,7 +68,7 @@ qboolean SV_ReadGameClient(int n,playerState_t *out){assert(n==0);*out=player;re
 qboolean SV_ReadGameEntity(const void *pointer,sharedEntity_t *out){
  *out=*static_cast<const sharedEntity_t*>(pointer);return qtrue;
 }
-static void SV_AddAudioReachableEntities(const vec3_t,int,clientSnapshot_t*,SnapshotEntityNumbers&){}
+static void SV_AddAudioReachableEntities(const vec3_t,int,clientSnapshot_t*,SnapshotEntityNumbers&,int){}
 int Com_GameIsRitual(){return 0;}
 static void SV_BuildAliceClientSnapshot(client_t*,clientSnapshot_t*){assert(false);}
 '''
@@ -256,7 +256,7 @@ class JediSPSnapshotWalkTests(unittest.TestCase):
         walk = function(snapshot, 'static void SV_AddEntitiesVisibleFromPoint(')
         self.assertEqual(walk.count('const bool jediSP = Com_GameIsJKASP() || Com_GameIsJK2SP();'), 1)
         self.assertIn('const bool forceSight = Com_GameIsJKASP() && !portal &&', walk)
-        self.assertIn('SV_AddEntitiesVisibleFromPoint( view, frame, eNums, portal || jediSP );', walk)
+        self.assertIn('SV_AddEntitiesVisibleFromPoint( view, frame, eNums, portal || jediSP, viewerClientNum );', walk)
         flags = function(snapshot, 'static bool SV_EntityPassesSnapshotClientFlags(')
         self.assertLess(flags.index('if ( Com_GameIsJKASP() || Com_GameIsJK2SP() ) return true;'),
                         flags.index('SVF_SINGLECLIENT'))

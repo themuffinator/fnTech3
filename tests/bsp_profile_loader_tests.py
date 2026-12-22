@@ -1,4 +1,4 @@
-"""Execute all four map-loader controllers with synthetic files and services.
+"""Execute collision, GL and Vulkan map loaders with synthetic files and services.
 
 No graphics, game modules, installed assets or user input are used. The actual
 manager decides the format; only activation and downstream lump services are
@@ -46,6 +46,7 @@ static std::vector<byte> input;
 static std::set<void *> files, allocations;
 static int lengthOverride = INT_MAX, formatCalls, translations, rbspTranslations, fakkTranslations, mohaaTranslations, lumpLoads, advertisements;
 static int q3testTranslations, q3testCurveRules;
+static int mohaaFences;
 static int fileReleases, allocationReleases, checksumCalls;
 static bool missing, failTranslation, rebuildWorld;
 static std::string diagnostic;
@@ -238,6 +239,10 @@ LUMP_SERVICE(CMod_LoadLeafSurfaces) LUMP_SERVICE(CMod_LoadPlanes) LUMP_SERVICE(C
 LUMP_SERVICE(CMod_LoadBrushes) LUMP_SERVICE(CMod_LoadSubmodels) LUMP_SERVICE(CMod_LoadNodes)
 LUMP_SERVICE(CMod_LoadEntityString) LUMP_SERVICE(CMod_LoadVisibility) LUMP_SERVICE(CMod_LoadPatches)
 LUMP_SERVICE(CMod_LoadMOHAATerrain) LUMP_SERVICE(CMod_LoadMOHAALights)
+static void CMod_LoadMOHAAFence(const mohaa_translation_t *map) {
+    assert(profile && profile->id == COM_GAME_MOHAA && map && allocations.count(map->data));
+    ++mohaaFences;
+}
 LUMP_SERVICE(R_LoadLightmaps) LUMP_SERVICE(R_LoadShaders) LUMP_SERVICE(R_LoadPlanes)
 LUMP_SERVICE(R_LoadFogs) LUMP_SERVICE(R_LoadSurfaces) LUMP_SERVICE(R_LoadMarksurfaces)
 LUMP_SERVICE(R_LoadNodesAndLeafs) LUMP_SERVICE(R_LoadSubmodels) LUMP_SERVICE(R_LoadVisibility)
@@ -289,6 +294,10 @@ static struct {
     decltype(&Format) GameBspFormat;
     comGameId_t gameId;
     decltype(&Com_AliceLoadingStage) AliceLoadingStage;
+    // Tiny in-memory fixtures exercise the ordinary file path.
+    void *(*FS_OpenLargeFileStream)(const char *, int, int *, unsigned int *);
+    qboolean (*FS_ReadTempStreamAt)(void *, int, void *, int);
+    void (*FS_CloseTempStream)(void *);
 } ri{Com_Error, Print, FS_ReadFile, FS_FreeFile, Allocate, Z_Free, HunkAlloc, Format};
 static struct World { char name[MAX_QPATH], baseName[MAX_QPATH]; int dataSize; float lightGridSize[3]; const char *entityString;
     int mohaaFirstDecal, mohaaNumDecals, mohaaFirstTerrain, mohaaNumTerrain;
@@ -302,12 +311,14 @@ static void *R_FindShader(const char *, int, qboolean) { assert(false); return n
 
 HARNESS = r'''
 static void Reset() {
+    assert(!cm_translatedMap);
     // Com_Error's enclosing engine cleanup owns cached file/hunk allocations.
     for (void *p : files) std::free(p);
     for (void *p : allocations) std::free(p);
     files.clear(); allocations.clear(); diagnostic.clear();
     formatCalls = translations = rbspTranslations = fakkTranslations = mohaaTranslations = lumpLoads = advertisements = 0;
     q3testTranslations = q3testCurveRules = 0;
+    mohaaFences = 0;
     fileReleases = allocationReleases = checksumCalls = 0;
     missing = failTranslation = rebuildWorld = false; lengthOverride = INT_MAX;
     cm = {}; tr = {}; s_worldData = {}; ri.GameBspFormat = Format;
@@ -410,9 +421,18 @@ int main() {
         // translator and releases what that returns, and a renderer also
         // releases the translation when it rebuilds the world from it.
         profile = Com_GameProfileById(COM_GAME_MOHAA);
+        if (loader == Collision) {
+            // Stand in for a prior ERR_DROP after translation. The next load
+            // must free that image before taking ownership of its own.
+            Reset(); MOHAAMap(MOHAA_BSP_VERSION);
+            cm_translatedMap = Allocate(sizeof(dheader_t));
+            Load(loader, true);
+            assert(!cm_translatedMap && allocationReleases == 2 && mohaaFences == 1);
+        }
         for (bool rebuilt : {false, true}) {
             Reset(); MOHAAMap(MOHAA_BSP_VERSION); rebuildWorld = rebuilt; Load(loader, true);
             assert(mohaaTranslations == 1 && !translations && !rbspTranslations && !fakkTranslations);
+            assert(mohaaFences == (loader == Collision));
             assert(!advertisements && allocationReleases == (rebuilt && loader != Collision ? 2 : 1));
         }
         Reset(); MOHAAMap(MOHAA_BSP_VERSION); failTranslation = true;
@@ -487,7 +507,10 @@ class BspProfileLoaderTests(unittest.TestCase):
         for signature in ['void Q_strncpyz(', 'char *COM_SkipPath (', 'void COM_StripExtension(']:
             source += '\n' + function(shared, signature)
         source += '\n#define Com_GameBspFormat Format\n'
-        source += function((ROOT / 'code/qcommon/cm_load.c').read_text(), 'void CM_LoadMap(')
+        collision = (ROOT / 'code/qcommon/cm_load.c').read_text()
+        source += 'static void *cm_translatedMap;\n'
+        source += function(collision, 'static void CM_FreeTranslatedMap(') + '\n'
+        source += function(collision, 'void CM_LoadMap(')
         source += '\n#undef Com_GameBspFormat\n'
         for directory, suffix in [('renderer', 'GLx'), ('renderervk', 'VK')]:
             loader = function((ROOT / f'code/{directory}/tr_bsp.c').read_text(), 'void RE_LoadWorldMap( const char *name ) {')

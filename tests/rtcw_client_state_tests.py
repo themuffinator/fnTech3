@@ -25,7 +25,7 @@ PRELUDE = r'''
 #include "code/compat/rtcw_state_adapter.hpp"
 #include "code/compat/rtcw_module_abi.h"
 #include "code/compat/rtcw_client_adapter.hpp"
-#include "code/qcommon/netchan_safety.hpp"
+#include "code/client/snapshot_history.hpp"
 #include "code/client/input_compat.hpp"
 #include <algorithm>
 #include <cassert>
@@ -431,7 +431,7 @@ class RTCWClientStateTests(unittest.TestCase):
         bodies = "\n".join(function(source, signature) for signature in (
             "static qboolean CL_GetUserCmd(",
             "template<typename ExternalCommand>\nstatic qboolean CL_GetRTCWUserCmd(",
-            "static clSnapshot_t *CL_FindSnapshot(",
+            "static const clSnapshot_t *CL_FindSnapshot(",
             "template<typename ExternalSnapshot>\nstatic qboolean CL_GetRTCWSnapshot(",
             "static intptr_t CL_RTCWCgameSharedCall(",
             "static void CL_RTCWCMTrace(",

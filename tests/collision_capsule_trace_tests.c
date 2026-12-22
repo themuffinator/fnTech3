@@ -153,6 +153,16 @@ qboolean CM_PositionTestInPatchCollide( traceWork_t *tw, const struct patchColli
 }
 
 /* Medal of Honor's terrain; this stub world has none. */
+
+#include "cm_mohaa_fence.h"
+/* The fixture has no fence surfaces. Treat an unexpected lookup as a failure. */
+qboolean CM_MOHAA_TraceThroughFence( const vec3_t start, const vec3_t end,
+		const void *brushSide, float traceFraction )
+{
+	(void)start; (void)end; (void)brushSide; (void)traceFraction;
+	abort();
+}
+
 void CM_MOHAA_TraceThroughTerrainCollide( traceWork_t *tw, const mohaaTerrainCollide_t *tc )
 {
 	(void)tw;

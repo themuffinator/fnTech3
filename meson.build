@@ -2162,6 +2162,17 @@ bmp_loader_tests = executable('fnql_bmp_loader_tests',
 )
 test('fnql_bmp_loader', bmp_loader_tests)
 
+tga_pcx_loader_tests = executable('fnql_tga_pcx_loader_tests',
+  [
+    'tests/tga_pcx_loader_tests.c',
+    'code/renderercommon/tr_image_tga.c',
+    'code/renderercommon/tr_image_pcx.c',
+  ],
+  include_directories: include_directories('code/qcommon', 'code/renderercommon'),
+  c_args: common_c_args,
+)
+test('fnql_tga_pcx_loader', tga_pcx_loader_tests)
+
 huffman_decoder_tests = executable('fnql_huffman_decoder_tests',
   [
     'tests/huffman_decoder_tests.c',
@@ -2185,6 +2196,13 @@ filesystem_write_bounds_tests = executable('fnql_filesystem_write_bounds_tests',
   c_args: common_c_args,
 )
 test('fnql_filesystem_write_bounds', filesystem_write_bounds_tests)
+
+filesystem_listing_tests = executable('fnql_filesystem_listing_tests',
+  'tests/filesystem_listing_tests.c',
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args,
+)
+test('fnql_filesystem_listing', filesystem_listing_tests)
 
 cvar_integer_tests = executable('fntech3_cvar_integer_tests',
   'tests/cvar_integer_tests.c',

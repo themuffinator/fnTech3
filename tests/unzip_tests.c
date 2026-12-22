@@ -49,7 +49,8 @@ static void WriteArchive(const char *path, const byte *data, unsigned length, in
 	file = fopen(path, "wb"); assert(file);
 	Put32(file, 0x04034b50); Put16(file, 20); Put16(file, 0); Put16(file, method);
 	Put32(file, 0); Put32(file, crc); Put32(file, packedLength); Put32(file, length);
-	Put16(file, 9); Put16(file, 0); fwrite("asset.bin", 1, 9, file);
+	Put16(file, 9); Put16(file, 6); fwrite("asset.bin", 1, 9, file);
+	Put16(file, 0x9494); Put16(file, 2); Put16(file, 0x8031);
 	fwrite(packed, 1, packedLength, file);
 	directory = ftell(file);
 	Put32(file, 0x02014b50); Put16(file, 20); Put16(file, 20); Put16(file, 0); Put16(file, method);
@@ -58,7 +59,11 @@ static void WriteArchive(const char *path, const byte *data, unsigned length, in
 	Put32(file, 0); Put32(file, 0); fwrite("asset.bin", 1, 9, file);
 	end = ftell(file);
 	Put32(file, 0x06054b50); Put16(file, 0); Put16(file, 0); Put16(file, 1); Put16(file, 1);
-	Put32(file, end - directory); Put32(file, directory); Put16(file, 0);
+	Put32(file, end - directory); Put32(file, directory); Put16(file, 65535);
+	/* An embedded signature is part of the comment, not an end record. */
+	for (unsigned i = 0; i < 65480; ++i) fputc('x', file);
+	Put32(file, 0x06054b50);
+	for (unsigned i = 65484; i < 65535; ++i) fputc('x', file);
 	assert(fclose(file) == 0);
 }
 
@@ -106,10 +111,19 @@ static void CheckWideExtraField(const char *path) {
 	char name[64];
 	byte read[4];
 	WriteWideExtraArchive(path);
+	/* Paks with trailing bytes were readable before comment validation. */
+	{
+		FILE *file = fopen(path, "ab");
+		assert(file && fputc('!', file) == '!' && !fclose(file));
+	}
 	archive = unzOpen(path); assert(archive);
 	assert(unzGoToFirstFile(archive) == UNZ_OK);
 	assert(unzGetCurrentFileInfo(archive, &info, name, sizeof(name), NULL, 0, NULL, 0) == UNZ_OK);
 	assert(!strcmp(name, "first.bin") && info.size_file_extra == 0x8000u);
+	assert(unzLocateFile(archive, "missing.bin", 2) == UNZ_END_OF_LIST_OF_FILE);
+	assert(unzOpenCurrentFile(archive) == UNZ_OK);
+	assert(unzReadCurrentFile(archive, read, 4) == 4 && read[0] == 1 && read[3] == 4);
+	assert(unzCloseCurrentFile(archive) == UNZ_OK);
 	assert(unzGoToNextFile(archive) == UNZ_OK);
 	assert(unzGetCurrentFileInfo(archive, &info, name, sizeof(name), NULL, 0, NULL, 0) == UNZ_OK);
 	assert(!strcmp(name, "second.bin"));
@@ -143,6 +157,9 @@ int main(int argc, char **argv) {
 		assert(info.uncompressed_size == sizeof(data));
 		assert(info.crc == crc32(0, data, sizeof(data)));
 		baseline = allocations;
+		allocationBudget = 0;
+		assert(!unzOpen(argv[1]) && !unzReOpen(argv[1], archive));
+		assert(allocations == baseline);
 		for (budget = 0; budget < (method ? 3 : 2); ++budget) {
 			allocationBudget = budget;
 			assert(unzOpenCurrentFile(archive) != UNZ_OK);
@@ -151,12 +168,59 @@ int main(int argc, char **argv) {
 		}
 		allocationBudget = -1;
 		assert(unzOpenCurrentFile(archive) == UNZ_OK);
+		{
+			byte extra[7] = {0};
+			unzFile second;
+			assert(unzReadCurrentFile(archive, result, 1) == 1);
+			total = 1;
+			assert(unzGetCurrentFileInfo(archive, &info, NULL, 0, NULL, 0, NULL, 0) == UNZ_OK);
+			assert(info.uncompressed_size == sizeof(data));
+			assert(unzGetCurrentFileInfo(archive, NULL, (char *)result + 1, 12, NULL, 0, NULL, 0) == UNZ_OK);
+			assert(!strcmp((char *)result + 1, "asset.bin"));
+			assert(unzGetGlobalComment(archive, NULL, 0) == 0);
+			assert(unzGetGlobalComment(archive, NULL, 1) == UNZ_PARAMERROR);
+			assert(unzGetGlobalComment(archive, (char *)result + 1, 65536) == 65535);
+			assert(result[1] == 'x' && result[65481] == 'P' && result[65535] == 'x' && !result[65536]);
+			assert(unzGetLocalExtrafield(archive, NULL, 0) == 6);
+			assert(unzGetLocalExtrafield(archive, extra, 1) == 1 && extra[0] == 0x94 && !extra[1]);
+			assert(unzGetLocalExtrafield(archive, extra + 1, 6) == 5);
+			assert(extra[4] == 0x31 && extra[5] == 0x80 && !extra[6]);
+			assert(!unzGetLocalExtrafield(archive, NULL, 0));
+			second = unzReOpen(argv[1], archive);
+			assert(second && unzOpenCurrentFile(second) == UNZ_OK);
+			assert(unzReadCurrentFile(second, result + 1, 9) == 9 && !memcmp(result + 1, data, 9));
+			assert(unzClose(second) == UNZ_OK && unztell(archive) == 1);
+			if (!method) {
+				assert(unzSeekStored(archive, sizeof(data)) == UNZ_OK && unzeof(archive));
+				assert(unzSeekStored(archive, 70000) == UNZ_OK);
+				assert(unzSeekStored(archive, sizeof(data) + 1) == UNZ_PARAMERROR);
+				assert(unztell(archive) == 70000 && unzReadCurrentFile(archive, result + 1, 10) == 10);
+				assert(!memcmp(result + 1, data + 70000, 10));
+				assert(unzSeekStored(archive, 1) == UNZ_OK);
+			} else {
+				assert(unzSeekStored(archive, 2) == UNZ_PARAMERROR && unztell(archive) == 1);
+			}
+		}
 		while ((count = unzReadCurrentFile(archive, result + total,
 			(unsigned)(sizeof(data) - total > 317 ? 317 : sizeof(data) - total))) > 0) total += count;
 		assert(count == 0 && total == sizeof(data));
 		assert(!memcmp(result, data, sizeof(data)));
 		assert(unztell(archive) == sizeof(data));
 		assert(unzCloseCurrentFile(archive) == UNZ_OK && allocations == baseline);
+		assert(unzSetCurrentFileInfoPosition(archive, ~0ul) == UNZ_BADZIPFILE);
+		assert(unzOpenCurrentFile(archive) != UNZ_OK);
+		assert(unzGoToFirstFile(archive) == UNZ_OK);
+		if (!method) {
+			/* Give both headers the same inconsistent uncompressed length. */
+			FILE *bad;
+			assert(unzClose(archive) == UNZ_OK && allocations == 0);
+			bad = fopen(argv[1], "r+b"); assert(bad);
+			assert(!fseek(bad, 22, SEEK_SET)); Put32(bad, sizeof(data) + 1);
+			assert(!fseek(bad, 45 + sizeof(data) + 24, SEEK_SET)); Put32(bad, sizeof(data) + 1);
+			assert(!fclose(bad));
+			archive = unzOpen(argv[1]); assert(archive);
+			assert(unzGoToFirstFile(archive) == UNZ_OK && unzOpenCurrentFile(archive) == UNZ_BADZIPFILE);
+		}
 		assert(unzClose(archive) == UNZ_OK && allocations == 0);
 	}
 	{

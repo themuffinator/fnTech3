@@ -94,6 +94,7 @@ int main() {
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "code/qcommon/game_profile.h"
 typedef int qboolean;
 typedef int qhandle_t;
 typedef float vec3_t[3];
@@ -105,10 +106,6 @@ enum { qfalse = 0, qtrue = 1 };
 #define Com_Memset memset
 #define VectorCopy(a,b) ((b)[0]=(a)[0], (b)[1]=(a)[1], (b)[2]=(a)[2])
 #define MAX(a,b) ((a)>(b)?(a):(b))
-#define COM_GAME_RTCW_SP 10
-#define COM_GAME_RTCW_MP 11
-#define COM_GAME_WOLFET 12
-#define COM_GAME_MOHAA 13
 #define RT_DYNAMIC_CLASSES 3
 #define RT_LIGHT_MAX_COORD 65536.0f
 #define VK_BUFFER_USAGE_STORAGE_BUFFER_BIT 1u
@@ -137,6 +134,7 @@ struct trRefEntity_t {
         vec3_t origin;
         struct { int entityNum; } rtcw, wolfet;
         struct { struct { int entityNumber; } pose; } mohaa;
+        struct { int entityNumber; } alice;
     } e;
 };
 struct rtMotionFrame_t {
@@ -147,7 +145,7 @@ struct rtMotionFrame_t {
 };
 struct rtMappedBuffer_t { void *mapped; VkDeviceSize size; };
 struct rtFrame_t { rtMappedBuffer_t previous; };
-static struct { int gameId; } ri = { COM_GAME_MOHAA };
+static struct { comGameId_t gameId; } ri = { COM_GAME_MOHAA };
 static uint32_t s_rtMaterialTables = 1;
 static struct {
     vkRtCpuGeometry_t dynamic[RT_DYNAMIC_CLASSES];
@@ -179,6 +177,7 @@ static qboolean RT_EnsureMapped(rtMappedBuffer_t *buf, VkDeviceSize bytes, VkBuf
     return qtrue;
 }
 ''' + extract('static void RT_MotionRecord( const trRefEntity_t *ent, int cls, uint32_t first, uint32_t firstIndex )') \
+    + extract('static void RT_MotionRecordHashed(') \
     + extract('static qboolean RT_WritePreviousPositions( rtFrame_t *frame, const uint32_t vertexBase[RT_DYNAMIC_CLASSES],') + r'''
 int main() {
     // 1. Topology hash sensitivity: every index (including tail), materialIndex and UV bit matters.
@@ -197,6 +196,32 @@ int main() {
     RT_MotionRecord(&ent, 0, 0, 0);
     assert(s_rt.motion[0].numEntities == 1);
     const uint64_t baseHash = s_rt.motion[0].entities[0].topology;
+    // Cached and uncached geometry use only the selected profile's identity.
+    ent.e.rtcw.entityNum = 21;
+    ent.e.wolfet.entityNum = 22;
+    auto checkIdentity = [&](comGameId_t profile, int expected) {
+        ri.gameId = profile;
+        s_rt.motion[0].numEntities = 0;
+        RT_MotionRecord(&ent, 0, 0, 0);
+        RT_MotionRecordHashed(&ent, 0, 0, uint32_t(verts.size()), baseHash);
+        assert(s_rt.motion[0].numEntities == 2);
+        for (int i : {0, 1}) {
+            assert(s_rt.motion[0].entities[i].identity == expected);
+            assert(s_rt.motion[0].entities[i].topology == baseHash);
+        }
+    };
+    for (int number : {-1, 0, 23, 1021, 1022}) {
+        ent.e.alice.entityNumber = number;
+        for (auto profile : {COM_GAME_ALICE, COM_GAME_FAKK2})
+            checkIdentity(profile, number >= 0 && number < 1022 ? number : -1);
+    }
+    ent.e.alice.entityNumber = 23;
+    checkIdentity(COM_GAME_QUAKE3, -1);
+    checkIdentity(COM_GAME_QUAKELIVE, -1);
+    checkIdentity(COM_GAME_RTCW_SP, 21);
+    checkIdentity(COM_GAME_RTCW_MP, 21);
+    checkIdentity(COM_GAME_WOLFET, 22);
+    checkIdentity(COM_GAME_MOHAA, 12);
     for (size_t i = 0; i < idxs.size(); ++i) {
         idxs[i] ^= 1u;
         s_rt.motion[0].numEntities = 0;
@@ -295,7 +320,7 @@ int main() {
             cpp = path / 'motion_prev.cpp'
             exe = path / ('motion_prev.exe' if os.name == 'nt' else 'motion_prev')
             cpp.write_text(source, encoding='utf-8')
-            built = subprocess.run([compiler, *compiler_target_args(compiler), '-std=c++17', str(cpp), '-o', str(exe)],
+            built = subprocess.run([compiler, *compiler_target_args(compiler), '-std=c++17', '-I', str(ROOT), str(cpp), '-o', str(exe)],
                                    cwd=path, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             result = subprocess.run([str(exe)], cwd=path, check=True, capture_output=True, text=True)

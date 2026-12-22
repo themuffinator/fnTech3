@@ -8,16 +8,19 @@ General Public License, version 2 or (at your option) any later version.
 */
 
 #include "game_manager.h"
+#include "pak_directory_probe.hpp"
 #include "q3_ihv_install.hpp"
 #include "q3test_install.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -378,7 +381,7 @@ const comGameProfile_t profiles[] = { {
 	/* Academy carries bots but not Quake III's configured AI. Measured from
 	 * the retail module: it has a call thunk for 150 of the 796 imports and
 	 * not one is in the AAS block at 300-318, so it never routes on area
-	 * awareness; and the installation ships botfiles/*.jkb and bots.txt but
+	 * awareness. The game ships .jkb files in botfiles and bots.txt but
 	 * none of Quake III's items.c, weapons.c, syn.c, rnd.c or match.c, so
 	 * none of the four configured subsystems has a file to read. It does
 	 * allocate goal, move and weapon states and drives them through the
@@ -463,7 +466,7 @@ const comGameProfile_t profiles[] = { {
 	 * 1 and bot_minplayers to 0 in its own registrations, and it reads .aas
 	 * navigation beside the botfiles the installation ships. */
 	/* Outcast carries bots and, like Academy, not Quake III's configured AI.
-	 * Its installation ships botfiles/*.jkb and bots.txt -- Raven's own bot
+	 * It ships .jkb files in botfiles and bots.txt -- Raven's own bot
 	 * characters -- and none of Quake III's items.c, weapons.c, syn.c, rnd.c
 	 * or match.c, so none of the four subsystems has a file to read, and no
 	 * map in it has an .aas file, so area awareness has nothing to load. Its
@@ -767,33 +770,56 @@ bool IsDirectory( const std::filesystem::path &path )
 	return directory && !error;
 }
 
-/* Resolve one path component case-insensitively on case-sensitive filesystems
- * (for example, retail Elite Force's BaseEF/ against baseEF). An exact match
- * wins without scanning; otherwise a unique case-insensitive match is used. */
-std::filesystem::path ResolveCaseInsensitiveEntry(
-	const std::filesystem::path &parent, const char *name, bool wantDirectory )
+struct ProfileEntry {
+	const char *name;
+	unsigned markers;
+	std::filesystem::path path;
+	bool exact = false;
+	bool ambiguous = false;
+};
+
+/* Look up the catalog's distinct child names together. Missing profiles used
+ * to cause a complete directory scan apiece. Exact names still win, and a
+ * fallback such as Elite Force's BaseEF/ must be unique. */
+std::vector<ProfileEntry> ProfileEntries( const std::filesystem::path &parent,
+	unsigned candidates, bool directories )
 {
-	if ( !name || !name[0] ) return {};
-	const auto exact = parent / name;
-	if ( wantDirectory ? IsDirectory( exact ) : IsRegularFile( exact ) ) {
-		return exact;
+	std::vector<ProfileEntry> entries;
+	for ( const auto &profile : profiles ) {
+		if ( !profile.basePakName || !( candidates & profile.installMarker ) ) continue;
+		const char *name = directories ? profile.baseGame : profile.basePakName;
+		const auto found = std::find_if( entries.begin(), entries.end(),
+			[name]( const ProfileEntry &entry ) { return !std::strcmp( name, entry.name ); } );
+		if ( found != entries.end() ) found->markers |= profile.installMarker;
+		else entries.push_back( { name, profile.installMarker, {} } );
 	}
-	if ( !IsDirectory( parent ) ) return {};
+	const auto matchesType = directories ? IsDirectory : IsRegularFile;
+	bool missing = false;
+	for ( auto &entry : entries ) {
+		const auto exact = parent / entry.name;
+		if ( matchesType( exact ) ) {
+			entry.path = exact;
+			entry.exact = true;
+		} else {
+			missing = true;
+		}
+	}
+	if ( !missing ) return entries;
 	std::error_code error;
-	std::filesystem::path matched;
-	for ( const auto &entry : std::filesystem::directory_iterator( parent, error ) ) {
-		if ( error ) break;
-		const auto entryName = entry.path().filename().u8string();
-		if ( !EqualsIgnoreCase( entryName.c_str(), name ) ) continue;
-		if ( !( wantDirectory ? IsDirectory( entry.path() ) : IsRegularFile( entry.path() ) ) ) {
-			continue;
+	std::filesystem::directory_iterator it( parent, error ), end;
+	for ( ; !error && it != end; it.increment( error ) ) {
+		const auto name = it->path().filename().u8string();
+		for ( auto &entry : entries ) {
+			if ( entry.exact || entry.ambiguous || !EqualsIgnoreCase( name.c_str(), entry.name )
+				|| !matchesType( it->path() ) ) continue;
+			if ( entry.path.empty() ) entry.path = it->path();
+			else entry.ambiguous = true;
 		}
-		if ( !matched.empty() ) {
-			return {};
-		}
-		matched = entry.path();
 	}
-	return matched;
+	for ( auto &entry : entries ) {
+		if ( !entry.exact && ( error || entry.ambiguous ) ) entry.path.clear();
+	}
+	return entries;
 }
 
 bool HasPakPrefix( const char *name, const char *prefix )
@@ -806,26 +832,23 @@ bool HasPakPrefix( const char *name, const char *prefix )
 	return true;
 }
 
-unsigned LE16( const unsigned char *p )
-{
-	return p[0] | (unsigned( p[1] ) << 8);
-}
-
 /* A pak is named by its default.cfg and one companion file, usually a map.
  * Jedi Academy keeps its maps in a different pak from its configuration, so
  * its companion is the multiplayer configuration beside it. F.A.K.K.2's
  * default.cfg ships loose beside its paks rather than in one, so its pak is
  * named by the menu configuration it does carry. */
+constexpr unsigned academyModes = COM_GAME_MARKER_JKA_SP | COM_GAME_MARKER_JKA_MP;
+constexpr unsigned outcastModes = COM_GAME_MARKER_JK2_SP | COM_GAME_MARKER_JK2_MP;
+
 struct PakIdentity {
 	unsigned marker;
 	std::uint32_t configSize, configCrc;
-	const char *companion;
+	std::string_view companion;
 	std::uint32_t companionSize, companionCrc;
-	/* NULL means default.cfg. */
-	const char *config;
+	enum class Config { Default, Menu } config = Config::Default;
 };
 
-const PakIdentity pakIdentities[] = {
+constexpr PakIdentity pakIdentities[] = {
 	{ COM_GAME_MARKER_QUAKE3, 1737, 0x9a18b2fdu,
 		"maps/q3dm6.bsp", 4408212, 0x9fef9a4bu },
 	{ COM_GAME_MARKER_QUAKELIVE, 1580, 0xc6c9f233u,
@@ -839,23 +862,17 @@ const PakIdentity pakIdentities[] = {
 		"maps/goldrush.bsp", 14757996, 0x7ebac2f4u },
 	// Retail baseEF/pak0.pk3 (2000-08-21) carries both Elite Force modes, so
 	// SP and Holomatch share one identity and a probe reports both marks.
-	{ COM_GAME_MARKER_STVEF_SP, 2330, 0xd7ab74a1u,
-		"maps/borg1.bsp", 8142016, 0x4e7d14d6u },
-	{ COM_GAME_MARKER_STVEF_MP, 2330, 0xd7ab74a1u,
+	{ COM_GAME_MARKER_STVEF_SP | COM_GAME_MARKER_STVEF_MP, 2330, 0xd7ab74a1u,
 		"maps/borg1.bsp", 8142016, 0x4e7d14d6u },
 	// Retail Jedi Academy keeps both configurations in base/assets2.pk3 and
 	// its maps in assets0.pk3, so the two configurations name the pak. One
 	// installation carries both modes, as Elite Force's does.
-	{ COM_GAME_MARKER_JKA_SP, 2178, 0xfb11a25bu,
-		"mpdefault.cfg", 2845, 0x4999454au },
-	{ COM_GAME_MARKER_JKA_MP, 2178, 0xfb11a25bu,
+	{ academyModes, 2178, 0xfb11a25bu,
 		"mpdefault.cfg", 2845, 0x4999454au },
 	// Retail Jedi Outcast 1.02a keeps both configurations in base/assets0.pk3,
 	// alongside its maps and its three multiplayer QVMs. One installation
 	// carries both modes here as well.
-	{ COM_GAME_MARKER_JK2_SP, 3048, 0xf62886cau,
-		"mpdefault.cfg", 3442, 0x5c12b170u },
-	{ COM_GAME_MARKER_JK2_MP, 3048, 0xf62886cau,
+	{ outcastModes, 3048, 0xf62886cau,
 		"mpdefault.cfg", 3442, 0x5c12b170u },
 	// Retail Alice keeps default.cfg at the root of base/pak0.pk3 and its
 	// thirty-six maps beside it. garden1 is the first level the campaign
@@ -866,7 +883,7 @@ const PakIdentity pakIdentities[] = {
 	// thirty of its maps beside it; fakkhouse is the first level the campaign
 	// reaches after the intro. The pak carries no default.cfg at all.
 	{ COM_GAME_MARKER_FAKK2, 413, 0x609b5da3u,
-		"maps/fakkhouse.bsp", 4700748, 0xb72ef3a6u, "menu.cfg" },
+		"maps/fakkhouse.bsp", 4700748, 0xb72ef3a6u, PakIdentity::Config::Menu },
 	// Retail Medal of Honor: Allied Assault 1.00 keeps default.cfg in
 	// main/Pak0.pk3 and all fifty-four maps in Pak5.pk3, so its companion is
 	// the sound alias script beside the configuration, which no other
@@ -875,88 +892,64 @@ const PakIdentity pakIdentities[] = {
 		"ubersound/ubersound.scr", 173320, 0xf462d126u }
 };
 
-std::uint32_t LE32( const unsigned char *p )
-{
-	return LE16( p ) | (std::uint32_t( LE16( p + 2 ) ) << 16);
-}
+struct PakMember {
+	unsigned count = 0;
+	std::uint32_t size = 0, crc = 0;
 
-// This is an early identity hint, not authentication or a ZIP payload validator.
-// Layout: PKWARE APPNOTE 6.3.10, sections 4.3.12 and 4.3.16.
-// Retail metadata observations: docs/fntech3/2026-09-08-pak-identity.md.
-bool RecognizedPak( const std::filesystem::path &path, unsigned expected )
+	void Record( std::uint32_t length, std::uint32_t checksum )
+	{
+		++count;
+		size = length;
+		crc = checksum;
+	}
+
+	bool Matches( std::uint32_t length, std::uint32_t checksum ) const
+	{
+		return count == 1 && size == length && crc == checksum;
+	}
+};
+
+/* One physical pak may be a candidate for multiple profiles. Read its
+ * directory once, then check all eligible identities against the same data. */
+unsigned ProbePak( const std::filesystem::path &path, unsigned candidates, bool &academyMaps )
 {
-	const PakIdentity *identity = nullptr;
-	for ( const auto &candidate : pakIdentities ) {
-		if ( candidate.marker == expected ) identity = &candidate;
-	}
-	if ( !identity ) return false;
-	std::ifstream file( path, std::ios::binary | std::ios::ate );
-	const auto end = file.tellg();
-	if ( !file || end < 22 || end > std::streamoff( UINT32_MAX ) ) {
-		return false;
-	}
-	const auto size = static_cast<std::uint32_t>( end );
-	const auto tailSize = size < 65557u ? size : 65557u;
-	std::vector<unsigned char> tail( tailSize );
-	file.seekg( size - tailSize );
-	if ( !file.read( reinterpret_cast<char *>( tail.data() ), tailSize ) ) {
-		return false;
-	}
-	std::size_t eocd = tailSize;
-	for ( std::size_t pos = tailSize - 22; ; --pos ) {
-		if ( LE32( &tail[pos] ) == 0x06054b50u
-			&& pos + 22u + LE16( &tail[pos + 20] ) == tailSize ) {
-			eocd = pos;
-			break;
-		}
-		if ( pos == 0 ) break;
-	}
-	if ( eocd == tailSize ) return false;
-	const auto *e = &tail[eocd];
-	const unsigned count = LE16( e + 10 );
-	const std::uint32_t bytes = LE32( e + 12 ), offset = LE32( e + 16 );
-	// Bound startup work. Split archives, ZIP64 and unknown layouts require an
-	// explicit profile; the full filesystem remains responsible for loading.
-	if ( LE16( e + 4 ) || LE16( e + 6 ) || LE16( e + 8 ) != count
-		|| count == 0 || count == 65535 || bytes > 8u * 1024u * 1024u
-		|| std::uint64_t( offset ) + bytes != size - tailSize + eocd ) {
-		return false;
-	}
-	std::vector<unsigned char> directory( bytes );
-	file.seekg( offset );
-	if ( !file.read( reinterpret_cast<char *>( directory.data() ), bytes ) ) return false;
-	unsigned defaultSeen = 0, companionSeen = 0;
-	bool defaultMatches = false, companionMatches = false, foreignMapSeen = false;
-	std::size_t pos = 0;
-	for ( unsigned i = 0; i < count; ++i ) {
-		if ( bytes - pos < 46 ) return false;
-		const auto *h = directory.data() + pos;
-		const unsigned nameLength = LE16( h + 28 );
-		const std::size_t recordSize = 46u + nameLength + LE16( h + 30 ) + LE16( h + 32 );
-		if ( LE32( h ) != 0x02014b50u || recordSize > bytes - pos
-			|| !nameLength || LE16( h + 34 ) || ( LE16( h + 8 ) & 1u )
-			|| ( LE16( h + 10 ) != 0 && LE16( h + 10 ) != 8 )
-			|| std::uint64_t( LE32( h + 42 ) ) + 30u + LE32( h + 20 ) > offset ) {
-			return false;
-		}
-		const std::string name( reinterpret_cast<const char *>( h + 46 ), nameLength );
-		const auto length = LE32( h + 24 ), crc = LE32( h + 16 );
-		if ( name == ( identity->config ? identity->config : "default.cfg" ) ) {
-			++defaultSeen;
-			defaultMatches = length == identity->configSize && crc == identity->configCrc;
-		} else if ( name == identity->companion ) {
-			++companionSeen;
-			companionMatches = length == identity->companionSize
-				&& crc == identity->companionCrc;
-		} else {
-			for ( const auto &other : pakIdentities ) {
-				if ( name == other.companion ) foreignMapSeen = true;
+	PakMember config, menu, companion, academy1, kor1;
+	std::string_view companionName;
+	const bool valid = fntech3::install::ProbePakDirectory( path,
+		[&]( std::string_view name, std::uint32_t length, std::uint32_t crc ) {
+			if ( name == "default.cfg" ) config.Record( length, crc );
+			else if ( name == "menu.cfg" ) menu.Record( length, crc );
+			else if ( name == "maps/academy1.bsp" ) academy1.Record( length, crc );
+			else if ( name == "maps/kor1.bsp" ) kor1.Record( length, crc );
+			else {
+				for ( const auto &identity : pakIdentities ) {
+					if ( name != identity.companion ) continue;
+					companionName = identity.companion;
+					companion.Record( length, crc );
+					break;
+				}
 			}
-		}
-		pos += recordSize;
+		} );
+	if ( !valid ) return COM_GAME_MARKER_UNRECOGNIZED_PAK;
+
+	// Academy 1.01 keeps its maps in the same filename Outcast uses for
+	// its configurations. Only accept the observed map pair alongside a
+	// recognized assets2.pk3. See docs/fntech3/2026-12-22-pak-discovery.md.
+	if ( ( candidates & outcastModes ) && ( academy1.count || kor1.count ) ) {
+		if ( config.count || companion.count || !academy1.Matches( 1770292, 0xa156c187u )
+			|| !kor1.Matches( 12565400, 0x10c84f35u ) ) return COM_GAME_MARKER_UNRECOGNIZED_PAK;
+		academyMaps = true;
+		return COM_GAME_MARKER_NONE;
 	}
-	return pos == bytes && defaultSeen == 1 && defaultMatches
-		&& companionSeen == 1 && companionMatches && !foreignMapSeen;
+	for ( const auto &identity : pakIdentities ) {
+		const auto &primary = identity.config == PakIdentity::Config::Menu ? menu : config;
+		if ( ( candidates & identity.marker ) && companionName == identity.companion
+			&& primary.Matches( identity.configSize, identity.configCrc )
+			&& companion.Matches( identity.companionSize, identity.companionCrc ) ) {
+			return candidates & identity.marker;
+		}
+	}
+	return COM_GAME_MARKER_UNRECOGNIZED_PAK;
 }
 
 } // namespace
@@ -1507,48 +1500,34 @@ unsigned Com_ProbeGameProfileMarkers( const char *rootPath )
 
 	try {
 		const auto root = std::filesystem::u8path( rootPath );
-		/* Two titles can name the same file: Return to Castle Wolfenstein's
-		 * main/pak0.pk3 and Medal of Honor's main/Pak0.pk3 are one file on a
-		 * case-insensitive filesystem. A pak is unrecognized only when no
-		 * profile that probes that file recognizes it; one title's probe must
-		 * not condemn the other's installation. */
-		struct ProbedPak {
-			std::filesystem::path path;
-			unsigned recognized;
-		};
-		std::vector<ProbedPak> probed;
-		for ( const auto &profile : profiles ) {
-			if ( !profile.basePakName ) continue;
-			const auto gameDir = ResolveCaseInsensitiveEntry( root, profile.baseGame, true );
-			if ( gameDir.empty() ) continue;
-			const auto pak = ResolveCaseInsensitiveEntry( gameDir, profile.basePakName, false );
-			if ( pak.empty() ) continue;
-			ProbedPak *entry = nullptr;
-			for ( auto &candidate : probed ) {
-				std::error_code error;
-				if ( std::filesystem::equivalent( candidate.path, pak, error ) && !error ) {
-					entry = &candidate;
-					break;
-				}
-			}
-			if ( !entry ) {
-				probed.push_back( { pak, 0 } );
-				entry = &probed.back();
-			}
-			if ( RecognizedPak( pak, profile.installMarker ) ) {
-				entry->recognized |= profile.installMarker;
+		if ( !IsDirectory( root ) ) return markers;
+		// RTCW's main/pak0.pk3 and MOHAA's main/Pak0.pk3 can refer to
+		// the same physical file. Group aliases before reading any data.
+		std::vector<ProfileEntry> paks;
+		for ( const auto &folder : ProfileEntries( root, ~0u, true ) ) {
+			if ( folder.path.empty() ) continue;
+			for ( auto &pak : ProfileEntries( folder.path, folder.markers, false ) ) {
+				if ( pak.path.empty() ) continue;
+				const auto existing = std::find_if( paks.begin(), paks.end(),
+					[&]( const ProfileEntry &entry ) {
+						std::error_code error;
+						return std::filesystem::equivalent( entry.path, pak.path, error ) && !error;
+					} );
+				if ( existing != paks.end() ) existing->markers |= pak.markers;
+				else paks.push_back( std::move( pak ) );
 			}
 		}
-		for ( const auto &entry : probed ) {
-			markers |= entry.recognized ? entry.recognized : COM_GAME_MARKER_UNRECOGNIZED_PAK;
+		bool academyMaps = false;
+		for ( const auto &pak : paks ) {
+			markers |= ProbePak( pak.path, pak.markers, academyMaps );
 		}
+		if ( academyMaps && !( markers & academyModes ) ) markers |= COM_GAME_MARKER_UNRECOGNIZED_PAK;
 		if ( fntech3::q3ihv::install::Recognizes( root ) ) markers |= COM_GAME_MARKER_QUAKE3_IHV;
 		if ( fntech3::q3test::install::Recognize( root ) != Q3TEST_RELEASE_NONE ) markers |= COM_GAME_MARKER_Q3TEST;
-	} catch ( const std::system_error & ) {
-		// Windows path conversion can fail before the error-code filesystem
-		// queries below. An unrepresentable candidate supplies no evidence;
-		// do not let a conversion exception escape this C-facing probe.
-		return markers;
+	} catch ( const std::exception & ) {
+		// Allocation or path conversion failed. Never select from partial
+		// evidence or let an exception escape the C-facing probe.
+		return COM_GAME_MARKER_NONE;
 	}
 
 	return markers;

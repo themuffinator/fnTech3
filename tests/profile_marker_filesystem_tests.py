@@ -12,7 +12,10 @@ def metadata_pak(profile, comment=b''):
         'ql': [('default.cfg',1580,0xc6c9f233),('maps/campgrounds.bsp',2924532,0x0ddc0f1d)],
         'rtcw-sp': [('default.cfg',2237,0x844222c3),('maps/escape1.bsp',12366352,0x5f08b87c)],
         'rtcw-mp': [('default.cfg',1372,0x91dfaca0),('maps/mp_beach.bsp',7343512,0x77533d56)],
+        'wolfet': [('default.cfg',1496,0x061b5285),('maps/goldrush.bsp',14757996,0x7ebac2f4)],
         'stvef': [('default.cfg',2330,0xd7ab74a1),('maps/borg1.bsp',8142016,0x4e7d14d6)],
+        'alice': [('default.cfg',1322,0x3781148b),('maps/garden1.bsp',6323368,0xcb85fdae)],
+        'fakk2': [('menu.cfg',413,0x609b5da3),('maps/fakkhouse.bsp',4700748,0xb72ef3a6)],
         'mohaa': [('default.cfg',1856,0xde36f158),('ubersound/ubersound.scr',173320,0xf462d126)],
     }[profile]
     local=bytearray();directory=bytearray()
@@ -77,6 +80,8 @@ int main(int argc,char **argv) {
                 wrong_name.write_bytes(metadata_pak(profile));check(4);wrong_name.unlink()
             q3.write_bytes(metadata_pak('q3',b'comment'));check(1)
             q3.write_bytes(metadata_pak('q3',b'x'*65535));check(1)
+            # The filesystem normalizes ASCII case and separators before lookup.
+            q3.write_bytes(metadata_pak('q3').replace(b'maps/q3dm6.bsp',b'MAPS\\Q3DM6.BSP'));check(1)
             original=metadata_pak('q3');eocd=len(original)-22;central=original.index(b'PK\x01\x02')
             mutations=[(eocd+4,b'\x01\x00'),(eocd+10,b'\xff\xff'),
                        (eocd+12,struct.pack('<I',9*1024*1024)),
@@ -115,7 +120,20 @@ int main(int argc,char **argv) {
             # (capital B) rather than baseEF; probing resolves it case-insensitively.
             ef=fixture/'BaseEF';ef.mkdir()
             (ef/'pak0.pk3').write_bytes(metadata_pak('stvef'));check((1<<6)|(1<<7))
+            if not (fixture/'baseEF').exists():
+                # On case-sensitive filesystems neither of two folded names wins.
+                alias=fixture/'BASEEF';alias.mkdir();check(0)
+                exact=fixture/'baseEF';exact.mkdir()
+                (exact/'pak0.pk3').write_bytes(metadata_pak('stvef'));check((1<<6)|(1<<7))
+                (exact/'pak0.pk3').unlink();exact.rmdir();alias.rmdir()
             (ef/'pak0.pk3').unlink();ef.rmdir()
+            # Multiple directories in the same scan must retain all markers.
+            expected=0
+            for folder,profile,marker in [('EtMain','wolfet',5),('base','alice',13),('fakk','fakk2',14)]:
+                directory=fixture/folder;directory.mkdir()
+                (directory/'Pak0.PK3').write_bytes(metadata_pak(profile))
+                expected |= 1<<marker
+                check(expected)
 
     def test_case_insensitive_gamedir_resolution_for_baseef(self):
         compiler=shutil.which('clang++') or shutil.which('g++')

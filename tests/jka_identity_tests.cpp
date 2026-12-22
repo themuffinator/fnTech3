@@ -9,7 +9,7 @@ General Public License, version 2 or (at your option) any later version.
 
 /* Jedi Academy installation identity and startup contracts. The archives below
  * are synthetic directory metadata written by this test: they declare the names,
- * sizes and checksums a retail base/assets2.pk3 declares, and carry no retail
+ * sizes and checksums retail base/assets0.pk3 and assets2.pk3 declare, and carry no retail
  * payload. Passing a legitimate installation directory as the first argument
  * probes that installation as well. */
 
@@ -39,6 +39,10 @@ struct Member {
 };
 static constexpr Member RetailConfig{ "default.cfg", 2178, 0xfb11a25bu };
 static constexpr Member RetailMpConfig{ "mpdefault.cfg", 2845, 0x4999454au };
+static constexpr Member RetailAcademy{ "maps/academy1.bsp", 1770292, 0xa156c187u };
+static constexpr Member RetailKor{ "maps/kor1.bsp", 12565400, 0x10c84f35u };
+static constexpr Member OutcastConfig{ "default.cfg", 3048, 0xf62886cau };
+static constexpr Member OutcastMpConfig{ "mpdefault.cfg", 3442, 0x5c12b170u };
 
 static void Put( Bytes &data, std::uint32_t value, unsigned bytes )
 {
@@ -139,6 +143,43 @@ static void TestInstallationIdentity()
 	CHECK( result.status == COM_GAME_DETECTION_MODE_REQUIRED && !result.profile );
 	CHECK( result.evidence == COM_GAME_EVIDENCE_BASE_PATH );
 
+	// Academy 1.01 also ships an assets0.pk3. This is Outcast's identifying
+	// filename, but Academy keeps its maps there. Game mode switches must
+	// accept this layout in both directions.
+	constexpr unsigned academy = COM_GAME_MARKER_JKA_SP | COM_GAME_MARKER_JKA_MP;
+	constexpr unsigned outcast = COM_GAME_MARKER_JK2_SP | COM_GAME_MARKER_JK2_MP;
+	const auto maps = base / "assets0.pk3";
+	Write( maps, Archive( { RetailAcademy, RetailKor } ) );
+	CHECK( probe() == academy );
+	for ( const auto mode : { COM_GAME_JKA_SP, COM_GAME_JKA_MP } ) {
+		CHECK( Com_GameManagerInstallationMatches( Com_GameProfileById( mode ), probe() ) );
+	}
+	const auto path = root.u8string();
+	comGameDetectionInputs_t inputs{};
+	inputs.basePath = path.c_str();
+	CHECK( Com_DetectGameProfile( &inputs ).status == COM_GAME_DETECTION_MODE_REQUIRED );
+
+	// A map pack cannot establish Academy on its own. Nor may its presence
+	// hide a corrupted archive or two installations sharing base/.
+	fs::remove( base / "assets2.pk3" );
+	CHECK( probe() == COM_GAME_MARKER_UNRECOGNIZED_PAK );
+	Write( maps, Archive( { OutcastConfig, OutcastMpConfig } ) );
+	CHECK( probe() == outcast );
+	Write( base / "assets2.pk3", Archive( { RetailConfig, RetailMpConfig } ) );
+	CHECK( probe() == ( academy | outcast ) );
+	CHECK( Com_DetectGameProfile( &inputs ).status == COM_GAME_DETECTION_AMBIGUOUS );
+	CHECK( !Com_GameManagerInstallationMatches( Com_GameProfileById( COM_GAME_JKA_SP ), probe() ) );
+	const Member badCrc{ "maps/kor1.bsp", RetailKor.size, RetailKor.crc ^ 1u };
+	const Member sameName{ "MAPS\\Academy1.BSP", RetailAcademy.size, RetailAcademy.crc };
+	for ( const auto &members : std::vector<std::vector<Member>>{
+		{ RetailAcademy }, { RetailAcademy, badCrc }, { RetailAcademy, RetailKor, sameName },
+		{ RetailAcademy, RetailKor, OutcastConfig }, { RetailAcademy, RetailKor, OutcastMpConfig },
+		{ RetailAcademy, RetailKor, OutcastConfig, OutcastMpConfig } } ) {
+		Write( maps, Archive( members ) );
+		CHECK( probe() == ( academy | COM_GAME_MARKER_UNRECOGNIZED_PAK ) );
+	}
+	fs::remove( maps );
+
 	// Another title's installation beside this one stays ambiguous.
 	comGameMarkerInputs_t mixed{ "auto",
 		COM_GAME_MARKER_JKA_MP | COM_GAME_MARKER_QUAKE3, 0, 0 };
@@ -150,6 +191,8 @@ static void TestInstallationIdentity()
 	const Member wrongCrc{ "default.cfg", RetailConfig.size, 0x00000000u };
 	const Member wrongCompanionSize{ "mpdefault.cfg", 2846, RetailMpConfig.crc };
 	const Member foreignMap{ "maps/q3dm6.bsp", 4408212, 0x9fef9a4bu };
+	const Member foreignAlias{ "MAPS\\Q3DM6.BSP", foreignMap.size, foreignMap.crc };
+	const Member duplicateConfig{ "DEFAULT.CFG", RetailConfig.size, RetailConfig.crc };
 	for ( const auto &members : std::vector<std::vector<Member>>{
 		{ wrongSize, RetailMpConfig },
 		{ wrongCrc, RetailMpConfig },
@@ -157,6 +200,8 @@ static void TestInstallationIdentity()
 		{ RetailConfig },
 		{ RetailMpConfig },
 		{ RetailConfig, RetailMpConfig, RetailConfig },
+		{ RetailConfig, RetailMpConfig, duplicateConfig },
+		{ RetailConfig, RetailMpConfig, foreignAlias },
 		{ RetailConfig, RetailMpConfig, foreignMap } } ) {
 		Write( base / "assets2.pk3", Archive( members ) );
 		CHECK( probe() == COM_GAME_MARKER_UNRECOGNIZED_PAK );

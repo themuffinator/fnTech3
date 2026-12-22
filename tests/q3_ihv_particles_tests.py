@@ -102,6 +102,8 @@ static int r_numdlights,r_numModuleDlights,r_firstSceneDlight,r_numentities,r_fi
 static void R_ResetWolfETDecalRequests(){}static void R_ResetWolfETDecalSurfaces(){}static void R_ClearMuzzleFlashLightCandidate(){}
 static void R_ResetStaticMapLightFrameCounters(){}static void R_ResetSurfaceLightProxyFrameCounters(){}
 static std::vector<const srfPoly_t*> submitted;
+// The scene filter must never consult Ritual's polygon flags for IHV entities or particles.
+static qboolean R_AlicePolyInView(const srfPoly_t*){assert(false);return qfalse;}
 static void R_AddDrawSurf(void *surface,shader_t *material,int fog,int light){assert(material==&shader&&fog==0&&!light);submitted.push_back((const srfPoly_t*)surface);}
 static struct {int numVertexes,numIndexes,surfType;float xyz[1024][4],normal[1024][4],texCoords[1][1024][2];color4ub_t vertexColors[1024];unsigned indexes[1024];} tess;
 struct Vertex {std::array<float,3> xyz;std::array<float,2> uv;uint32_t color;};

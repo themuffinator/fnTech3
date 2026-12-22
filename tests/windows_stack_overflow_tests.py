@@ -105,6 +105,7 @@ static char reported[4][256];
 static int destroyedAtReport = -1;
 static int destroyed;
 
+qboolean Com_IsHeadless( void ) { return TEST_HEADLESS ? qtrue : qfalse; }
 void GLW_RestoreGamma( void ) {
 	++gammaRestores;
 	if ( announceDesktop ) std::printf( "GAMMA %d\n", gammaRestores );
@@ -439,13 +440,14 @@ class WindowsStackOverflowTests(unittest.TestCase):
             return 'clang', clang
         self.skipTest('needs an x86 Windows compiler (the Visual Studio x86 developer shell)')
 
-    def build(self, kind, compiler, folder, dedicated):
+    def build(self, kind, compiler, folder, dedicated, headless):
         parts = production_sources()
-        desktop = '0' if dedicated else '1'
-        source = '\n'.join(('#define DESKTOP_RESTORES ' + desktop, PRELUDE, parts['redirect'], PRINTS,
+        desktop = '0' if dedicated or headless else '1'
+        source = '\n'.join((f'#define TEST_HEADLESS {int(headless)}', '#define DESKTOP_RESTORES ' + desktop,
+                            PRELUDE, parts['redirect'], PRINTS,
                             parts['strings'], parts['unwind'], parts['overflow'], parts['filter'],
                             HARNESS.replace('LANDING', parts['landing'])))
-        name = 'dedicated' if dedicated else 'client'
+        name = 'dedicated' if dedicated else 'headless' if headless else 'client'
         work = folder / name
         work.mkdir()
         (work / 'probe.cpp').write_text(source, encoding='utf-8')
@@ -483,11 +485,11 @@ class WindowsStackOverflowTests(unittest.TestCase):
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix='stack-overflow-', dir=ROOT / '.tmp'))
         try:
-            for dedicated in (False, True):
-                work = self.build(kind, compiler, folder, dedicated)
-                restores = 0 if dedicated else 1
+            for dedicated, headless in ((False, False), (False, True), (True, True)):
+                work = self.build(kind, compiler, folder, dedicated, headless)
+                restores = 0 if dedicated or headless else 1
                 for scenario in SCENARIOS:
-                    with self.subTest(dedicated=dedicated, scenario=scenario):
+                    with self.subTest(dedicated=dedicated, headless=headless, scenario=scenario):
                         ran = self.run_scenario(work, scenario)
                         output = ran.stdout + ran.stderr
                         if scenario == 'breakpoint':

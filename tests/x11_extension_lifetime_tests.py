@@ -23,6 +23,7 @@ class X11ExtensionLifetimeTests(unittest.TestCase):
             self.skipTest('C++ compiler unavailable')
         dga = (ROOT / 'code/unix/x11_dga.cpp').read_text()
         dga = dga[dga.index('static GLW_ScopedLibrary'):dga.index('void DGA_Mouse')]
+        release = function('code/unix/unix_glw.h', 'inline void GLW_ReleaseDisplayExtensionLibrary(')
         shutdown = '\n'.join(function('code/unix/linux_glimp.cpp',
                                      f'void {api}imp_Shutdown( qboolean unloadDLL )')
                              for api in ('GL', 'VK'))
@@ -75,7 +76,7 @@ void XCloseDisplay(Display*) {
 }
 void RandR_Done(){assert(!dpy);} void VidMode_Done(){assert(!dpy);}
 void unsetenv(const char*){} void QGL_Shutdown(bool){} void QVK_Shutdown(bool){}
-''' + dga + '\n' + shutdown + r'''
+''' + release + '\n' + dga + '\n' + shutdown + r'''
 int main() {
  for(auto shutdown : {GLimp_Shutdown,VKimp_Shutdown}) {
   for(int scenario : {2,3,4,0,1}) {
@@ -84,6 +85,8 @@ int main() {
    int initialLoads=loads,initialCloses=closes;
    assert(DGA_Init(dpy)==(scenario==4));
    assert(glw_state.dga_ext==(scenario==4));
+   DGA_Done();
+   assert(!glw_state.dga_ext && loaded==loadable);
    shutdown(false); // Context/window restart retains the display and callback.
    assert(dpy && closes==initialCloses);
    assert(DGA_Init(dpy)==(scenario==4));

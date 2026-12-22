@@ -78,7 +78,7 @@ static void RegisterNotify( void ) {
 ''' + between(init, 'const char *speedValue;\n', '\tspeedValue = Cvar_VariableString( "con_speed" );') + r'''
 }
 static void RegisterChat( void ) {
-''' + between(init, '\tCmd_AddCommand( "toggleconsole", Con_ToggleConsole_f );\n', '\n}\n') + r'''
+''' + between(init, '\tCmd_AddCommand( "toggleconsole", Con_ToggleConsoleCommand_f );\n', '\n}\n') + r'''
 }
 static void UnregisterChat( void ) {
 ''' + between(shutdown, '\tCmd_RemoveCommand( "toggleconsole" );\n', '\n}\n') + r'''

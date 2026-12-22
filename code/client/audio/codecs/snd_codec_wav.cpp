@@ -28,6 +28,7 @@ extern "C" {
 
 #include "../../client_cpp.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 
@@ -41,7 +42,7 @@ using fnql::ScopedZoneMemory;
 namespace {
 
 // The rest of the sound pipeline only consumes 8/16-bit integer PCM, so
-// 24-bit integer, 32-bit float and multichannel unsigned PCM8 sources
+// 24/32-bit integer, 32-bit float and multichannel unsigned PCM8 sources
 // are converted to 16-bit here.
 constexpr int kWavFormatPCM = 0x0001;
 constexpr int kWavFormatIEEEFloat = 0x0003;
@@ -70,6 +71,9 @@ struct WavStreamState {
 	int width;
 	short *decoded;
 	int decodedBytes;
+	// Retain a split source scalar if the filesystem stalls mid-read.
+	byte pending[3];
+	int pendingBytes;
 };
 
 /*
@@ -136,19 +140,17 @@ int DecodeImaAdpcm( const byte *src, int srcBytes, const WavSourceFormat &source
 			int predictor = static_cast<short>( header[0] | ( header[1] << 8 ) );
 			int index = header[2] > 88 ? 88 : header[2];
 			short *out = dst + static_cast<size_t>( frames ) * channels + c;
-			const byte *data = block + 4 * channels + 4 * c;
+			int offset = 4 * channels + 4 * c;
 			int frame = 1;
 			out[0] = static_cast<short>( predictor );
 			// each channel's bytes come four at a time, eight samples a turn
-			for ( ; frame < blockFrames; data += 4 * channels ) {
+			for ( ; frame < blockFrames; offset += 4 * channels ) {
 				for ( int k = 0; k < 4 && frame < blockFrames; k++ ) {
-					if ( data + k >= block + bytes ) {
-						frame = blockFrames;
-						break;
-					}
-					out[static_cast<size_t>( frame++ ) * channels] = ImaAdpcmNibble( data[k] & 15, predictor, index );
+					// BlockFrames counts only bytes present for every channel.
+					const byte packed = block[offset + k];
+					out[static_cast<size_t>( frame++ ) * channels] = ImaAdpcmNibble( packed & 15, predictor, index );
 					if ( frame < blockFrames ) {
-						out[static_cast<size_t>( frame++ ) * channels] = ImaAdpcmNibble( data[k] >> 4, predictor, index );
+						out[static_cast<size_t>( frame++ ) * channels] = ImaAdpcmNibble( packed >> 4, predictor, index );
 					}
 				}
 			}
@@ -201,7 +203,7 @@ struct WavReader {
 	}
 };
 
-int S_FindRIFFChunk( WavReader &reader, const char *chunk ) {
+int S_FindRIFFChunk( WavReader &reader, const char *chunk, unsigned int *factFrames = nullptr ) {
 	std::array<byte, 8> header{};
 	while ( reader.remaining >= 8 ) {
 		if ( !reader.Read( header.data(), 8 ) ) {
@@ -221,7 +223,16 @@ int S_FindRIFFChunk( WavReader &reader, const char *chunk ) {
 		if ( padding > reader.remaining - len ) {
 			return -1;
 		}
-		if ( !reader.Skip( len + padding ) ) {
+		int skip = len + padding;
+		if ( factFrames && len >= 4 && std::memcmp( header.data(), "fact", 4 ) == 0 ) {
+			if ( !reader.Read( header.data(), 4 ) ) {
+				return -1;
+			}
+			*factFrames = WavLittleLong( header.data() );
+			factFrames = nullptr;
+			skip -= 4;
+		}
+		if ( !reader.Skip( skip ) ) {
 			return -1;
 		}
 	}
@@ -247,9 +258,11 @@ void S_ByteSwapRawSamples( int samples, int width, int s_channels, byte *data ) 
 	// Header validation bounds the decoded byte count, including all channels.
 	samples *= s_channels;
 
-	auto *sampleData = reinterpret_cast<short *>( data );
-	for ( int i = 0; i < samples; i++ ) {
-		sampleData[i] = LittleShort( sampleData[i] );
+	// The stream destination is a byte buffer and may be unaligned.
+	for ( int i = 0; i < samples; i++, data += 2 ) {
+		const byte low = data[0];
+		data[0] = data[1];
+		data[1] = low;
 	}
 }
 
@@ -272,20 +285,71 @@ short ConvertWavSampleToPCM16( const byte *src, const WavSourceFormat &source ) 
 		return static_cast<short>( value * 32767.0f );
 	}
 
-	// 24-bit little-endian signed PCM: keep the top 16 bits.
-	int value = static_cast<int>( src[0] ) |
-		( static_cast<int>( src[1] ) << 8 ) |
-		( static_cast<int>( src[2] ) << 16 );
-	if ( value & 0x800000 ) {
-		value -= 0x1000000;
-	}
-	return static_cast<short>( value >> 8 );
+	// For signed PCM, reduced precision in an extensible container is
+	// left-aligned. The top two bytes always carry the 16-bit result.
+	const byte *msb = src + source.width - 2;
+	return static_cast<short>( msb[0] | ( msb[1] << 8 ) );
 }
 
-void ConvertWavBlockToPCM16( short *dst, const byte *src, int sampleCount, const WavSourceFormat &source ) {
-	for ( int i = 0; i < sampleCount; ++i ) {
-		dst[i] = ConvertWavSampleToPCM16( src + static_cast<size_t>( i ) * static_cast<size_t>( source.width ), source );
+// A positive short read can split even one sample across filesystem reads.
+int ReadWavPayload( fileHandle_t file, byte *destination, int requested ) {
+	int total = 0;
+	while ( total < requested ) {
+		const int count = FileRead( file, destination + total, requested - total );
+		if ( count <= 0 ) break;
+		total += count;
 	}
+	return total;
+}
+
+// Use the same bounded scratch space for whole sounds and for music. All
+// sizes returned to the caller are decoded bytes, including on a short read.
+constexpr int kWavChunkBytes = 12288;
+
+int ReadConvertedWav( fileHandle_t file, byte *output, int bytes, const WavSourceFormat &source,
+	WavStreamState *state = nullptr ) {
+	std::array<byte, kWavChunkBytes> chunk;
+	const int capacity = kWavChunkBytes / source.width;
+	int decoded = 0;
+	while ( bytes - decoded >= 2 ) {
+		const int samples = ( std::min )( ( bytes - decoded ) / 2, capacity );
+		const int prefix = state ? state->pendingBytes : 0;
+		if ( prefix ) std::memcpy( chunk.data(), state->pending, prefix );
+		const int received = prefix + ReadWavPayload( file, chunk.data() + prefix, samples * source.width - prefix );
+		const int count = received / source.width;
+		if ( state ) {
+			state->pendingBytes = received - count * source.width;
+			if ( state->pendingBytes ) {
+				std::memcpy( state->pending, chunk.data() + count * source.width, state->pendingBytes );
+			}
+		}
+		for ( int i = 0; i < count; ++i ) {
+			const short value = ConvertWavSampleToPCM16( chunk.data() + i * source.width, source );
+			std::memcpy( output + decoded + 2 * i, &value, sizeof( value ) );
+		}
+		decoded += 2 * count;
+		if ( count < samples ) break;
+	}
+	return decoded;
+}
+
+// Batch complete blocks so the decoder never has to carry channel state
+// across reads. A block larger than the preferred batch is read on its own.
+int ReadImaAdpcm( fileHandle_t file, short *out, int frames, const WavSourceFormat &source ) {
+	const int blocks = ( std::max )( 1, kWavChunkBytes / source.blockAlign );
+	const int capacity = ( std::min )( source.dataSize, blocks * source.blockAlign );
+	auto scratch = AllocateZoneMemory( capacity, "WavAdpcm", __FILE__, __LINE__ );
+	byte *block = scratch.as<byte>();
+	if ( !block ) return -1;
+
+	int decoded = 0;
+	for ( int left = source.dataSize; left > 0; ) {
+		const int bytes = ( std::min )( left, capacity );
+		if ( ReadWavPayload( file, block, bytes ) != bytes ) return -1;
+		decoded += DecodeImaAdpcm( block, bytes, source, out + decoded * source.channels, frames - decoded );
+		left -= bytes;
+	}
+	return decoded;
 }
 
 /*
@@ -351,7 +415,11 @@ qboolean S_ReadRIFFHeader( fileHandle_t file, int fileLength, snd_info_t *info, 
 	int samplesPerBlock = 0;
 	const int blockAlign = WavLittleShort( fmt.data() + 12 );
 	if ( format == kWavFormatIMAADPCM && Com_GameIsMOHAA() ) {
-		if ( fmtlen < 20 || !reader.Read( fmt.data() + 16, 4 ) ) {
+		if ( consumed != 16 || fmtlen < 20 || !reader.Read( fmt.data() + 16, 4 ) ) {
+			return qfalse;
+		}
+		const int extensionBytes = WavLittleShort( fmt.data() + 16 );
+		if ( extensionBytes < 2 || extensionBytes > fmtlen - 18 ) {
 			return qfalse;
 		}
 		samplesPerBlock = WavLittleShort( fmt.data() + 18 );
@@ -365,14 +433,16 @@ qboolean S_ReadRIFFHeader( fileHandle_t file, int fileLength, snd_info_t *info, 
 		channels >= 1 && channels <= 2 && blockAlign > 4 * channels &&
 		blockAlign % ( 4 * channels ) == 0 &&
 		samplesPerBlock == ImaAdpcmBlockFrames( blockAlign, channels );
-	if ( ( format == kWavFormatPCM && bits != 8 && bits != 16 && bits != 24 ) ||
+	if ( ( format == kWavFormatPCM && bits != 8 && bits != 16 && bits != 24 && bits != 32 ) ||
+		( format == kWavFormatPCM && bits == 32 && blockAlign != 4 * channels ) ||
 		( format == kWavFormatIEEEFloat && bits != 32 ) ||
 		( format != kWavFormatPCM && format != kWavFormatIEEEFloat && !adpcm ) ||
 		channels <= 0 || channels > 32767 || rate == 0 || rate > 0x7fffffffu ) {
 		return qfalse;
 	}
 
-	const int dataSize = S_FindRIFFChunk( reader, "data" );
+	unsigned int factFrames = 0;
+	const int dataSize = S_FindRIFFChunk( reader, "data", adpcm ? &factFrames : nullptr );
 	if ( dataSize < 0 ) {
 		return qfalse;
 	}
@@ -385,8 +455,15 @@ qboolean S_ReadRIFFHeader( fileHandle_t file, int fileLength, snd_info_t *info, 
 		parsedSource.samplesPerBlock = samplesPerBlock;
 		parsedSource.channels = channels;
 		parsedSource.dataSize = dataSize;
-		const long long frames = static_cast<long long>( dataSize / blockAlign ) * samplesPerBlock
-			+ ImaAdpcmBlockFrames( dataSize % blockAlign, channels );
+		const int tail = ImaAdpcmBlockFrames( dataSize % blockAlign, channels );
+		long long frames = static_cast<long long>( dataSize / blockAlign ) * samplesPerBlock + tail;
+		// All six retail MOHAA IMA files pad their last block. The fact
+		// count excludes that padding. Ignore absent or implausible counts
+		// instead of dropping whole blocks or reading past the payload.
+		const int finalFrames = tail ? tail : samplesPerBlock;
+		if ( factFrames && factFrames > frames - finalFrames && factFrames < frames ) {
+			frames = factFrames;
+		}
 		if ( frames <= 0 || frames * 2 * channels > 0x7fffffff ) {
 			return qfalse;
 		}
@@ -406,7 +483,7 @@ qboolean S_ReadRIFFHeader( fileHandle_t file, int fileLength, snd_info_t *info, 
 	// RawSamples retains its legacy signed PCM8 stereo contract. WAV PCM8
 	// is unsigned for every channel count, so normalize multichannel WAVs
 	// here instead of changing the game-module/raw boundary.
-	parsedSource.needsConversion = ( format == kWavFormatIEEEFloat || bits == 24 || ( bits == 8 && channels > 1 ) );
+	parsedSource.needsConversion = bits > 16 || ( bits == 8 && channels > 1 );
 	snd_info_t parsed{};
 	parsed.channels = channels;
 	parsed.speakerMask = speakerMask;
@@ -454,8 +531,6 @@ extern "C" void *S_WAV_CodecLoad( const char *filename, snd_info_t *info ) {
 		return nullptr;
 	}
 
-	// Temp hunk memory is LIFO: allocate the returned buffer first so the
-	// source scratch buffer can be released before this function returns.
 	auto bufferStorage = ScopedTempMemory::Allocate( info->size );
 	byte *buffer = bufferStorage.as<byte>();
 	if ( !buffer ) {
@@ -465,7 +540,7 @@ extern "C" void *S_WAV_CodecLoad( const char *filename, snd_info_t *info ) {
 	}
 
 	if ( !source.needsConversion ) {
-		if ( FileRead( file.get(), buffer, info->size ) != info->size ) {
+		if ( ReadWavPayload( file.get(), buffer, info->size ) != info->size ) {
 			return nullptr;
 		}
 		S_ByteSwapRawSamples( info->samples, info->width, info->channels, buffer );
@@ -473,18 +548,8 @@ extern "C" void *S_WAV_CodecLoad( const char *filename, snd_info_t *info ) {
 	}
 
 	if ( source.format == kWavFormatIMAADPCM ) {
-		auto adpcmStorage = ScopedTempMemory::Allocate( source.dataSize );
-		byte *adpcm = adpcmStorage.as<byte>();
-		if ( !adpcm ) {
-			Com_Printf( S_COLOR_RED "ERROR: Out of memory reading \"%s\"\n",
-				filename );
-			return nullptr;
-		}
-		if ( FileRead( file.get(), adpcm, source.dataSize ) != source.dataSize ) {
-			return nullptr;
-		}
-		const int frames = DecodeImaAdpcm( adpcm, source.dataSize, source, reinterpret_cast<short *>( buffer ),
-			info->samples );
+		const int frames = ReadImaAdpcm( file.get(), reinterpret_cast<short *>( buffer ), info->samples, source );
+		if ( frames < 0 ) return nullptr;
 		if ( frames < info->samples ) {
 			std::memset( buffer + static_cast<size_t>( frames ) * 2 * info->channels, 0,
 				static_cast<size_t>( info->samples - frames ) * 2 * info->channels );
@@ -492,22 +557,9 @@ extern "C" void *S_WAV_CodecLoad( const char *filename, snd_info_t *info ) {
 		return bufferStorage.release();
 	}
 
-	const int sampleCount = info->samples * info->channels;
-	const int sourceBytes = sampleCount * source.width;
-	auto sourceStorage = ScopedTempMemory::Allocate( sourceBytes );
-	byte *sourceBuffer = sourceStorage.as<byte>();
-	if ( !sourceBuffer ) {
-		Com_Printf( S_COLOR_RED "ERROR: Out of memory reading \"%s\"\n",
-			filename );
+	if ( ReadConvertedWav( file.get(), buffer, info->size, source ) != info->size ) {
 		return nullptr;
 	}
-
-	const int bytesRead = FileRead( file.get(), sourceBuffer, sourceBytes );
-	if ( bytesRead != sourceBytes ) {
-		return nullptr;
-	}
-	ConvertWavBlockToPCM16( reinterpret_cast<short *>( buffer ), sourceBuffer, sampleCount, source );
-
 	return bufferStorage.release();
 }
 
@@ -537,19 +589,18 @@ extern "C" snd_stream_t *S_WAV_CodecOpenStream( const char *filename ) {
 		}
 		state->format = source.format;
 		state->width = source.width;
+		state->pendingBytes = 0;
 		state->decoded = nullptr;
 		state->decodedBytes = 0;
 		if ( source.format == kWavFormatIMAADPCM ) {
 			// decoded whole now; the stream reads the samples from memory
-			ScopedZoneMemory adpcmStorage = AllocateZoneMemory( source.dataSize, "WavAdpcm", __FILE__, __LINE__ );
 			ScopedZoneMemory decodedStorage = AllocateZoneMemory( rv->info.size, "WavAdpcmDecoded", __FILE__, __LINE__ );
-			byte *adpcm = adpcmStorage.as<byte>();
 			auto *decoded = decodedStorage.as<short>();
-			if ( !adpcm || !decoded || FileRead( rv->file, adpcm, source.dataSize ) != source.dataSize ) {
+			const int frames = decoded ? ReadImaAdpcm( rv->file, decoded, rv->info.samples, source ) : -1;
+			if ( frames < 0 ) {
 				S_CodecUtilClose( &rv );
 				return nullptr;
 			}
-			const int frames = DecodeImaAdpcm( adpcm, source.dataSize, source, decoded, rv->info.samples );
 			state->decodedBytes = frames * 2 * rv->info.channels;
 			state->decoded = static_cast<short *>( decodedStorage.release() );
 		}
@@ -582,32 +633,15 @@ S_WAV_CodecReadStream
 =================
 */
 extern "C" int S_WAV_CodecReadStream( snd_stream_t *stream, int bytes, void *buffer ) {
-	if ( bytes <= 0 ) {
+	if ( !stream || !buffer || bytes <= 0 || stream->pos < 0 || stream->pos >= stream->info.size ) {
 		return 0;
 	}
-	const int remaining = stream->info.size - stream->pos;
-	if ( remaining <= 0 ) {
-		return 0;
-	}
-	if ( bytes > remaining ) {
-		bytes = remaining;
-	}
-	// Preserve sample/frame alignment for callers requesting whole frames,
-	// even when the filesystem splits those requests at arbitrary bytes.
-	const auto readPayload = [stream]( void *destination, int requested ) {
-		int total = 0;
-		while ( total < requested ) {
-			const int count = FileRead( stream->file, static_cast<byte *>( destination ) + total,
-				requested - total );
-			if ( count <= 0 ) break;
-			total += count;
-		}
-		return total;
-	};
+	bytes = ( std::min )( bytes, stream->info.size - stream->pos );
+	auto *out = static_cast<byte *>( buffer );
 
-	const auto *state = static_cast<const WavStreamState *>( stream->ptr );
+	auto *state = static_cast<WavStreamState *>( stream->ptr );
 	if ( state == nullptr ) {
-		const int bytesRead = readPayload( buffer, bytes );
+		const int bytesRead = ReadWavPayload( stream->file, out, bytes );
 		if ( bytesRead <= 0 ) {
 			return 0;
 		}
@@ -620,41 +654,15 @@ extern "C" int S_WAV_CodecReadStream( snd_stream_t *stream, int bytes, void *buf
 
 	if ( state->decoded ) {
 		const int available = state->decodedBytes - stream->pos;
-		const int copied = available < bytes ? ( available > 0 ? available : 0 ) : bytes;
+		if ( available <= 0 ) return 0;
+		const int copied = ( std::min )( bytes, available );
 		std::memcpy( buffer, reinterpret_cast<const byte *>( state->decoded ) + stream->pos, copied );
 		stream->pos += copied;
 		return copied;
 	}
 
-	// Decode converted source samples to 16-bit through a bounded
-	// scratch buffer; stream->pos tracks decoded bytes.
-	WavSourceFormat source;
-	source.format = state->format;
-	source.width = state->width;
-	source.needsConversion = true;
-
-	std::array<byte, 12288> sourceChunk;
-	const int requestedSamples = bytes / static_cast<int>( sizeof( short ) );
-	auto *out = static_cast<short *>( buffer );
-	int decodedSamples = 0;
-
-	while ( decodedSamples < requestedSamples ) {
-		const int samplesThisPass = ( std::min )( requestedSamples - decodedSamples,
-			static_cast<int>( sourceChunk.size() ) / source.width );
-		const int sourceBytes = samplesThisPass * source.width;
-		const int bytesRead = readPayload( sourceChunk.data(), sourceBytes );
-		const int samplesRead = bytesRead / source.width;
-		if ( samplesRead <= 0 ) {
-			break;
-		}
-		ConvertWavBlockToPCM16( out + decodedSamples, sourceChunk.data(), samplesRead, source );
-		decodedSamples += samplesRead;
-		if ( samplesRead < samplesThisPass ) {
-			break;
-		}
-	}
-
-	const int decodedBytes = decodedSamples * static_cast<int>( sizeof( short ) );
+	const WavSourceFormat source{ state->format, state->width, true };
+	const int decodedBytes = ReadConvertedWav( stream->file, out, bytes, source, state );
 	stream->pos += decodedBytes;
 	return decodedBytes;
 }

@@ -157,14 +157,15 @@ def userinfo_fixture(client):
     start = client.index('Cvar_Get ("password",')
     registration = client[start:client.index('// FNQL_Steam_Init()', start)]
     return r'''
+#include "code/qcommon/q_shared.h"
 #include "code/qcommon/game_profile.h"
 #include <cassert>
 #include <map>
 #include <string>
-enum { CVAR_ARCHIVE=1,CVAR_USERINFO=2,CVAR_NORESTART=1024 };
 struct Value { std::string text; int flags; };
 static std::map<std::string,Value> values;
 static comGameId_t profile;
+int Com_GameIsQuakeLive() { return profile==COM_GAME_QUAKELIVE; }
 int Com_GameIsRTCW() { return profile==COM_GAME_RTCW_SP || profile==COM_GAME_RTCW_MP; }
 int Com_GameIsRTCWSP() { return profile==COM_GAME_RTCW_SP; }
 static void Cvar_Get(const char *name,const char *value,int flags) {
@@ -183,6 +184,11 @@ int main() {
    values.clear();
    if(existing>=0) Cvar_Get("cg_autoactivate",existing?"1":"0",CVAR_ARCHIVE);
    Register();
+   for(const char *key:{"cg_autoAction","cg_autoHop"}) {
+    assert(values.count(key)==Com_GameIsQuakeLive());
+    if(Com_GameIsQuakeLive()) assert(values.at(key).flags==(CVAR_USERINFO|CVAR_ARCHIVE|CVAR_PROTECTED|CVAR_CLOUD));
+   }
+   assert(Userinfo("cg_autoHop")== (Com_GameIsQuakeLive()?"1":""));
    assert(Userinfo("cg_autoactivate")== (rtcw?(existing==0?"0":"1"):""));
    assert(Userinfo("cg_emptyswitch")== (id==COM_GAME_RTCW_SP?"0":""));
    // Retail cgame registration must not remove the engine's userinfo flag.

@@ -58,7 +58,7 @@ static std::vector<int> visible(int client=0){
  // The viewer's own entity is marked sent first, as both engines do
  // (jamp.exe 0x4614cd): its state is the player state.
  sv.svEntities[client].snapshotCounter=sv.snapshotCounter;
- vec3_t origin{};SV_AddEntitiesVisibleFromPoint(origin,&frame,out,false);
+ vec3_t origin{};SV_AddEntitiesVisibleFromPoint(origin,&frame,out,false,out.clientNum);
  std::vector<int> numbers(out.indices.begin(),out.indices.begin()+out.count);
  std::sort(numbers.begin(),numbers.end());return numbers;
 }

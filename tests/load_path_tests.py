@@ -42,15 +42,21 @@ using fileHandle_t=int;
 enum fsOrigin_t {FS_SEEK_SET,FS_SEEK_CUR,FS_SEEK_END};
 constexpr int ERR_FATAL=1,PK3_SEEK_BUFFER_SIZE=65536,PACK_FORMAT_PAK=1;
 bool fs_searchpaths=true;
+constexpr int MAX_FILE_HANDLES=2,UNZ_OK=0;
 struct Pak {int format=0;};
+struct unz_s {struct {int compression_method=8;}cur_file_info;} archive;
+using unzFile=unz_s*;
 struct Handle {bool zipFile=true;int zipFileLen=1000000,zipFilePos=0;Pak*pak=nullptr;
- struct {struct {int z=1;}file;}handleFiles;
+ struct {struct {unzFile z=&archive;void*v=&archive;}file;}handleFiles;
 } fsh[2];
 int cursor=0,resets=0,consumed=0;
 int FS_FTell(int){return cursor;}
-void unzSetCurrentFileInfoPosition(int,int){}
-int unzOpenCurrentFile(int){cursor=0;++resets;return 0;}
+bool failSelect=false,failOpen=false,shortRead=false;
+int unzSetCurrentFileInfoPosition(unzFile,int){return failSelect?-1:0;}
+int unzOpenCurrentFile(unzFile){if(failOpen)return -1;cursor=0;++resets;return 0;}
+int unzSeekStored(unzFile,int target){cursor=target;return 0;}
 int FS_Read(void*data,int count,int){
+ if(shortRead&&count)--count;
  assert(count>=0);if(count>1000000-cursor)count=1000000-cursor;
  for(int i=0;i<count;++i)static_cast<byte*>(data)[i]=static_cast<byte>(cursor+i);
  cursor+=count;consumed+=count;return count;
@@ -85,6 +91,17 @@ int main(){
  assert(FS_Seek(1,-1,FS_SEEK_END)==-1 && cursor==999999);
  assert(FS_Seek(1,0,FS_SEEK_END)==0 && cursor==1000000);
  assert(FS_Seek(1,-1000001,FS_SEEK_END)==-1000001 && cursor==0);
+ assert(FS_Seek(0,1,FS_SEEK_SET)==-1 && FS_Seek(2,1,FS_SEEK_SET)==-1);
+ assert(FS_Seek(1,LONG_MAX,FS_SEEK_CUR)==static_cast<int>(LONG_MAX) && cursor==1000000);
+ int before=consumed;
+ FS_Seek(1,LONG_MAX,FS_SEEK_END);assert(cursor==1000000 && consumed==before);
+ failSelect=true;assert(FS_Seek(1,0,FS_SEEK_SET)==-1 && cursor==1000000);failSelect=false;
+ failOpen=true;assert(FS_Seek(1,0,FS_SEEK_SET)==-1 && cursor==1000000);failOpen=false;
+ FS_Seek(1,LONG_MIN,FS_SEEK_END);assert(cursor==0);
+ shortRead=true;assert(FS_Seek(1,65537,FS_SEEK_SET)==-1 && cursor==65535);shortRead=false;
+ archive.cur_file_info.compression_method=0;before=consumed;
+ assert(FS_Seek(1,999999,FS_SEEK_SET)==999999 && cursor==999999);
+ assert(FS_Seek(1,-100,FS_SEEK_CUR)==-100 && cursor==999899 && consumed==before);
  // fread-style complete elements, trailing bytes and 64-bit seek overflow.
  fntech3::audio::AudioMemoryStream stream{bytes.data(),17};
  byte output[32];std::memset(output,0x5a,sizeof(output));

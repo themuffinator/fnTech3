@@ -25,10 +25,16 @@ class ProfileAppearanceTests(unittest.TestCase):
 #include <map>
 #include <string>
 constexpr int CVAR_USERINFO=2,CVAR_ARCHIVE=1,CVAR_ARCHIVE_ND=CVAR_ARCHIVE|0x00400000,MAX_CVAR_VALUE_STRING=256;
-struct Value{std::string value,reset;int flags;};
+constexpr int CVAR_PROTECTED=0x800,CVAR_CLOUD=0x80000,CV_INTEGER=1;
+struct Value{std::string value,reset;int flags;bool ranged=false;};
+static void Cvar_CheckRange(Value *v,const char *lo,const char *hi,int type){
+ assert(!strcmp(lo,"1") && !strcmp(hi,"26") && type==CV_INTEGER);
+ v->ranged=true;
+}
 static std::map<std::string,Value> cvars;
 static const comGameProfile_t *profile;
 const comGameProfile_t *Com_GameProfile(){return profile;}
+int Com_GameIsQuakeLive(){return profile->id==COM_GAME_QUAKELIVE;}
 static Value *Cvar_Get(const char *name,const char *value,int flags){
  auto result=cvars.emplace(name,Value{value,value,flags});result.first->second.flags|=flags;
  result.first->second.reset=value;return &result.first->second;
@@ -49,11 +55,16 @@ int main(){
   cvars.clear();CL_RegisterAppearanceCvars();assert(cvars.size()==(rtcw?3:6));
   assert(cvars.at("model").value==(i==2?"bj2":i==3?"multi":"sarge"));
   assert(cvars.at(head).value==(rtcw?"default":"sarge"));
-  assert(cvars.at(rtcw?"color":"color1").value=="4");
+  bool ql=Com_GameIsQuakeLive();
+  assert(cvars.at(rtcw?"color":"color1").value==(ql?"7":"4"));
+  if(ql)for(const char *key:{"color1","color2"}){
+   auto &color=cvars.at(key);
+   assert(color.ranged && color.flags==(CVAR_USERINFO|CVAR_ARCHIVE|CVAR_CLOUD|CVAR_PROTECTED));
+  }
   assert(cvars.at("model").flags==(CVAR_USERINFO|(rtcw?CVAR_ARCHIVE:CVAR_ARCHIVE_ND)));
   assert(cvars.at(head).flags==cvars.at("model").flags);
   if(!rtcw){assert(cvars.at("team_model").value=="sarge"&&cvars.at("team_headmodel").value=="sarge");
-   assert(cvars.at("color2").value=="5");}
+   assert(cvars.at("color2").value==(ql?"25":"5"));}
   cvars.at("model").value="custom/body";cvars.at(head).value="custom/head";
   CL_RegisterAppearanceCvars();assert(cvars.at("model").value=="custom/body"&&cvars.at(head).value=="custom/head");
   argument="chosen";CL_SetModel_f();assert(cvars.at("model").value=="chosen");

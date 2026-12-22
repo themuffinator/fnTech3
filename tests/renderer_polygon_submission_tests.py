@@ -1,4 +1,4 @@
-"""Execute all three renderer polygon queues with guarded, bounded buffers."""
+"""Execute the GL and Vulkan polygon queues with guarded, bounded buffers."""
 from pathlib import Path
 import os
 import shutil
@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PRELUDE = r'''
 #include "code/qcommon/q_shared.h"
 #include "code/renderercommon/tr_types.h"
+#include "code/compat/alice_render_abi.h"
 #include <algorithm>
 #include <cassert>
 #include <climits>
@@ -19,12 +20,12 @@ PRELUDE = r'''
 #include <memory>
 struct fog_t { vec3_t bounds[2]; };
 struct world_t { int numfogs; const fog_t *fogs; };
-struct srfPoly_t { int surfaceType, hShader, numVerts; polyVert_t *verts; int fogIndex; };
+struct srfPoly_t { int surfaceType, hShader, numVerts; polyVert_t *verts; int fogIndex, aliceRenderfx; };
 struct Storage { unsigned before; srfPoly_t polys[2]; polyVert_t polyVerts[6]; unsigned after; };
 static Storage storage, *backEndData = &storage;
-static struct { qboolean registered; const world_t *world; } tr;
+static struct { qboolean registered; const world_t *world; struct { int passFlags; } viewParms; } tr;
 static int r_numpolys, r_numpolyverts, max_polys, max_polyverts;
-enum { SF_POLY = 37 };
+enum { SF_POLY = 37, VPF_ALICE_SKY_PORTAL = 0x40 };
 static void QDECL Print(int, const char *, ...) {}
 static struct { decltype(&Print) Printf; } ri{Print};
 void AddPointToBounds(const vec3_t point, vec3_t mins, vec3_t maxs) {
@@ -33,7 +34,7 @@ void AddPointToBounds(const vec3_t point, vec3_t mins, vec3_t maxs) {
 static void Reset() {
     std::memset(&storage, 0, sizeof(storage)); storage.before = 0x12345678; storage.after = 0xaabbccdd;
     r_numpolys = r_numpolyverts = 0; max_polys = 2; max_polyverts = 6;
-    tr.registered = qtrue; tr.world = nullptr;
+    tr.registered = qtrue; tr.world = nullptr; tr.viewParms.passFlags = 0;
 }
 static void Guards() { assert(storage.before == 0x12345678 && storage.after == 0xaabbccdd); }
 '''
@@ -104,6 +105,19 @@ int main() {
     world_t world{3, fogs};
     Reset(); tr.world = &world; RE_AddPolyToScene(19, 3, vertices.get(), 2); Guards();
     assert(storage.polys[0].fogIndex == 1 && storage.polys[1].fogIndex == 2);
+    // A sky polygon bypasses world fog. A regular submission into the next
+    // slot must retain its own fog and have no residual Ritual flags.
+    for (bool skyPass : {false, true}) {
+        Reset(); tr.world = &world;
+        tr.viewParms.passFlags = skyPass ? VPF_ALICE_SKY_PORTAL : 0;
+        const int flags = skyPass ? 0 : FNTECH3_ALICE_RF_SKYENTITY;
+        RE_AddAlicePolyToScene(19, 3, vertices.get(), flags);
+        storage.polys[1].aliceRenderfx = FNTECH3_ALICE_RF_SKYENTITY;
+        RE_AddPolyToScene(19, 3, vertices.get() + 3, 1); Guards();
+        assert(r_numpolys == 2 && r_numpolyverts == 6);
+        assert(storage.polys[0].fogIndex == 0 && storage.polys[0].aliceRenderfx == flags);
+        assert(storage.polys[1].fogIndex == 2 && storage.polys[1].aliceRenderfx == 0);
+    }
     world.numfogs = 1;
     Reset(); tr.world = &world; RE_AddPolyToScene(19, 3, vertices.get(), 2); Guards();
     assert(storage.polys[0].fogIndex == 0 && storage.polys[1].fogIndex == 0);
@@ -128,8 +142,9 @@ class RendererPolygonSubmissionTests(unittest.TestCase):
         for renderer in ('renderer', 'renderervk'):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(prefix='render-polys-', dir=ROOT / '.tmp') as temp:
                 source = (ROOT / 'code' / renderer / 'tr_scene.c').read_text(encoding='utf-8')
-                start = source.index('void RE_AddPolyToScene(')
-                body = source[start:source.index('\n}', start) + 2]
+                start = source.index('static void R_AddPolyToSceneInternal(')
+                alice = source.index('void RE_AddAlicePolyToScene(', start)
+                body = source[start:source.index('\n}', alice) + 2]
                 folder = Path(temp)
                 fixture = folder / 'probe.cpp'
                 executable = folder / ('probe.exe' if os.name == 'nt' else 'probe')

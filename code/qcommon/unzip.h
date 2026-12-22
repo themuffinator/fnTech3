@@ -281,6 +281,9 @@ extern int unzReadCurrentFile (unzFile file, void* buf, unsigned len);
     (UNZ_ERRNO for IO error, or zLib error for uncompress error)
 */
 
+/* Absolute seek in an open, uncompressed entry, including its EOF. */
+extern int unzSeekStored( unzFile file, unsigned long target );
+
 extern long unztell(unzFile file);
 
 /*

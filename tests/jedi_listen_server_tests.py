@@ -162,7 +162,7 @@ class JediListenServerTests(unittest.TestCase):
                 self.assertNotEqual(self.mismatches(ids, rows), [])
 
     def test_the_three_listen_gates_ask_the_listen_rule(self):
-        call = 'SV_GameTypeHidesListenServer( Cvar_VariableIntegerValue( "g_gametype" ) ) || ' \
+        call = 'SV_GameTypeHidesListenServer( Cvar_VariableIntegerValue( "g_gametype" ) )\n\t\t|| ' \
                'Cvar_VariableIntegerValue("ui_singlePlayerActive")'
         main = read('code/server/sv_main.cpp')
         client = read('code/server/sv_client.cpp')

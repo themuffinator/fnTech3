@@ -1,0 +1,120 @@
+{
+  "baseCommit": "a4be501b2f02d740e9f198afc95360dcfc652f6a",
+  "platform": "Windows x86",
+  "compiler": "clang++ 20.1.7 --target=i686-pc-windows-msvc -std=c++17 -O2",
+  "harness": "Memory-backed FS and allocator stubs linked to code/client/audio/codecs/snd_codec_wav.cpp. No engine launch.",
+  "harnessSha256": "0b9d12b429f2104f3f6b0d33d8b9fc49d07f565f73ba252f5d9fd1461b1e0ae3",
+  "sourceSha256": "0f323296f95b78cfb76090866b1f1f4416691e07c917af3ba1a9c0381b56d6b5",
+  "selection": "Last case-insensitive WAV path per sorted PK3 collection, or loose files for the IHV Test.",
+  "pk3Patterns": {
+    "q3": "pak[0-8].pk3",
+    "ql": "pak00.pk3",
+    "mohaa": "Pak[0-9].pk3",
+    "rtcw": "*pak*.pk3",
+    "wolfet": "pak[0-2].pk3",
+    "stvef": "*.pk3",
+    "alice": "*.pk3",
+    "fakk2": "*.pk3",
+    "jka": "assets*.pk3",
+    "jk2": "assets*.pk3"
+  },
+  "streamRequestBytes": 8192,
+  "streamFileReadLimit": 457,
+  "matchCount": 9696,
+  "decodedBytes": 1256598549,
+  "digest": "SHA-256 of concatenated decoded PCM in lowercased WAV path order",
+  "collections": {
+    "ql": {
+      "count": 538,
+      "decodedBytes": 66141130,
+      "sha256": "82e33f956b6af7e4211939a357f5032d1877c1efa1e5a410b29f9a0a97e35646"
+    },
+    "q3": {
+      "count": 614,
+      "decodedBytes": 218851102,
+      "sha256": "163bcfda2d4bd183c57d2134e8c9e6749f11df331a8f606af6e83419123c07f1"
+    },
+    "mohaa": {
+      "count": 1205,
+      "decodedBytes": 139376433,
+      "sha256": "b36976532e273c75384004e0a7e0e52c15c30fd49526fb2c8c4b19d2290bc508"
+    },
+    "rtcw": {
+      "count": 1503,
+      "decodedBytes": 297936450,
+      "sha256": "194da7f7b8b6d8bfa0a7846431a6e926dfd21f9e5b02af2c2588fabba450858d"
+    },
+    "wolfet": {
+      "count": 1084,
+      "decodedBytes": 125013192,
+      "sha256": "21df8e30e7698089ad91b95398b455471ab7b1c668842d44ec980397ab2c9de2"
+    },
+    "alice": {
+      "count": 1896,
+      "decodedBytes": 225960930,
+      "sha256": "0924038afebf0794f8985e027cff14b6b12676f2a19684b2ef862d1c7fc98c8b"
+    },
+    "fakk2": {
+      "count": 1674,
+      "decodedBytes": 94236411,
+      "sha256": "e3b30877da2dd2f632fa3c9a37d3055541f115a477d2817a10fff1d419b227db"
+    },
+    "stvef": {
+      "count": 481,
+      "decodedBytes": 24499198,
+      "sha256": "e2dd58c62cf986979ab5b06f49eab25b440712456afaca6e2e858ccaf310373b"
+    },
+    "jka": {
+      "count": 302,
+      "decodedBytes": 33003250,
+      "sha256": "3b301b3e69df44a2dcef8dbd8e347450d911b5eddc243a64bb13ac77069ad9ad"
+    },
+    "jk2": {
+      "count": 309,
+      "decodedBytes": 27989809,
+      "sha256": "ae87f28050542db7b41ccc6f9848677aa675e5fdc6ed19cdeb2b3fa9ca8e041d"
+    },
+    "q3-ihv": {
+      "count": 90,
+      "decodedBytes": 3590644,
+      "sha256": "22103f885ab39068d7c227247ecdeb9501142c22a746cf26c1475f25c693bd5f"
+    }
+  },
+  "mohaaIma": [
+    {
+      "file": "models/human/animation/dialogue/generic/a/dfr_damage_06a.wav",
+      "frames": 10493,
+      "trimmed": 694
+    },
+    {
+      "file": "sound/amb/amb_m3_firsthits_01.wav",
+      "frames": 79872,
+      "trimmed": 1768
+    },
+    {
+      "file": "sound/amb/amb_wave_01.wav",
+      "frames": 255964,
+      "trimmed": 1202
+    },
+    {
+      "file": "sound/amb/amb_wave_02.wav",
+      "frames": 304073,
+      "trimmed": 36
+    },
+    {
+      "file": "sound/amb/amb_wave_03.wav",
+      "frames": 321511,
+      "trimmed": 967
+    },
+    {
+      "file": "sound/amb/amb_wave_04.wav",
+      "frames": 301022,
+      "trimmed": 1046
+    }
+  ],
+  "fnqlMatch": true,
+  "checks": [
+    "tests/wav_header_bounds_tests.py",
+    "tests/wav_payload_tests.py"
+  ]
+}

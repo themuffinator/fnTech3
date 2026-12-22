@@ -1,0 +1,206 @@
+{
+  "date": "2026-12-22",
+  "baseCommit": "a4be501b2f02d740e9f198afc95360dcfc652f6a",
+  "candidate": "Profile detection as measured before two comment edits in game_profile.cpp",
+  "platform": "Windows x86, Clang 20.1.7",
+  "compilerFlags": "--target=i686-pc-windows-msvc -O2 -std=c++17 -Icode/qcommon",
+  "sourcesSha256": {
+    "code/qcommon/game_profile.cpp": "524fb23b3684bb59b837590b203006dc31d7eedc115bb474ea6701777abcaaf0",
+    "code/qcommon/pak_directory_probe.hpp": "c6c6f5b20f8a791917df7ed91f5d7db8f8757ac4a526b5c06ed473939ec5df85",
+    "code/qcommon/q3test_install.hpp": "998952baf22cd94f9a433e7a7e7f8c21e8cb5b9fbb02b99070e42e6666394e3e",
+    "tests/jka_identity_tests.cpp": "cba14ddb6686ef06081ab4abfa9363d95888970b922f20420a8184d59fef3fa0",
+    "tests/q3test_identity_tests.cpp": "d5e3336dee79f1906687455debb58408c15501fc508732093e153c5b6b4eb841",
+    "tests/profile_marker_filesystem_tests.py": "e9a88664fb484677b317a2fd86290963d62c1eb3416512a524f198de1abf94b2"
+  },
+  "binariesSha256": {
+    ".tmp/profile-audit/baseline.exe": "0cbe0e129bed93f0a869ca4ec53f504e19a8df99c5e1c6104ae84b632620318e",
+    ".tmp/profile-audit/candidate.exe": "a1a751706a529f2d20dadfe8f433e08c86b71ce97da5215b3f93fd628eec523f",
+    ".tmp/profile-audit/game_profile_tests.exe": "4b83cd3517de723d688c75967e6c34c9dbc5e36961b185e82f891b97a2a01064",
+    ".tmp/profile-audit/jka_identity_tests.exe": "9cb57441d1eaaf38aa289aaa01d6c2d52ace815d926ee42bed9321751da0a6be",
+    ".tmp/profile-audit/q3_ihv_identity_tests.exe": "8469f4074d081c320b2fbdf0beaf006175d886618ef98992a72b1a4623f6a025",
+    ".tmp/profile-audit/q3test_identity_tests.exe": "f6d57c4e7f1f021597ca9ed1c1e2deb4c08d0f55ea834bdf34d7f3e2d1801991"
+  },
+  "passed": [
+    ".tmp/profile-audit/game_profile_tests.exe",
+    ".tmp/profile-audit/jka_identity_tests.exe \"E:/Games/Jedi Academy\"",
+    ".tmp/profile-audit/q3_ihv_identity_tests.exe \"E:/Games/Quake 3 IHV\"",
+    ".tmp/profile-audit/q3test_identity_tests.exe",
+    "python tests/profile_marker_filesystem_tests.py -v"
+  ],
+  "jediArchives": [
+    {
+      "file": "E:/Games/Jedi Academy/base/assets0.pk3",
+      "bytes": 561806019,
+      "entries": 15346,
+      "anchors": {
+        "maps/academy1.bsp": {
+          "uncompressedBytes": 1770292,
+          "crc32": "a156c187"
+        },
+        "maps/kor1.bsp": {
+          "uncompressedBytes": 12565400,
+          "crc32": "10c84f35"
+        }
+      }
+    },
+    {
+      "file": "E:/Games/Jedi Academy/base/assets2.pk3",
+      "bytes": 1116384,
+      "entries": 62,
+      "anchors": {
+        "default.cfg": {
+          "uncompressedBytes": 2178,
+          "crc32": "fb11a25b"
+        },
+        "mpdefault.cfg": {
+          "uncompressedBytes": 2845,
+          "crc32": "4999454a"
+        }
+      }
+    },
+    {
+      "file": "E:/Games/Jedi Outcast/base/assets0.pk3",
+      "bytes": 534984353,
+      "entries": 6674,
+      "anchors": {
+        "default.cfg": {
+          "uncompressedBytes": 3048,
+          "crc32": "f62886ca"
+        },
+        "mpdefault.cfg": {
+          "uncompressedBytes": 3442,
+          "crc32": "5c12b170"
+        }
+      }
+    }
+  ],
+  "benchmark": {
+    "command": ".tmp/profile-audit/{baseline,candidate}.exe <paths below, in order>",
+    "metric": "Microseconds per Com_ProbeGameProfileMarkers call, one warmup then 50 timed calls per path. Five batches with alternating binary order. Each batch total sums its 11 means.",
+    "baselineMedianTotalUs": 98038.4,
+    "candidateMedianTotalUs": 33462.0,
+    "installations": {
+      "jka-sp,jka-mp": {
+        "path": "E:/Games/Jedi Academy",
+        "baseline": {
+          "markers": "0x604",
+          "timesUs": [16605.4, 18006.5, 14687.9, 12802.4, 12250.6]
+        },
+        "candidate": {
+          "markers": "0x600",
+          "timesUs": [3773.4, 3613.9, 3618.2, 3684.0, 3072.5]
+        }
+      },
+      "jk2-sp,jk2-mp": {
+        "path": "E:/Games/Jedi Outcast",
+        "baseline": {
+          "markers": "0x1800",
+          "timesUs": [7339.5, 9887.3, 9220.4, 7261.8, 9520.8]
+        },
+        "candidate": {
+          "markers": "0x1800",
+          "timesUs": [2524.5, 2175.2, 1840.1, 2334.5, 1902.6]
+        }
+      },
+      "alice": {
+        "path": "E:/Games/Alice",
+        "baseline": {
+          "markers": "0x2000",
+          "timesUs": [5862.4, 6274.7, 6536.4, 6018.6, 5762.1]
+        },
+        "candidate": {
+          "markers": "0x2000",
+          "timesUs": [2699.8, 2151.2, 3059.5, 2443.2, 2073.1]
+        }
+      },
+      "mohaa": {
+        "path": "E:/Games/Medal of Honor Allied Assault",
+        "baseline": {
+          "markers": "0x8000",
+          "timesUs": [14013.5, 14811.3, 12612.6, 11128.6, 11917.0]
+        },
+        "candidate": {
+          "markers": "0x8000",
+          "timesUs": [4055.7, 3391.3, 5397.2, 6506.4, 3094.7]
+        }
+      },
+      "q3": {
+        "path": "C:/Program Files (x86)/Steam/steamapps/common/Quake 3 Arena",
+        "baseline": {
+          "markers": "0x1",
+          "timesUs": [6738.4, 9227.7, 6853.8, 7430.0, 7558.8]
+        },
+        "candidate": {
+          "markers": "0x1",
+          "timesUs": [2937.6, 3516.4, 4727.9, 3082.0, 2890.7]
+        }
+      },
+      "ql": {
+        "path": "E:/SteamLibrary/steamapps/common/Quake Live",
+        "baseline": {
+          "markers": "0x2",
+          "timesUs": [7140.2, 9934.7, 6218.8, 5866.8, 5715.9]
+        },
+        "candidate": {
+          "markers": "0x2",
+          "timesUs": [2252.6, 3085.4, 2485.3, 2623.9, 1875.8]
+        }
+      },
+      "stvef-sp,stvef-mp": {
+        "path": "E:/Games/Star Trek Voyager Elite Force",
+        "baseline": {
+          "markers": "0xc0",
+          "timesUs": [15927.7, 16749.8, 18238.4, 13234.6, 13039.2]
+        },
+        "candidate": {
+          "markers": "0xc0",
+          "timesUs": [3360.2, 4273.6, 4322.4, 3969.4, 2936.4]
+        }
+      },
+      "q3-ihv": {
+        "path": "E:/Games/Quake 3 IHV",
+        "baseline": {
+          "markers": "0x100",
+          "timesUs": [5892.8, 5614.3, 6089.9, 4219.4, 5068.3]
+        },
+        "candidate": {
+          "markers": "0x100",
+          "timesUs": [2048.9, 2935.4, 4283.9, 2345.8, 1917.4]
+        }
+      },
+      "rtcw-sp,rtcw-mp": {
+        "path": "E:/SteamLibrary/steamapps/common/Return to Castle Wolfenstein",
+        "baseline": {
+          "markers": "0x18",
+          "timesUs": [7822.4, 8627.7, 10744.4, 6532.6, 7590.2]
+        },
+        "candidate": {
+          "markers": "0x18",
+          "timesUs": [2590.7, 3871.0, 3918.7, 3439.4, 3066.1]
+        }
+      },
+      "wolfet": {
+        "path": "E:/SteamLibrary/steamapps/common/Wolfenstein Enemy Territory",
+        "baseline": {
+          "markers": "0x20",
+          "timesUs": [4311.2, 6127.2, 5191.8, 3911.7, 3710.7]
+        },
+        "candidate": {
+          "markers": "0x20",
+          "timesUs": [1236.8, 1788.0, 1781.2, 1576.3, 1600.7]
+        }
+      },
+      "fakk2": {
+        "path": "E:/Repositories/fnTech3/.tmp/fakk2-install/game",
+        "baseline": {
+          "markers": "0x4000",
+          "timesUs": [6384.9, 6933.8, 6888.1, 6450.4, 5156.4]
+        },
+        "candidate": {
+          "markers": "0x4000",
+          "timesUs": [1684.8, 2660.6, 2490.5, 2281.3, 2040.2]
+        }
+      }
+    }
+  }
+}
