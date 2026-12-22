@@ -18,7 +18,8 @@ qboolean SV_ReadGameEntity(const void *pointer,sharedEntity_t *out){
  return qfalse;
 }
 qboolean SV_ReadGameClient(int client,playerState_t *out){assert(client>=0&&client<2);*out=player;return qtrue;}
-static void SV_AddAudioReachableEntities(const vec3_t origin,int,clientSnapshot_t*,SnapshotEntityNumbers&){
+static void SV_AddAudioReachableEntities(const vec3_t origin,int,clientSnapshot_t*,SnapshotEntityNumbers&,int viewer){
+ assert(viewer==0);
  audioOrigin={origin[0],origin[1],origin[2]};
 }
 // Alice and F.A.K.K.2 build their own snapshots; none of the profiles driven
@@ -31,7 +32,7 @@ static bool close(float a,float b){return std::abs(a-b)<0.0001f;}
 static std::vector<int> collect(int viewer=0){
  SnapshotEntityNumbers numbers;clientSnapshot_t frame{};frame.ps.clientNum=viewer;numbers.clientNum=viewer;
  sv.svEntities[viewer].snapshotCounter=sv.snapshotCounter;
- vec3_t origin{};SV_AddEntitiesVisibleFromPoint(origin,&frame,numbers,false);
+ vec3_t origin{};SV_AddEntitiesVisibleFromPoint(origin,&frame,numbers,false,0);
  if(numbers.unordered)SV_SortEntityNumbers(numbers);
  return {numbers.indices.begin(),numbers.indices.begin()+numbers.count};
 }
@@ -126,7 +127,7 @@ int main(){
  }
  peers[0].gentity=nullptr;rejected([&]{SV_SnapshotViewOrigin(&peers[0],player,origin);});
  setup(COM_GAME_WOLFET,2);SnapshotEntityNumbers numbers;clientSnapshot_t empty{};
- vec3_t badPoint{nan,0,0};rejected([&]{SV_AddEntitiesVisibleFromPoint(badPoint,&empty,numbers,false);});
+ vec3_t badPoint{nan,0,0};rejected([&]{SV_AddEntitiesVisibleFromPoint(badPoint,&empty,numbers,false,0);});
  assert(viewpoints.empty());
 }
 '''

@@ -117,6 +117,8 @@ static void *released[8], *plainUnloads[8];
 static int releases, unloadsHeld, unloads, holdFails;
 static void Com_Error(int level, const char *format, ...) { (void)level; (void)format; assert(0); }
 static void Com_Printf(const char *format, ...) { (void)format; }
+static int cacheReleases;
+static void VM_ReleaseNativeCacheFile(vmIndex_t index) { assert(index == 1); ++cacheReleases; }
 static void *Sys_UnloadLibraryHeld(void *handle) { ++unloadsHeld; return holdFails ? NULL : handle; }
 static void Sys_ReleaseLibraryHold(void *hold) { assert(hold); released[releases++] = hold; }
 static void Sys_UnloadLibrary(void *handle) { plainUnloads[unloads++] = handle; }
@@ -158,7 +160,7 @@ int main(void) {
  assert(!vmLibraryHold[2] && unloadsHeld == 3);
  vmTable[0].dllHandle = &first; vmTable[0].index = VM_COUNT;
  VM_Free(&vmTable[0]);
- assert(unloads == 1 && plainUnloads[0] == &first);
+ assert(unloads == 1 && plainUnloads[0] == &first && cacheReleases == 3);
  return 0;
 }
 '''

@@ -48,7 +48,11 @@ typedef enum {
 static comGameProfile_t profile;
 static int library, exports, imports;
 static int absent, missingEntry, hasMain, publishes;
-static int legacyCalls, structuredCalls, unloads;
+static int legacyCalls, structuredCalls, unloads, cacheReleases;
+static void VM_ReleaseNativeCacheFile(vmIndex_t index) {
+    assert(index == 0 && unloads == cacheReleases + 1);
+    ++cacheReleases;
+}
 static int opens, selectedCandidate, pinnedExpected;
 static const char *candidates[] = { "qagametest.so", NULL, NULL, NULL, NULL };
 static vmMainFunc_t *observedMain;
@@ -133,7 +137,7 @@ static void Scenario(unsigned allowed, int expectSuccess, int expectLegacy,
     int api = 999;
     void *handle;
     observedMain = &main; observedExports = &table; observedApi = &api;
-    legacyCalls = structuredCalls = unloads = 0;
+    legacyCalls = structuredCalls = unloads = cacheReleases = 0;
     opens = 0;
     profile.allowedModuleApis = allowed;
     profile.displayName = "test";
@@ -142,7 +146,7 @@ static void Scenario(unsigned allowed, int expectSuccess, int expectLegacy,
     assert((handle != NULL) == expectSuccess);
     assert(legacyCalls == expectLegacy);
     assert(structuredCalls == expectStructured);
-    assert(unloads == expectUnload);
+    assert(unloads == expectUnload && cacheReleases == expectUnload);
     if (!expectSuccess) {
         CheckUnpublished();
     } else if (expectLegacy) {

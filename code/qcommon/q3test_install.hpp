@@ -2,15 +2,14 @@
 #ifndef FNTECH3_Q3TEST_INSTALL_HPP
 #define FNTECH3_Q3TEST_INSTALL_HPP
 
+#include "pak_directory_probe.hpp"
 #include "q3_ihv_install.hpp"
 #include "q3test_release.h"
 
-#include <cctype>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <string>
+#include <string_view>
 #include <vector>
 
 /* Early installation evidence for the Q3Test releases, not executable
@@ -66,60 +65,22 @@ inline bool Exports( const std::vector<std::uint8_t> &data, const char *symbol )
 	return q3ihv::install::HasX86Export( data.data(), data.size(), symbol );
 }
 
-inline bool EqualsFolded( const std::string &name, const char *wanted ) {
-	if ( name.size() != std::strlen( wanted ) ) return false;
-	for ( std::size_t i = 0; i < name.size(); ++i ) {
-		if ( std::tolower( static_cast<unsigned char>( name[i] ) ) != wanted[i] ) return false;
-	}
-	return true;
-}
-
-/* The pak's central directory must hold default.cfg and maps/q3test1.bsp
- * exactly once each, at the identities the release shipped. The retail
- * installers wrote the map name in capitals up to 1.05, so it is compared
- * case-insensitively. PKWARE APPNOTE 6.3.10, sections 4.3.12 and 4.3.16. */
+/* Retail installers wrote the map name in capitals up to 1.05.
+ * ProbePakDirectory compares the same normalized paths as the filesystem. */
 inline bool Pak( const std::filesystem::path &path, const q3testRelease_t &release ) {
-	using q3ihv::install::Word; using q3ihv::install::Dword;
-	std::ifstream file( path, std::ios::binary | std::ios::ate );
-	const auto end = file.tellg();
-	if ( !file || end < 22 || end > std::streamoff( UINT32_MAX ) ) return false;
-	const auto size = static_cast<std::uint32_t>( end );
-	const auto tailSize = size < 65557u ? size : 65557u;
-	std::vector<std::uint8_t> tail( tailSize );
-	file.seekg( size - tailSize );
-	if ( !file.read( reinterpret_cast<char *>( tail.data() ), tailSize ) ) return false;
-	std::size_t eocd = tailSize;
-	for ( std::size_t pos = tailSize - 22; ; --pos ) {
-		if ( Dword( &tail[pos] ) == 0x06054b50u && pos + 22u + Word( &tail[pos + 20] ) == tailSize ) { eocd = pos; break; }
-		if ( pos == 0 ) break;
-	}
-	if ( eocd == tailSize ) return false;
-	const auto *e = &tail[eocd];
-	const unsigned count = Word( e + 10 );
-	const std::uint32_t bytes = Dword( e + 12 ), offset = Dword( e + 16 );
-	if ( Word( e + 4 ) || Word( e + 6 ) || Word( e + 8 ) != count || !count || count == 65535
-		|| bytes > 8u * 1024u * 1024u || std::uint64_t( offset ) + bytes != size - tailSize + eocd ) return false;
-	std::vector<std::uint8_t> directory( bytes );
-	file.seekg( offset );
-	if ( !file.read( reinterpret_cast<char *>( directory.data() ), bytes ) ) return false;
-	unsigned configs = 0, maps = 0; bool configMatches = false, mapMatches = false;
-	std::size_t pos = 0;
-	for ( unsigned i = 0; i < count; ++i ) {
-		if ( bytes - pos < 46 ) return false;
-		const auto *h = directory.data() + pos;
-		const unsigned nameLength = Word( h + 28 );
-		const std::size_t record = 46u + nameLength + Word( h + 30 ) + Word( h + 32 );
-		if ( Dword( h ) != 0x02014b50u || record > bytes - pos || !nameLength ) return false;
-		const std::string name( reinterpret_cast<const char *>( h + 46 ), nameLength );
-		const auto length = Dword( h + 24 ), crc = Dword( h + 16 );
-		if ( EqualsFolded( name, "default.cfg" ) ) {
-			++configs; configMatches = length == defaultConfigSize && crc == defaultConfigCrc;
-		} else if ( EqualsFolded( name, "maps/q3test1.bsp" ) ) {
-			++maps; mapMatches = length == release.mapSize && crc == release.mapCrc;
-		}
-		pos += record;
-	}
-	return pos == bytes && configs == 1 && configMatches && maps == 1 && mapMatches;
+	unsigned configs = 0, maps = 0;
+	bool configMatches = false, mapMatches = false;
+	const bool valid = fntech3::install::ProbePakDirectory( path,
+		[&]( std::string_view name, std::uint32_t length, std::uint32_t crc ) {
+			if ( name == "default.cfg" ) {
+				++configs;
+				configMatches = length == defaultConfigSize && crc == defaultConfigCrc;
+			} else if ( name == "maps/q3test1.bsp" ) {
+				++maps;
+				mapMatches = length == release.mapSize && crc == release.mapCrc;
+			}
+		} );
+	return valid && configs == 1 && configMatches && maps == 1 && mapMatches;
 }
 
 /* The release this installation holds, or NONE when any of its evidence is

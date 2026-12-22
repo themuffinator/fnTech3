@@ -84,7 +84,15 @@ static void Com_Printf(const char *, ...) {}
 struct vmPinnedNative_t { const char *filename; const byte *bytes; int length; };
 static vmPinnedNative_t vmPinnedNative[VM_COUNT];
 static qboolean VM_HasPinnedNativeModule(vmIndex_t index) { return vmPinnedNative[index].bytes != nullptr; }
-static const char *VM_NativeCachePath(const char *, char *out, size_t) { ++caches; out[0] = 0; return out; }
+static char vmNativeCacheFiles[VM_COUNT][MAX_OSPATH * 3 + 1];
+static void Q_strncpyz(char *out, const char *name, size_t size) {
+    assert(std::strlen(name) < size);
+    std::strcpy(out, name);
+}
+static void VM_DiscardNativeCacheFile(const char *) { assert(false); }
+static const char *VM_NativeCachePath(const char *name, char *out, size_t size) {
+    ++caches; Q_strncpyz(out, name, size); return out;
+}
 static qboolean VM_WriteNativeCacheFile(const char *, const void *bytes, int length) {
     assert(bytes == pinnedBytes && length == sizeof(pinnedBytes)); ++writes; return true;
 }
@@ -125,6 +133,7 @@ int main() {
         vmPinnedNative[slot].filename = entry.name;
         assert(VM_LoadPinnedDll(slot, entry.name) == &pak);
         assert(opens == 1 && closes == 1 && caches == 1 && writes == 1 && loads == 1);
+        assert(!std::strcmp(vmNativeCacheFiles[slot], entry.name));
         assert(pak.referenced == (FS_GENERAL_REF | (slot == VM_CGAME ? FS_CGAME_REF : FS_UI_REF)));
         pak.referenced = 0;
         assert(VM_LoadPinnedDll(slot, entry.name) == &pak && pak.referenced != 0);

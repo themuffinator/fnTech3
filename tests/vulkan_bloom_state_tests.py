@@ -24,7 +24,7 @@ constexpr uint64_t VK_NULL_HANDLE=0;
 constexpr int VK_PIPELINE_BIND_POINT_GRAPHICS=0, ERR_FATAL=1;
 constexpr int RENDER_PASS_SCREENMAP=1, RENDER_PASS_MAIN=2;
 constexpr int DEPTH_RANGE_COUNT=4, VK_NUM_BLOOM_PASSES=4;
-constexpr int VK_DESC_UNIFORM=0, VK_DESC_TEXTURE_BASE=1, VK_DESC_DEPTH_FADE=2, VK_DESC_COUNT=5;
+constexpr int VK_DESC_UNIFORM=0, VK_DESC_TEXTURE0=1, VK_DESC_DEPTH_FADE=2, VK_DESC_COUNT=5;
 constexpr int RTX_VK_PIPELINE_LAYOUT_MAIN=10, RTX_VK_PIPELINE_LAYOUT_POST_PROCESS=20, RTX_VK_PIPELINE_LAYOUT_BLEND=30;
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
@@ -33,13 +33,15 @@ constexpr int RTX_VK_PIPELINE_LAYOUT_MAIN=10, RTX_VK_PIPELINE_LAYOUT_POST_PROCES
 struct Frame {
  int command_buffer, depth_range, last_pipeline;
  uint32_t scissor_rect[4];
- struct { uint32_t start,end,offset[VK_DESC_COUNT]; VkDescriptorSet current[VK_DESC_COUNT]; } descriptor_set;
+ struct { uint32_t start,end,offset[1]; VkDescriptorSet current[VK_DESC_COUNT]; bool all_bound; } descriptor_set;
+ bool mvp_stale;
  VkDescriptorSet uniform_descriptor;
  uint32_t uniform_read_offset;
 } frame;
 struct {
  Frame *cmd=&frame;
  int renderPassIndex, maxBoundDescriptorSets;
+ uint32_t mainLayoutSetCount;
  bool fboActive;
  int pipeline_layout=10, pipeline_layout_post_process=20, pipeline_layout_blend=30;
  int bloom_extract_pipeline=1, blur_pipeline[8]={2,3,4,5,6,7,8,9};
@@ -90,6 +92,7 @@ static void Reset(int capacity) {
  frame={}; frame.descriptor_set.start=~0U;
  frame.uniform_descriptor=100; frame.uniform_read_offset=768;
  vk.maxBoundDescriptorSets=capacity; vk.fboActive=true; vk.renderPassIndex=RENDER_PASS_MAIN;
+ vk.mainLayoutSetCount=capacity;
  for(unsigned i=0;i<ARRAY_LEN(vk.bloom_image_descriptor);++i) vk.bloom_image_descriptor[i]=1100+i;
  backEnd={false,true}; calls=draws=0;
  for(auto &binding:gpu) binding={};
@@ -101,6 +104,7 @@ static void Head() {
  vk_bind_descriptor_sets();
 }
 static void CheckHead() {
+ assert(frame.descriptor_set.all_bound);
  assert(gpu[0].valid && gpu[0].descriptor==100 && gpu[0].offset==512);
  assert(gpu[1].valid && gpu[1].descriptor==2000);
 }
@@ -109,6 +113,7 @@ int main() {
   Reset(capacity); Head(); CheckHead();
   frame.last_pipeline=77;
   assert(vk_bloom()); assert(backEnd.doneBloom && draws==10);
+  assert(!frame.descriptor_set.all_bound && frame.mvp_stale);
   Head(); // same descriptors and offset: no material change can mask a stale cache
   CheckHead();
   for(int i=0;i<capacity;++i) assert(gpu[i].valid);
@@ -116,6 +121,10 @@ int main() {
   assert(frame.last_pipeline==0 && frame.depth_range==DEPTH_RANGE_COUNT);
   for(auto value:frame.scissor_rect) assert(value==~0U);
   const int restored=calls; Head(); assert(calls==restored);
+  if(capacity<VK_DESC_COUNT) {
+   vk_update_descriptor(VK_DESC_COUNT-1,2002); vk_bind_descriptor_sets();
+   assert(calls==restored && frame.descriptor_set.start==~0U);
+  }
   // Eyelids switch the diffuse map; the following open-eye draw restores it.
   vk_update_descriptor(1,2001); vk_bind_descriptor_sets();
   assert(gpu[1].valid && gpu[1].descriptor==2001);
@@ -143,6 +152,7 @@ def fixture(renderer, source=None):
     source = source or (ROOT / 'code' / renderer / 'vk.c').read_text()
     result = PRELUDE
     if renderer == 'renderervk':
+        result += function(source, 'void vk_invalidate_main_layout(')
         result += function(source, 'static void vk_dirty_descriptor_range(')
     for signature in ('void vk_update_descriptor(', 'void vk_update_descriptor_offset(',
                       'void vk_bind_descriptor_sets(', 'qboolean vk_bloom('):

@@ -59,6 +59,9 @@ int main(){
 #include <cassert>
 #include <cstddef>
 static int selected, requested, phases;
+constexpr int com_headless=2, CVAR_ROM=64;
+static const char *va(const char *,int mode){assert(mode==com_headless);return "2";}
+static void Cvar_Get(const char *,const char *,int flags){assert(phases==2 && flags==CVAR_ROM);}
 static bool cvars, zone, commands;
 static void Com_InitSmallZoneMemory(){assert(!phases);++phases;}
 static void Cvar_Init(){assert(phases==1);cvars=true;++phases;}

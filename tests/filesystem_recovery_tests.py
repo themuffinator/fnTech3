@@ -38,7 +38,7 @@ const char *Com_GameConfigFile(){return rtcw==1?"wolfconfig.cfg":rtcw==2?"wolfco
 const char *Com_ConfigFile(){return Com_GameConfigFile();}
 const char *va(const char *format,const char *name){static char text[128];snprintf(text,sizeof(text),format,name);return text;}
 bool Com_SafeMode(){return safe;}
-bool FS_ProfileFileExists(const char*n){assert(!q3&&!strcmp(n,QL_CONFIG_HARDWARE_FILE));return hardware;}
+bool FS_ProfileConfigExists(const char*n){assert(!q3&&!strcmp(n,QL_CONFIG_HARDWARE_FILE));return hardware;}
 void Cbuf_AddText(const char*s){commands.emplace_back(s);}
 void FS_Shutdown(bool close){assert(!close);++stops;}
 void FS_Startup(){++starts;assert(starts<=6);}

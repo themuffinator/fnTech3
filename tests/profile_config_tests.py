@@ -222,7 +222,7 @@ static const char *va(const char *format, const char *name) {
     static char text[128]; snprintf(text,sizeof(text),format,name); return text;
 }
 static int Com_SafeMode(void) { return safe; }
-static int FS_ProfileFileExists(const char *name) {
+static int FS_ProfileConfigExists(const char *name) {
     assert(!quake3); assert(!strcmp(name, QL_CONFIG_HARDWARE_FILE));
     ++probes; return hardware;
 }

@@ -120,7 +120,8 @@ extern "C" void EulerToQuat( float *, float * ) { assert( false ); }
 '''
 
 PREDICATES = ('const comGameProfile_t *Com_GameProfile( void )', 'int Com_GameConfigstringLimit( void )',
-              'int Com_GameIsRTCW( void )', 'int Com_GameIsWolfET( void )', 'int Com_GameIsSTVEFMP( void )',
+              'int Com_GameIsQuakeLive( void )', 'int Com_GameIsRTCW( void )',
+              'int Com_GameIsWolfET( void )', 'int Com_GameIsSTVEFMP( void )',
               'int Com_GameIsJKAMP( void )', 'int Com_GameIsJK2MP( void )', 'int Com_GameIsAlice( void )',
               'int Com_GameIsFAKK2( void )', 'int Com_GameIsRitual( void )', 'int Com_GameIsMOHAA( void )',
               'int Com_GameIsQuake3IHV( void )', 'int Com_GameIsQ3Test( void )')
@@ -366,11 +367,14 @@ int main() {
 
 # Each restores an earlier behaviour; the checks it must fail.
 MUTATIONS = (
+    ('Quake Live limited to a Quake III message',
+     (('writers', 'Com_GameIsQuakeLive() || Com_GameIsRTCW()', 'Com_GameIsRTCW()'),),
+     ('FAIL estimate quakelive items 0', 'PASS estimate quake3 items 0')),
     ('Enemy Territory and Outcast measured as Quake Live',
-     (('writers', ' || Com_GameIsWolfET()', ''), ('writers', ' || Com_GameIsJK2MP()', '')),
+     (('writers', '|| Com_GameIsWolfET()', ''), ('writers', '|| Com_GameIsJK2MP()', '')),
      ('FAIL estimate wolfet items 0', 'FAIL estimate jk2-mp items 300')),
     ('Medal of Honor measured as Quake Live',
-     (('writers', ' || Com_GameIsMOHAA()', ''),),
+     (('writers', '|| Com_GameIsMOHAA()', ''),),
      ('FAIL estimate mohaa items 0', 'FAIL estimate mohaa items 300')),
     ('Medal of Honor measured without its own baselines',
      (('writers', 'SV_MOHAAWriteBaselines( &msg );', '(void)0;'),),

@@ -2519,9 +2519,9 @@ int SV_RemainingGameState( void )
 	entityState_t nullstate{};
 	msg_t		msg;
 	std::array<byte, MAX_GAME_MSGLEN_BUF> msgBuffer{};
-	// Q3 and QL keep their conservative estimate: QL's encoding within a Q3
-	// message. RTCW sends the gamestate in one message of its own, twice that
-	// size, with its own tables; original RTCW publishes sv_paks unconditionally,
+	// Q3 keeps the conservative estimate using QL's encoding in a 16 KiB
+	// message. QL and RTCW each have 32 KiB and use their own encoding.
+	// Original RTCW publishes sv_paks unconditionally,
 	// so estimating it as Q3 wrongly dropped big maps to degraded pure.
 	// Alice's gamestate is its own encoding too, with baselines from its own
 	// null entity. Enemy Territory's message is RTCW's size with tables of its

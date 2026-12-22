@@ -22,7 +22,7 @@ class EntityHistoryWrapTests(unittest.TestCase):
         harness = r'''
 #include <cassert>
 #include <climits>
-#include "code/qcommon/netchan_safety.hpp"
+#include "code/client/snapshot_history.hpp"
 constexpr int MAX_PARSE_ENTITIES = 8, MAX_GENTITIES = 16, ERR_DROP = 1;
 using qboolean = int;
 constexpr int qtrue = 1, qfalse = 0;

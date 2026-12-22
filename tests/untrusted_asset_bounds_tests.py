@@ -209,23 +209,26 @@ class SharedImageLoaderTests(unittest.TestCase):
 
     def test_pcx_truncation_path_returns_instead_of_falling_through(self) -> None:
         source = read("code/renderercommon/tr_image_pcx.c")
-        block = body(source, "if(pix < pic8+size)", "palette = end-768;")
-        # without the return this fell into a use-after-free plus a double free
+        block = body(source, "if ( !R_PCXDecode(", "*pic = out;")
+        # Failed expansion must release both buffers and never publish the output.
         truncation = block[: block.index("}")]
-        self.assertIn("ri.FS_FreeFile (pcx);", truncation)
-        self.assertIn("ri.Free (pic8);", truncation)
+        self.assertIn("ri.FS_FreeFile( file );", truncation)
+        self.assertIn("ri.Free( out );", truncation)
         self.assertIn("return;", truncation)
 
     def test_pcx_palette_bound_is_a_real_test(self) -> None:
         source = read("code/renderercommon/tr_image_pcx.c")
-        # the old clause compared a file offset against the address of end-769
-        self.assertNotIn("end - (byte*)769", source)
-        self.assertIn("if (len < 769 || raw.b > end - 769 || end[-769] != 0x0c)", source)
+        self.assertLess(source.index("len < PCX_HEADER_BYTES + 1 + PCX_PALETTE_BYTES"),
+                        source.index("pcx[len - PCX_PALETTE_BYTES - 1] != 0x0c"))
+        self.assertIn("marker = pcx + ( len - PCX_PALETTE_BYTES - 1 );", source)
+        self.assertIn("if ( src == marker )", source)
+        self.assertIn("if ( !run || src == marker )", source)
 
     def test_pcx_unsupported_header_frees_the_file(self) -> None:
         source = read("code/renderercommon/tr_image_pcx.c")
-        block = body(source, "Bad or unsupported pcx file", "pix = pic8 = ri.Malloc")
-        self.assertIn("ri.FS_FreeFile (pcx);", block)
+        block = body(source, "Bad or unsupported pcx file", "if ( len < PCX_HEADER_BYTES + 1")
+        self.assertIn("ri.FS_FreeFile( file );", block)
+        self.assertIn("return;", block)
 
     def test_png_chunks_use_subtraction_checked_payload_and_crc_bounds(self) -> None:
         source = read("code/renderercommon/tr_image_png.c")

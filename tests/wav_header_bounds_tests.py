@@ -101,7 +101,7 @@ int main(){
   Bytes b;if(std::strcmp(t,"data")==0)b=chunk("fmt ",fmt());tag(b,t);u32(b,n);append(b,Bytes(16));parse(riff(b),false);
  }
  for(int n=0;n<16;++n)parse(riff(body(Bytes(n))),false);
- for(int width:{8,16,24})for(int channels:{1,2})parse(riff(body(fmt(1,channels,width))),true);
+ for(int width:{8,16,24,32})for(int channels:{1,2})parse(riff(body(fmt(1,channels,width))),true);
  parse(riff(body(fmt(3,2,32))),true);
  parse(riff(body(fmt(1,2,8))),true,0,-1,-1,2);
  parse(riff(body(fmt(1,1,8))),true,0,-1,-1,1);
@@ -109,7 +109,7 @@ int main(){
  auto huge=riff(body(fmt(1,2,8),{}));set32(huge,4,0x40000024u);set32(huge,40,0x40000000u);
  parse(huge,false,0,-1,0x4000002c);
 
- for(auto f:{fmt(1,0),fmt(1,32768),fmt(1,1,32),fmt(3,1,16),fmt(2)})parse(riff(body(f)),false);
+ for(auto f:{fmt(1,0),fmt(1,32768),fmt(1,1,40),fmt(3,1,16),fmt(2)})parse(riff(body(f)),false);
  for(unsigned rate:{0u,0x80000000u,0xffffffffu}){auto f=fmt();set32(f,4,rate);parse(riff(body(f)),false);}
  auto extended=fmt(0xfffe);u16(extended,22);u16(extended,16);u32(extended,0);u16(extended,1);append(extended,{0,0,0,0,0x10,0,0x80,0,0,0xaa,0,0x38,0x9b,0x71});
  parse(riff(body(extended)),true);
@@ -128,6 +128,9 @@ int main(){
  auto longer=extended;longer[16]=24;append(longer,{0,0});parse(riff(body(longer)),true);
  auto floating=extended;floating[24]=3;floating[14]=32;floating[18]=32;parse(riff(body(floating)),true);
  auto pcm24=extended;pcm24[14]=24;pcm24[18]=20;parse(riff(body(pcm24)),true);
+ auto pcm32=extended;pcm32[12]=4;pcm32[14]=32;pcm32[18]=24;parse(riff(body(pcm32)),true,0,-1,-1,2);
+ // PCM32 requires a four-byte container, including reduced precision.
+ pcm32[12]=3;parse(riff(body(pcm32)),false);
  auto unknown=extended;unknown[24]=2;parse(riff(body(unknown)),false);
 
  for(int n=16;n<40;++n)parse(riff(body(Bytes(extended.begin(),extended.begin()+n))),false);
@@ -150,6 +153,22 @@ int main(){
  assert(lastInfo.channels==1&&lastInfo.width==2&&lastInfo.samples==143&&lastInfo.size==286&&!lastInfo.speakerMask);
  assert(lastSource.format==0x11&&lastSource.width==0&&lastSource.needsConversion);
  assert(lastSource.blockAlign==36&&lastSource.samplesPerBlock==65&&lastSource.channels==1&&lastSource.dataSize==82);
+ // In the six shipped IMA sounds only the final block is padded. Ignore
+ // impossible counts, missing values and counts that drop entire blocks.
+ for(unsigned fact:{0u,1u,65u,66u,127u,130u,131u,0xffffffffu}){
+  Bytes b=chunk("fmt ",adpcm(1,36,65)),value;u32(value,fact);value.push_back(0);
+  append(b,chunk("fact",value));append(b,chunk("JUNK",{4,5,6}));
+  append(b,chunk("data",Bytes(72,0)));parse(riff(b),true,1);
+  assert(lastInfo.samples==int(fact>65&&fact<130?fact:130));
+ }
+ for(int tag:{1,0x11}){
+  Bytes b=chunk("fmt ",tag==1?fmt():adpcm(2,72,65)),value;u32(value,99);
+  append(b,chunk("fact",value));append(b,chunk("data",Bytes(144,0)));parse(riff(b),true);
+  assert(lastInfo.samples==(tag==1?72:99));
+ }
+ for(int size:{0,1,3,255}){
+  auto f=adpcm(1,36,65);f[16]=size;parse(riff(body(f,Bytes(36,0))),false);
+ }
  // A stereo tail of just its two headers is one frame.
  parse(stereo,true);
  assert(lastInfo.channels==2&&lastInfo.samples==66&&lastInfo.size==264&&lastSource.dataSize==80);

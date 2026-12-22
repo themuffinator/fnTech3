@@ -32,152 +32,129 @@ PCX files are used for 8 bit images
 ========================================================================
 */
 
-typedef struct {
-	char	manufacturer;
-	char	version;
-	char	encoding;
-	char	bits_per_pixel;
-	unsigned short	xmin,ymin,xmax,ymax;
-	unsigned short	hres,vres;
-	unsigned char	palette[48];
-	char	reserved;
-	char	color_planes;
-	unsigned short	bytes_per_line;
-	unsigned short	palette_type;
-	unsigned short	hscreensize, vscreensize;
-	char	filler[54];
-	unsigned char	data[];
-} pcx_t;
+#define PCX_HEADER_BYTES 128
+#define PCX_PALETTE_BYTES ( 256 * 3 )
 
-void R_LoadPCX ( const char *filename, byte **pic, int *width, int *height)
+static int R_PCXReadLittleShort( const byte *data )
 {
-	union {
-		byte *b;
-		void *v;
-	} raw;
-	byte	*end;
-	pcx_t	*pcx;
-	int		len;
-	unsigned char	dataByte = 0, runLength = 0;
-	byte	*out, *pix;
-	unsigned short w, h;
-	byte	*pic8;
-	byte	*palette;
-	int	i;
-	unsigned size = 0;
+	return data[0] | ( data[1] << 8 );
+}
 
-	if (width)
+/* The palette marker is the exclusive end of the compressed data. A packet
+ * can cross a scanline in old files. Consume its padding without drawing it
+ * or losing the run's remaining pixels on the following line. */
+static qboolean R_PCXDecode( const byte *src, const byte *marker, byte *dst,
+	int width, int height, int stride )
+{
+	const byte *palette = marker + 1;
+	int row, run = 0;
+	byte rgba[4] = { 0, 0, 0, 255 };
+
+	for ( row = 0; row < height; ++row ) {
+		int column = 0;
+		while ( column < stride ) {
+			int count, visible;
+
+			if ( !run ) {
+				int index;
+				if ( src == marker ) {
+					return qfalse;
+				}
+				index = *src++;
+				if ( index >= 0xc0 ) {
+					run = index & 0x3f;
+					if ( !run || src == marker ) {
+						return qfalse;
+					}
+					index = *src++;
+				} else {
+					run = 1;
+				}
+				Com_Memcpy( rgba, palette + 3 * index, 3 );
+			}
+
+			count = run < stride - column ? run : stride - column;
+			visible = count < width - column ? count : width - column;
+			for ( ; visible > 0; --visible ) {
+				Com_Memcpy( dst, rgba, 4 );
+				dst += 4;
+			}
+			column += count;
+			run -= count;
+		}
+	}
+	return run == 0 ? qtrue : qfalse;
+}
+
+void R_LoadPCX( const char *filename, byte **pic, int *width, int *height )
+{
+	void *file = NULL;
+	const byte *pcx, *marker;
+	byte *out;
+	int len, w, h, stride;
+
+	if ( width ) {
 		*width = 0;
-	if (height)
+	}
+	if ( height ) {
 		*height = 0;
+	}
 	*pic = NULL;
 
-	//
-	// load the file
-	//
-	len = ri.FS_ReadFile( ( char * ) filename, &raw.v);
-	if (!raw.b || len < 0) {
+	len = ri.FS_ReadFile( filename, &file );
+	if ( !file ) {
+		return;
+	}
+	if ( len < PCX_HEADER_BYTES ) {
+		ri.Printf( PRINT_ALL, "PCX truncated: %s\n", filename );
+		ri.FS_FreeFile( file );
 		return;
 	}
 
-	if((unsigned)len < sizeof(pcx_t))
-	{
-		ri.Printf (PRINT_ALL, "PCX truncated: %s\n", filename);
-		ri.FS_FreeFile (raw.v);
+	pcx = (const byte *)file;
+	/* PCX stores inclusive bounds. QLSRP's LoadPCX checks xmax and
+	 * ymax against 1024 before adding one, so a 1024-pixel edge is legal.
+	 * Keep the arithmetic wide through validation, including 0xffff. */
+	w = R_PCXReadLittleShort( pcx + 8 ) - R_PCXReadLittleShort( pcx + 4 ) + 1;
+	h = R_PCXReadLittleShort( pcx + 10 ) - R_PCXReadLittleShort( pcx + 6 ) + 1;
+	stride = R_PCXReadLittleShort( pcx + 66 );
+	if ( !stride ) {
+		stride = w; // Legacy images with no declared stride are tightly packed.
+	}
+	if ( pcx[0] != 0x0a || pcx[1] != 5 || pcx[2] != 1 ||
+		pcx[3] != 8 || pcx[65] != 1 ||
+		w < 1 || h < 1 || w > 1024 || h > 1024 || stride < w ) {
+		ri.Printf( PRINT_ALL, "Bad or unsupported pcx file %s (%dx%d@%d)\n", filename, w, h, pcx[3] );
+		ri.FS_FreeFile( file );
 		return;
 	}
 
-	//
-	// parse the PCX file
-	//
-	pcx = (pcx_t *)raw.b;
-	end = raw.b+len;
-
-	w = LittleShort(pcx->xmax)+1;
-	h = LittleShort(pcx->ymax)+1;
-	size = w*h;
-
-	if (pcx->manufacturer != 0x0a
-		|| pcx->version != 5
-		|| pcx->encoding != 1
-		|| pcx->color_planes != 1
-		|| pcx->bits_per_pixel != 8
-		|| w >= 1024
-		|| h >= 1024)
-	{
-		ri.Printf (PRINT_ALL, "Bad or unsupported pcx file %s (%dx%d@%d)\n", filename, w, h, pcx->bits_per_pixel);
-		ri.FS_FreeFile (pcx);
+	if ( len < PCX_HEADER_BYTES + 1 + PCX_PALETTE_BYTES ||
+		pcx[len - PCX_PALETTE_BYTES - 1] != 0x0c ) {
+		ri.Printf( PRINT_ALL, "PCX missing palette: %s\n", filename );
+		ri.FS_FreeFile( file );
+		return;
+	}
+	marker = pcx + ( len - PCX_PALETTE_BYTES - 1 );
+	out = (byte *)ri.Malloc( 4 * w * h );
+	if ( !out ) {
+		ri.Printf( PRINT_WARNING, "Could not allocate PCX image: %s\n", filename );
+		ri.FS_FreeFile( file );
+		return;
+	}
+	if ( !R_PCXDecode( pcx + PCX_HEADER_BYTES, marker, out, w, h, stride ) ) {
+		ri.Printf( PRINT_ALL, "Truncated or invalid PCX data: %s\n", filename );
+		ri.Free( out );
+		ri.FS_FreeFile( file );
 		return;
 	}
 
-	pix = pic8 = ri.Malloc ( size );
-
-	raw.b = pcx->data;
-	// FIXME: should use bytes_per_line but original q3 didn't do that either
-	while(pix < pic8+size)
-	{
-		if(runLength > 0) {
-			*pix++ = dataByte;
-			--runLength;
-			continue;
-		}
-
-		if(raw.b+1 > end)
-			break;
-		dataByte = *raw.b++;
-
-		if((dataByte & 0xC0) == 0xC0)
-		{
-			if(raw.b+1 > end)
-				break;
-			runLength = dataByte & 0x3F;
-			dataByte = *raw.b++;
-		}
-		else
-			runLength = 1;
-	}
-
-	if(pix < pic8+size)
-	{
-		ri.Printf (PRINT_ALL, "PCX file truncated: %s\n", filename);
-		ri.FS_FreeFile (pcx);
-		ri.Free (pic8);
-		return;
-	}
-
-	// the original first clause compared a file offset against the absolute
-	// address of end minus 769, so it was never true and guarded nothing.
-	// Order matters: end - 769 and end[-769] must only be formed once the
-	// buffer is known to be long enough. A well-formed PCX ends its RLE
-	// stream exactly at the palette marker, so raw.b == end - 769 is legal.
-	if (len < 769 || raw.b > end - 769 || end[-769] != 0x0c)
-	{
-		ri.Printf (PRINT_ALL, "PCX missing palette: %s\n", filename);
-		ri.FS_FreeFile (pcx);
-		ri.Free (pic8);
-		return;
-	}
-
-	palette = end-768;
-
-	pix = out = ri.Malloc(4 * size );
-	for (i = 0 ; i < size ; i++)
-	{
-		unsigned char p = pic8[i];
-		pix[0] = palette[p*3];
-		pix[1] = palette[p*3 + 1];
-		pix[2] = palette[p*3 + 2];
-		pix[3] = 255;
-		pix += 4;
-	}
-
-	if (width)
+	ri.FS_FreeFile( file );
+	if ( width ) {
 		*width = w;
-	if (height)
+	}
+	if ( height ) {
 		*height = h;
-
+	}
 	*pic = out;
-
-	ri.FS_FreeFile (pcx);
-	ri.Free (pic8);
 }

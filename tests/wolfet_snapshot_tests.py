@@ -50,7 +50,20 @@ qboolean SV_WriteGameEntityByNum(int n,const sharedEntity_t *value){
  if(n<0||n>=sv.num_entities)return qfalse;entities[n]=*value;return qtrue;
 }
 void QDECL Com_DPrintf(const char*,...){}
-static bool SV_GameForcesSnapshotEntity(int,int){return false;}
+// Production routes special visibility to the native Quake Live module only.
+static int queryViewer=-1,hidden=-1,forcedClient=-1,objective=-1;
+qboolean SV_GameQueryExportsAvailable(){return profile==COM_GAME_QUAKELIVE&&queryViewer>=0?qtrue:qfalse;}
+int Com_GameClientLimit(){return 4;}
+qboolean SV_GameSuppressesThawProgressEvent(int viewer,int entity){
+ assert(viewer==queryViewer);return entity==hidden?qtrue:qfalse;
+}
+qboolean SV_GameCanClientSeeClient(int viewer,int entity){
+ assert(viewer==queryViewer&&entity<Com_GameClientLimit()&&entity!=hidden);
+ return entity==forcedClient?qtrue:qfalse;
+}
+qboolean SV_GameIsObjectiveEntity(int entity){
+ assert(entity>=Com_GameClientLimit()&&entity!=hidden);return entity==objective?qtrue:qfalse;
+}
 static bool areasConnected=true,missingPvs=false;
 static std::vector<std::array<float,3>> viewpoints;
 static byte visibility[2]={1,2};
@@ -65,6 +78,7 @@ int CM_WriteAreaBits(byte *out,int area){out[0]|=byte(1<<area);return 1;}
 byte *CM_ClusterPVS(int cluster){return missingPvs?nullptr:visibility+(cluster==1?1:0);}
 using SnapshotEntityIndex = int;
 static void setup(comGameId_t id,int count){
+ queryViewer=hidden=forcedClient=objective=-1;
  profile=id;std::memset(&sv,0,sizeof(sv));std::memset(&svs,0,sizeof(svs));
  std::memset(&storage,0,sizeof(storage));std::memset(entities.data(),0,sizeof(entities));calls=0;allow=true;
  areasConnected=true;missingPvs=false;viewpoints.clear();visibility[0]=1;visibility[1]=2;
@@ -120,7 +134,7 @@ VISIBILITY = r'''
 static std::vector<int> visible(int client=0){
  SnapshotEntityNumbers out;out.clientNum=client;clientSnapshot_t frame{};frame.ps.clientNum=client;
  sv.svEntities[client].snapshotCounter=sv.snapshotCounter;
- vec3_t origin{};SV_AddEntitiesVisibleFromPoint(origin,&frame,out,false);
+ vec3_t origin{};SV_AddEntitiesVisibleFromPoint(origin,&frame,out,false,out.clientNum);
  return {out.indices.begin(),out.indices.begin()+out.count};
 }
 static void proxy(int number,int flags,int target){
@@ -132,6 +146,18 @@ int main(){
   setup(id,8);proxy(2,SVF_RTCW_VISDUMMY,3);
   assert(visible()==std::vector<int>{id==COM_GAME_WOLFET?3:2});
   assert(calls==(id==COM_GAME_WOLFET?1:0));
+ }
+ // The viewer owns the snapshot even when following a different client.
+ setup(COM_GAME_QUAKELIVE,8);
+ queryViewer=0;hidden=2;forcedClient=3;objective=5;
+ sv.svEntities[2].clusternums[0]=0;
+ entities[6].r.svFlags=SVF_SINGLECLIENT|SVF_BROADCAST;entities[6].r.singleClient=0;
+ entities[7].r.svFlags=SVF_SINGLECLIENT|SVF_BROADCAST;entities[7].r.singleClient=1;
+ for(int spectator:{0,QL_EF_SPECTATOR}){
+  ++sv.snapshotCounter;SnapshotEntityNumbers out;out.clientNum=0;
+  clientSnapshot_t frame{};frame.ps.clientNum=1;frame.ps.eFlags=spectator;
+  vec3_t origin{};SV_AddEntitiesVisibleFromPoint(origin,&frame,out,false,0);
+  assert(out.count==3&&out.indices[0]==3&&out.indices[1]==5&&out.indices[2]==(spectator?6:7));
  }
  setup(COM_GAME_WOLFET,8);proxy(2,SVF_RTCW_VISDUMMY,3);
  entities[3].r.svFlags=SVF_NOCLIENT|SVF_SINGLECLIENT;entities[3].r.singleClient=6;
@@ -198,8 +224,12 @@ class WolfETSnapshotTests(unittest.TestCase):
         begin = snapshot.index('struct SnapshotEntityNumbers {')
         body = snapshot[begin:snapshot.index('\n};',begin)+3]
         if visibility:
+            # Include the real client flags and visibility decisions. Only the
+            # optional game exports are supplied by the in-memory module above.
+            begin = snapshot.index('constexpr int QL_EF_SPECTATOR =')
+            last = snapshot.index('static SnapshotGameVisibility SV_GameSnapshotVisibility(', begin)
+            body += '\n' + snapshot[begin:snapshot.index('\n}',last)+2]
             for signature in ('static bool SV_AddWolfETVisibilityTargets(',
-                              'static bool SV_EntityPassesSnapshotClientFlags(',
                               'static void SV_AddEntitiesVisibleFromPoint(',
                               'static void SV_BuildCommonSnapshot('):
                 begin = snapshot.index(signature)

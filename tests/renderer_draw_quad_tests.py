@@ -1,4 +1,4 @@
-"""Exercise actual 2D command producers and batching in all three renderers."""
+"""Exercise actual 2D command producers and batching in GL and Vulkan."""
 from pathlib import Path
 import os
 import re
@@ -70,6 +70,11 @@ static void VBO_Flush() { ++vboFlushes; }
 static void VBO_UnBind() { ++vboUnbinds; }
 static void R_BloomScreen() { ++blooms; }
 static void vk_bloom() { ++blooms; }
+static int layoutInvalidations;
+static void vk_invalidate_main_layout() {
+    assert(blooms == layoutInvalidations + 1);
+    ++layoutInvalidations;
+}
 static struct { int integer; } bloomValue{1}, *r_bloom = &bloomValue;
 static void GLX_CompatMarkDynamicCategory(int mask) { assert(mask == 8); ++uiNotes; }
 static void RB_FrameGraph_NotePass(int pass) { assert(pass == 12); ++frameNotes; }
@@ -82,6 +87,7 @@ static void Reset() {
     std::memset(&tess, 0, sizeof(tess)); tess.before = 0x12345678; tess.after = 0xaabbccdd;
     backEnd = {}; backEnd.color2D.u32 = 0x98765432;
     tr.registered = qtrue; failAllocation = failOverflow = false;
+    layoutInvalidations = 0; r_bloom->integer = 1;
     allocations = lookups = flushes = begins = setups = vboFlushes = vboUnbinds = blooms = uiNotes = frameNotes = 0;
 }
 static void CheckQuad(const refDrawQuad_t &quad, int base) {
@@ -116,6 +122,11 @@ int main() {
     assert(RB_DrawQuad(&command) == &command + 1);
     assert(tess.numVertexes == 4 && tess.numIndexes == 6); CheckQuad(savedGradient, 0);
     assert(begins == 1 && setups == 1 && blooms == 1 && vboUnbinds == 1 && vboFlushes == 1);
+#ifdef USE_VULKAN
+    assert(layoutInvalidations == 1);
+#else
+    assert(layoutInvalidations == 0);
+#endif
     assert(backEnd.currentEntity == &backEnd.entity2D && tess.shader == &shaderA);
     assert(uiNotes == EXPECT_UI_NOTES && frameNotes == EXPECT_FRAME_NOTES);
     RB_DrawQuad(&command); assert(tess.numVertexes == 8 && tess.numIndexes == 12); CheckQuad(savedGradient, 4);
@@ -150,6 +161,13 @@ int main() {
     const auto legacy = *reinterpret_cast<const stretchPicCommand_t *>(commandBytes);
     assert(legacy.commandId == RC_STRETCH_PIC && RB_StretchPic(&legacy) == &legacy + 1);
     CheckQuad(Rectangle(1, 2, 3, 4, 0.1f, 0.2f, 0.8f, 0.9f, 17), 0);
+#ifdef USE_VULKAN
+    assert(blooms == 1 && layoutInvalidations == 1);
+    Reset(); r_bloom->integer = 0;
+    RB_StretchPic(&legacy);
+    assert(!blooms && !layoutInvalidations);
+    CheckQuad(Rectangle(1, 2, 3, 4, 0.1f, 0.2f, 0.8f, 0.9f, 17), 0);
+#endif
     // Adapter failures publish no partial geometry or colors.
     refDrawQuad_t output = savedGradient;
     for (float value : {NAN, INFINITY, -INFINITY, std::numeric_limits<float>::max()}) {

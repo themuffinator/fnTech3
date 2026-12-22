@@ -73,6 +73,7 @@ int main(){
 #include <cstdlib>
 #include <vector>
 using byte=unsigned char;
+using fileHandle_t=int;
 constexpr int qtrue=1;
 #define S_COLOR_RED ""
 ''' + formats + '\n' + decoder + r'''
@@ -80,11 +81,11 @@ struct snd_info_t {int rate=44100,width=0,channels=1,samples=0,size=0,dataofs=0;
 struct snd_stream_t {int file=1;snd_info_t info;int pos=0;void*ptr=nullptr;};
 std::vector<byte> payload;
 std::size_t cursor=0;
-int readCalls=0,readLimit=INT_MAX,allocations=0,openHandles=0;
+int readCalls=0,readLimit=INT_MAX,allocations=0,openHandles=0,largestRead=0,largestScratch=0,totalAllocations=0;
 WavSourceFormat selected;
 snd_info_t description;
 int FileRead(int,void*dst,int bytes){
- assert(bytes>=0);++readCalls;
+ assert(bytes>=0);++readCalls;largestRead=std::max(largestRead,bytes);
  if(readLimit<0)return -1;
  int n=std::min({bytes,readLimit,static_cast<int>(payload.size()-cursor)});
  if(n)std::memcpy(dst,payload.data()+cursor,n);
@@ -100,13 +101,16 @@ int OpenFileRead(const char*,ScopedFileHandle&f,int){f.opened=true;++openHandles
 // Each block carries 16 guard bytes past its size, filled like the rest.
 struct ScopedTempMemory {
  void*p;
- explicit ScopedTempMemory(int n):p(std::malloc(n+16)){++allocations;std::memset(p,0xa5,n+16);}
+ explicit ScopedTempMemory(int n):p(std::malloc(n+16)){++allocations;++totalAllocations;std::memset(p,0xa5,n+16);}
  ScopedTempMemory(const ScopedTempMemory&)=delete;
  ~ScopedTempMemory(){if(p){std::free(p);--allocations;}}
- static ScopedTempMemory Allocate(int n){assert(n>=0&&n<100000);return ScopedTempMemory(n);}
+ static ScopedTempMemory Allocate(int n){assert(n>=0&&n<1000000);return ScopedTempMemory(n);}
  template<class T>T*as(){return static_cast<T*>(p);}
  void*release(){auto*r=p;p=nullptr;--allocations;return r;}
 };
+ScopedTempMemory AllocateZoneMemory(int n,const char*,const char*,int){
+ largestScratch=std::max(largestScratch,n);return ScopedTempMemory::Allocate(n);
+}
 bool S_ReadRIFFHeader(int,int,snd_info_t*i,WavSourceFormat*s){*i=description;*s=selected;return true;}
 void Com_Printf(const char*,...){ }
 bool bigEndian=false;
@@ -117,7 +121,7 @@ short LittleShort(short value){
  std::memcpy(&value,&bits,2);return value;
 }
 ''' + swap + conversion + load + stream + r'''
-void reset(){cursor=0;readCalls=0;readLimit=INT_MAX;assert(allocations==0&&openHandles==0);}
+void reset(){cursor=0;readCalls=0;readLimit=INT_MAX;largestRead=largestScratch=totalAllocations=0;assert(allocations==0&&openHandles==0);}
 bool guarded(const byte *block,int size){return std::all_of(block+size,block+size+16,[](byte v){return v==0xa5;});}
 // An independent reading of the IMA ADPCM block for the checks below: each
 // channel's 4-byte header (its first sample and step index), then 4-byte runs
@@ -187,6 +191,10 @@ int main(){
   assert(cursor==full.size()&&allocations==0&&openHandles==0);
   if(!selected.needsConversion)assert(expected==full);
   else for(int i=0;i<info.size;i+=2){short v;std::memcpy(&v,expected.data()+i,2);assert(v==(width==1?-16384:(width==3?16384:16383)));}
+  reset();readLimit=1;
+  loaded=static_cast<byte*>(S_WAV_CodecLoad("split.wav",&info));
+  assert(loaded&&std::equal(expected.begin(),expected.end(),loaded)&&totalAllocations==1);
+  std::free(loaded);
   // Every truncation must reject a whole load without leaking either buffer.
   for(std::size_t n=0;n<full.size();++n){
    payload.assign(full.begin(),full.begin()+n);reset();
@@ -196,7 +204,7 @@ int main(){
   payload=full;reset();readLimit=-1;
   assert(S_WAV_CodecLoad("error.wav",&info)==nullptr);assert(allocations==0&&openHandles==0);
   WavStreamState state{selected.format,width};
-  auto makeStream=[&](){snd_stream_t s;s.info=description;s.ptr=selected.needsConversion?&state:nullptr;return s;};
+  auto makeStream=[&](){state.pendingBytes=0;snd_stream_t s;s.info=description;s.ptr=selected.needsConversion?&state:nullptr;return s;};
   // Valid repeated reads reconstruct exactly the whole-load output.
   payload=full;reset();auto s=makeStream();std::vector<byte> actual;
   while(s.pos<s.info.size){std::array<byte,16>b{};int n=S_WAV_CodecReadStream(&s,4,b.data());assert(n>0&&n<=4);actual.insert(actual.end(),b.begin(),b.begin()+n);}
@@ -223,6 +231,10 @@ int main(){
    assert(std::equal(b.begin(),b.begin()+got,expected.begin()));
    assert(std::all_of(b.begin()+got,b.end(),[](byte v){return v==0xa5;}));
    assert(S_WAV_CodecReadStream(&s,8,b.data())==0&&s.pos==want);
+   // Retrying after a stall must recover a split scalar, even in float32.
+   payload=full;
+   assert(S_WAV_CodecReadStream(&s,description.size,b.data()+want)==description.size-want);
+   assert(std::equal(expected.begin(),expected.end(),b.begin())&&cursor==full.size());
   }
   payload=full;reset();s=makeStream();std::array<byte,128>b;b.fill(0xa5);
   for(int request:{0,-1,INT_MIN})assert(S_WAV_CodecReadStream(&s,request,b.data())==0);
@@ -255,6 +267,34 @@ int main(){
  }
  bigEndian=false;
 
+ // Whole PCM loads use a single allocation whatever the source size. Stream
+ // output can start at an odd address, including across a scratch boundary.
+ for(int width:{1,3,4}){
+  selected={kWavFormatPCM,width,true};
+  constexpr int samples=40002;
+  description={44100,2,2,samples/2,samples*2,0};
+  std::vector<short> expected;
+  payload.clear();
+  for(int i=0;i<samples;++i){
+   for(int k=0;k<width;++k)payload.push_back(static_cast<byte>(i*31+k));
+   const int msb=payload.back();
+   expected.push_back(static_cast<short>(width==1?(msb-128)*256:msb*256+payload[payload.size()-2]));
+  }
+  reset();snd_info_t info;
+  auto *loaded=static_cast<byte*>(S_WAV_CodecLoad("large.wav",&info));
+  assert(loaded&&guarded(loaded,info.size)&&!std::memcmp(loaded,expected.data(),info.size));
+  assert(totalAllocations==1&&largestRead<=12288&&readCalls>1);
+  std::free(loaded);
+  reset();readLimit=37;
+  WavStreamState state{kWavFormatPCM,width};
+  snd_stream_t stream;stream.ptr=&state;stream.info=info;
+  std::vector<byte> out(info.size+2,0xab);
+  assert(!S_WAV_CodecReadStream(nullptr,1,out.data()));
+  assert(!S_WAV_CodecReadStream(&stream,2,nullptr)&&cursor==0);
+  assert(S_WAV_CodecReadStream(&stream,INT_MAX,out.data()+1)==info.size);
+  assert(out.front()==0xab&&out.back()==0xab&&!std::memcmp(out.data()+1,expected.data(),info.size));
+ }
+
  // Medal of Honor's IMA ADPCM: a load decodes every block it reads, whole or
  // short; a truncated or failed read loads nothing; frames the header counts
  // past the data are silence; and nothing lands past the buffer. Two 36-byte
@@ -264,11 +304,26 @@ int main(){
  // they end at the second channel's last sample: 143 and 147 frames.
  std::uint32_t seed=0x2468ace1;
  auto nextRandom=[&seed](){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;};
+ // Skip through multiple batches, including a block larger than the
+ // suggested batch size, and stop at a fact count within the last block.
+ for(int block:{512,1024,16384}){
+  const int per=1+2*(block-4),count=block==16384?4:29,frames=per*count-217;
+  selected={kWavFormatIMAADPCM,0,true,block,per,1,block*count};
+  description={22050,2,1,frames,frames*2,0};
+  payload.resize(block*count);for(byte &b:payload)b=static_cast<byte>(nextRandom());
+  const auto expected=ImaReference(payload,block,1,frames);
+  reset();readLimit=123;snd_info_t info;
+  auto *loaded=static_cast<byte*>(S_WAV_CodecLoad("blocks.wav",&info));
+  assert(loaded&&guarded(loaded,info.size)&&!std::memcmp(loaded,expected.data(),info.size));
+  assert(largestRead<=std::max(block,12288)&&largestScratch<=std::max(block,12288));
+  std::free(loaded);
+  payload.pop_back();reset();assert(!S_WAV_CodecLoad("short.wav",&info));assert(!allocations&&!openHandles);
+ }
  struct Ima {int channels,blockAlign,frames;std::size_t bytes;};
  for(const Ima &ima:{Ima{1,36,143,82},Ima{2,72,131,152},Ima{2,72,143,166},Ima{2,72,147,172}}){
   std::vector<byte> data(ima.bytes);for(byte &b:data)b=static_cast<byte>(nextRandom());
   const int perBlock=1+(ima.blockAlign-4*ima.channels)*2/ima.channels;
-  for(int missing:{0,5}){
+  for(int missing:{-5,0,5}){
    selected={kWavFormatIMAADPCM,0,true,ima.blockAlign,perBlock,ima.channels,static_cast<int>(ima.bytes)};
    const int frames=ima.frames+missing;
    description={22050,2,ima.channels,frames,frames*2*ima.channels,0};

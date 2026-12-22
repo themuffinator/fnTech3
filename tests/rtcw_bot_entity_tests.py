@@ -27,6 +27,7 @@ def entity_source():
 
 
 CHECKS = r'''
+#include <cstddef>
 static int modelCalls, backendCalls;
 static bool badModel;
 static void modelBounds(int model,vec3_t angles,vec3_t lo,vec3_t hi,vec3_t origin){
@@ -34,13 +35,19 @@ static void modelBounds(int model,vec3_t angles,vec3_t lo,vec3_t hi,vec3_t origi
  for(int n=0;n<3;++n){lo[n]=-float(model+n);hi[n]=float(model+n);}
  if(badModel){const unsigned nan=0x7fc00001u;std::memcpy(lo,&nan,4);}
 }
-static int update(int entity,bot_entitystate_t *state){++backendCalls;return AAS_UpdateEntity(entity,state);}
-static bot_entitystate_t box(){
- bot_entitystate_t s{};s.type=1;s.solid=SOLID_BBOX;s.modelindex=7;
+template<class Record=bot_entitystate_t> static Record box(){
+ Record s{};s.type=1;s.solid=SOLID_BBOX;s.modelindex=7;
  s.origin[0]=100;s.origin[1]=5;s.origin[2]=3;
  for(int i=0;i<3;++i){s.mins[i]=-1-i;s.maxs[i]=1+i;s.angles[i]=20+i;s.old_origin[i]=2+i;}
  s.flags=0x5412;s.groundent=31;s.modelindex2=99;s.frame=71;s.event=113;
  s.eventParm=1;s.powerups=17;s.weapon=3;s.legsAnim=6;s.torsoAnim=5;return s;
+}
+static int update(int entity,bot_entitystate_t *state){
+ // Both RTCW modes send only the 112-byte record. The adapter must preserve
+ // its fields and clear the entire Quake Live extension before calling AAS.
+ const auto expected=box();
+ assert(state&&!std::memcmp(state,&expected,sizeof(expected)));
+ ++backendCalls;return AAS_UpdateEntity(entity,state);
 }
 static void checkRecordsAndWorldOwnership(){
  for(const auto &p:profiles){profile=&p;if(!p.bots.navigationWorlds)continue;const int worlds=p.bots.navigationWorlds;
@@ -127,8 +134,14 @@ static void checkImports(){
    std::array<byte,256> memory{};vm_t vm{};vm.dataBase=memory.data();vm.exactDataLength=memory.size();vm.dataMask=255;
    if(!qvm)vm.entryPoint=reinterpret_cast<decltype(vm.entryPoint)>(1);
    auto address=[&](size_t offset){return qvm?(intptr_t)offset:reinterpret_cast<intptr_t>(memory.data()+offset);};
-   fntech3_rtcw_bot_entitystate_t external{};auto internal=box();
-   static_assert(sizeof(external)==sizeof(internal));std::memcpy(&external,&internal,sizeof(external));
+   auto external=box<fntech3_rtcw_bot_entitystate_t>();
+   static_assert(sizeof(external)==112 && sizeof(external)==offsetof(bot_entitystate_t,nextthink));
+   static_assert(sizeof(bot_entitystate_t)==BOT_QL_ENTITYSTATE_SIZE);
+   bot_entitystate_t reused;std::memset(&reused,0xa5,sizeof(reused));
+   const auto expected=box();
+   assert(fntech3::rtcw::bot::EntityState(external,reused));
+   assert(!std::memcmp(&reused,&expected,sizeof(reused)));
+   memory.fill(0xa5); // Reading past the module record must not supply QL fields.
    auto write=[&]{std::memcpy(memory.data()+1,&external,sizeof(external));};write();
    auto invoke=[&](intptr_t entity,intptr_t pointer){intptr_t args[]={207,entity,pointer},result=99;
     assert(SV_RTCWBotLibCall(&vm,Lookup(p.id,Module::GAME,Direction::IMPORT,207),args,result));return result;};
@@ -147,7 +160,7 @@ static void checkImports(){
    else rejected([&]{invoke(1,static_cast<intptr_t>(UINTPTR_MAX-20));});
    if(sizeof(intptr_t)>4)rejected([&]{invoke(static_cast<intptr_t>(INT64_C(0x100000000)),address(1));});
    assert(backendCalls==oldCalls);
-   std::memcpy(&external,&internal,sizeof(external));write();botlib_export=nullptr;
+   external=box<fntech3_rtcw_bot_entitystate_t>();write();botlib_export=nullptr;
    rejected([&]{invoke(1,address(1));});botlib_export=&backend;
    // The last complete QVM record is accepted; no pointer masking is permitted.
    std::memcpy(memory.data()+144,&external,sizeof(external));assert(invoke(1023,address(144))==0);

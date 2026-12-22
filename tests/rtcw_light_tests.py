@@ -547,7 +547,7 @@ def material_fixture(renderer):
 enum { CGEN_IDENTITY,AGEN_SKIP,GLS_SRCBLEND_DST_COLOR=1,GLS_DSTBLEND_ZERO=2,
     GLS_DEPTHMASK_TRUE=4,GLS_DEPTHTEST_DISABLE=8,GLS_DEPTHFUNC_EQUAL=16,GLS_BLEND_BITS=3 };
 struct shaderStage_t {
-    int rgbGen,alphaGen; unsigned stateBits; qboolean active;
+    int rgbGen,alphaGen,mtEnv; unsigned stateBits; qboolean active;
     struct { image_t *image[1]; int numImageAnimations,rgbGen,alphaGen,dlight; } bundle[1];
 };
 static shaderStage_t stages[4];
@@ -606,6 +606,9 @@ int main() {
         vertex.integer=0; multi.integer=0; stages[0]={}; stages[1]={};
         stages[0].bundle[0].image[0]=tr.whiteImage; RGB(stages[0])=CGEN_IDENTITY; ALPHA(stages[0])=AGEN_SKIP;
         stages[1].stateBits=GLS_SRCBLEND_DST_COLOR|GLS_DSTBLEND_ZERO;
+        stages[0].mtEnv=1;
+        assert(Finish(2)==2); // An existing multitexture bundle must survive white-stage removal.
+        stages[0].mtEnv=0;
         assert(Finish(2)==1);
         stages[0]={}; stages[1]={}; stages[2]={}; multi.integer=1; multiCollapses=0;
         assert(Finish(3)==2 && multiCollapses==1);

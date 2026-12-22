@@ -25,7 +25,7 @@ class RTCWGamestateBudgetTests(unittest.TestCase):
         # (tests/gamestate_budget_wire_tests.py runs the estimate).
         own_wire = re.search(r'const bool ownWire = ([^;]+);', self.body).group(1)
         self.assertEqual(re.findall(r'Com_GameIs\w+\(\)', own_wire),
-                         ['Com_GameIsRTCW()', 'Com_GameIsWolfET()', 'Com_GameIsSTVEFMP()',
+                         ['Com_GameIsQuakeLive()', 'Com_GameIsRTCW()', 'Com_GameIsWolfET()', 'Com_GameIsSTVEFMP()',
                           'Com_GameIsRitual()', 'Com_GameIsJKAMP()', 'Com_GameIsJK2MP()',
                           'Com_GameIsMOHAA()'])
         self.assertIn('MSG_NullEntityStateForWireProfile( &nullstate, wire );', self.body)
@@ -41,10 +41,11 @@ class RTCWGamestateBudgetTests(unittest.TestCase):
         self.assertEqual(self.body.count('wire );'), 6)
         self.assertEqual(self.body.count('NETCHAN_WIRE_QL_RETAIL'), 1)
 
-    def test_quake_profiles_keep_their_conservative_estimate(self):
+    def test_quake3_keeps_its_conservative_estimate_and_ql_gets_32_kib(self):
         self.assertIn(': NETCHAN_WIRE_QL_RETAIL;', self.body)
         netchan = (ROOT / 'code/qcommon/netchan_profile.h').read_text(encoding='utf-8')
-        self.assertIn('case NETCHAN_WIRE_RTCW_MP:\n\tcase NETCHAN_WIRE_WOLFET: return 32768;', netchan)
+        self.assertIn('case NETCHAN_WIRE_QL_RETAIL:\n\tcase NETCHAN_WIRE_RTCW_SP:\n'
+                      '\tcase NETCHAN_WIRE_RTCW_MP:\n\tcase NETCHAN_WIRE_WOLFET: return 32768;', netchan)
 
     def test_engine_storage_covers_every_registered_wire_profile(self):
         # Netchan_Process refuses a channel whose message limit does not fit

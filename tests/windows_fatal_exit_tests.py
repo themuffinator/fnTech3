@@ -25,7 +25,13 @@ struct MSG {};
 constexpr bool qtrue=true;
 int cleanup=0, timer=0, shown=0, shutdown=0, filter=0;
 int sys_exitCode=0,canceled=0;
-bool pending=true;
+bool pending=true,headless=false;
+constexpr int STD_ERROR_HANDLE=-12;
+bool Com_IsWindowless(){return headless;}
+void Sys_WriteHeadlessOutput(int handle,const char *text){
+ if(handle!=STD_ERROR_HANDLE)std::_Exit(90);
+ std::fputs(text,stderr);
+}
 void Sys_CancelRelaunch(){pending=false;++canceled;}
 int Sys_HasPendingRelaunch(){return pending;}
 int Sys_LaunchRelaunch(char*,unsigned){std::_Exit(96);}
@@ -51,6 +57,10 @@ int GetMessage(MSG*,void*,int,int){
 #endif
 }
 [[noreturn]] void testExit(int code){
+ if(headless){
+  if(cleanup||filter!=1||pending||shown||shutdown||timer!=1||canceled!=1||sys_exitCode!=1)std::_Exit(95);
+  std::_Exit(code);
+ }
  if(cleanup!=1 || filter!=1 || pending)std::_Exit(95);
  if(code==0) {
   if(timer!=1 || shown || shutdown || canceled)std::_Exit(95);
@@ -65,7 +75,7 @@ int GetMessage(MSG*,void*,int,int){
  std::_Exit(code);
 }
 #define exit testExit
-''' + function + '\nint main(int argc,char**){if(argc>1){pending=false;Sys_Quit();}Sys_Error("fatal %s %d", "test", 17);}\n'
+''' + function + '\nint main(int argc,char**){headless=argc==3;if(argc==2){pending=false;Sys_Quit();}Sys_Error("fatal %s %d", "test", 17);}\n'
         with tempfile.TemporaryDirectory() as folder:
             cpp=Path(folder)/'probe.cpp'; cpp.write_text(harness)
             for dedicated in (False, True):
@@ -76,6 +86,9 @@ int GetMessage(MSG*,void*,int,int){
                 run=subprocess.run([str(exe)],capture_output=True,text=True,timeout=5)
                 self.assertEqual(run.returncode,1,run.stderr)
                 if dedicated:self.assertIn('fatal test 17',run.stderr)
+                run=subprocess.run([str(exe),'headless','fatal'],capture_output=True,text=True,timeout=5)
+                self.assertEqual(run.returncode,1,run.stderr)
+                self.assertEqual(run.stderr,'fatal test 17\n')
                 run=subprocess.run([str(exe),'quit'],capture_output=True,text=True,timeout=5)
                 self.assertEqual(run.returncode,0,run.stderr)
 

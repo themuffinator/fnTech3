@@ -57,9 +57,7 @@ static void Reject() {
     byte *pixels=reinterpret_cast<byte *>(1);int width=-1,height=-1;bool rejected=false;
     try {R_LoadTGA("invalid.tga",&pixels,&width,&height);}catch(int) {rejected=true;}
     assert(rejected && !pixels && width==0 && height==0);
-    if(!output.empty())for(int i=0;i<16;++i)assert(output[i]==0xa5 && output[output.size()-1-i]==0xa5);
-    // Model Com_Error's hunk/renderer cleanup before the next initialization.
-    fileAlive=false;output.clear();allocations=0;
+    assert(!fileAlive && output.empty() && allocations==0);
 }
 int main() {
     ri.FS_ReadFile=Read;ri.FS_FreeFile=FreeFile;ri.Malloc=Allocate;ri.Error=Error;ri.Printf=Print;
@@ -86,6 +84,19 @@ int main() {
         Header(2,32,0x20);input[12]=0;Reject();
         Header(2,32,0x20);input[0]=255;Reject();
         Header(10,32,0);input.push_back(0x83);Pixel(32,9);Decode({9,9,9,9});
+        Header(2,16,0);input.insert(input.end(),{0,0x7c,0,0xfc,0,0,0x1f,0x80});
+        if(profile==COM_GAME_MOHAA)Decode({0,0,255,255});else Reject();
+        Header(2,16,1);input.insert(input.end(),{0,0x7c,0,0xfc,0,0,0x1f,0x80});
+        if(profile==COM_GAME_MOHAA) {
+            byte *pixels=nullptr;int width=0,height=0;
+            R_LoadTGA("alpha.tga",&pixels,&width,&height);
+            assert(!fileAlive && allocations==1 && width==2 && height==2 && pixels==output.data()+16);
+            const byte expected[]={0,0,0,0,0,0,255,255,255,0,0,0,255,0,0,255};
+            assert(!std::memcmp(pixels,expected,sizeof(expected)));
+        } else Reject();
+        Header(2,16,2);input.resize(26);Reject();
+        Header(2,16,1);input.resize(25);Reject();
+        Header(10,16,1);input.push_back(0x83);input.push_back(0);input.push_back(0);Reject();
     }
 }
 '''

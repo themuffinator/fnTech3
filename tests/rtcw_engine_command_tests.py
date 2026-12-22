@@ -282,6 +282,11 @@ class RTCWEngineCommandTests(unittest.TestCase):
         self.assertEqual(len(inventory['commands']), 183)
         for mode, count in (('rtcw-sp', 171), ('rtcw-mp', 176)):
             self.assertEqual(sum(mode in row['original'] for row in inventory['commands']), count)
+        # GL and GLx share one registry. Both raster and ray-traced Vulkan
+        # now use the other. Keep all seven commands covered on both paths.
+        by_name = {row['name']: row for row in inventory['commands']}
+        for name in ('gfxinfo', 'imagelist', 'modellist', 'screenshot', 'screenshotjpeg', 'shaderlist', 'skinlist'):
+            self.assertEqual(set(by_name[name]['owners']), {'renderer/tr_init.c', 'renderervk/tr_init.c'}, name)
         self.assertEqual(audit.validate(inventory, audit.registrations(ROOT / 'code', current=True)), [])
 
     def test_action_commands_preserve_profile_abi_and_input_lifecycle(self):
