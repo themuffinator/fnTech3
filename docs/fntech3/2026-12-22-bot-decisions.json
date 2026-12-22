@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-22",
+  "platform": "Windows x86",
+  "profile": "quakelive",
+  "baseCommit": "cc03cb9186e2633f6ef685245046d53319d06b74",
+  "retail": {
+    "engine": "quakelive_steam.exe",
+    "engineSha256": "c926fe9f6c851e00b3b9332e88903ad01f28fdd60454873891c0158f5ded1299",
+    "module": "qagamex86.dll",
+    "nativeApi": 10,
+    "aimLookupReturnRva": "0x1a031",
+    "fallbackSelectReturnRva": "0x1a05e"
+  },
+  "fnqlImportTrace": {
+    "baseCommit": "55fb849672a411618efb5c3218c299b597c015bf",
+    "map": "campgrounds",
+    "gameType": "ffa",
+    "bots": 14,
+    "restarts": 9,
+    "before": {
+      "choices": 4726,
+      "zeroChoices": 0,
+      "initialWeaponZeroLookups": 32,
+      "followedByMachinegun": 32
+    },
+    "after": {
+      "choices": 4525,
+      "zeroChoices": 0,
+      "initialWeaponZeroLookups": 32,
+      "callerNumberMinusOne": 32,
+      "followedByMachinegun": 32,
+      "longTermGoalRequests": 234,
+      "selected": 234,
+      "priority": 48,
+      "moveRequests": 2799,
+      "moveFailures": 2,
+      "walkResumed": true
+    }
+  },
+  "fntech3Dedicated": {
+    "headless": 1,
+    "provider": "retail",
+    "steam": true,
+    "retailClientLaunched": false,
+    "checks": [
+      {
+        "maps": [
+          "campgrounds",
+          "blackcathedral"
+        ],
+        "bots": [
+          "Sarge",
+          "Visor"
+        ],
+        "weaponNumberErrors": 0,
+        "exitCode": 0,
+        "warnings": [
+          "no info_player_intermission"
+        ]
+      },
+      {
+        "map": "campgrounds",
+        "bots": 14,
+        "restarts": 9,
+        "weaponNumberErrors": 0,
+        "exitCode": 0,
+        "warnings": [
+          "sv_cylinderScale numeric value"
+        ]
+      }
+    ]
+  },
+  "mesonTests": [
+    "fntech3_botlib_q3",
+    "fntech3_botlib_ql"
+  ]
+}

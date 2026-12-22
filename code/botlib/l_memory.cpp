@@ -331,6 +331,7 @@ void DumpMemory(void)
 
 #else
 
+// Keep the private allocation prefix pointer-sized on Win64 (long is 32 bits).
 //===========================================================================
 //
 // Parameter:			-
@@ -344,13 +345,13 @@ void *GetMemory(unsigned long size)
 #endif //MEMDEBUG
 {
 	void *ptr;
-	unsigned long int *memid;
+	uintptr_t *memid;
 
-	ptr = (botimport.GetMemory)(size + sizeof(unsigned long int));
+	ptr = (botimport.GetMemory)(size + sizeof(uintptr_t));
 	if (!ptr) return nullptr;
-	memid = static_cast<unsigned long int *>(ptr);
+	memid = static_cast<uintptr_t *>(ptr);
 	*memid = MEM_ID;
-	return static_cast<char *>(ptr) + sizeof(unsigned long int);
+	return static_cast<char *>(ptr) + sizeof(uintptr_t);
 } //end of the function GetMemory
 //===========================================================================
 //
@@ -389,13 +390,13 @@ void *GetHunkMemory(unsigned long size)
 #endif //MEMDEBUG
 {
 	void *ptr;
-	unsigned long int *memid;
+	uintptr_t *memid;
 
-	ptr = botimport.HunkAlloc(size + sizeof(unsigned long int));
+	ptr = botimport.HunkAlloc(size + sizeof(uintptr_t));
 	if (!ptr) return nullptr;
-	memid = static_cast<unsigned long int *>(ptr);
+	memid = static_cast<uintptr_t *>(ptr);
 	*memid = HUNK_ID;
-	return static_cast<char *>(ptr) + sizeof(unsigned long int);
+	return static_cast<char *>(ptr) + sizeof(uintptr_t);
 } //end of the function GetHunkMemory
 //===========================================================================
 //
@@ -429,9 +430,10 @@ void *GetClearedHunkMemory(unsigned long size)
 //===========================================================================
 void FreeMemory(void *ptr)
 {
-	unsigned long int *memid;
+	uintptr_t *memid;
 
-	memid = reinterpret_cast<unsigned long int *>(static_cast<char *>(ptr) - sizeof(unsigned long int));
+	if (!ptr) return;
+	memid = reinterpret_cast<uintptr_t *>(static_cast<char *>(ptr) - sizeof(uintptr_t));
 
 	if (*memid == MEM_ID)
 	{

@@ -27,7 +27,9 @@ static std::string root;
 static std::vector<std::FILE *> files(1, nullptr);
 static int errors, wolfet;
 
-// The one profile question the character loader asks.
+// This fixture runs ET and a Quake III control.
+int Com_GameIsQuakeLive( void ) { return 0; }
+int Com_GameIsQuake3( void ) { return !wolfet; }
 int Com_GameIsWolfET( void ) { return wolfet; }
 
 static void QDECL HostPrint( int type, const char *fmt, ... ) {

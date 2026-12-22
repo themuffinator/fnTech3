@@ -133,11 +133,11 @@ static weaponconfig_t *weaponconfig;
 //========================================================================
 static int BotValidWeaponNumber(int weaponnum)
 {
-	if (weaponnum <= 0 || weaponnum > weaponconfig->numweapons)
+	if (!weaponconfig || weaponnum <= 0 || weaponnum >= weaponconfig->numweapons)
 	{
 		// Elite Force's botlib refuses these silently; its bots ask for
 		// weapon 0 whenever none has a positive weight.
-		if (!Com_GameIsSTVEFMP()) botimport.Print(PRT_ERROR, "weapon number out of range\n");
+		if (!Com_GameIsSTVEFMP()) botimport.Print(PRT_ERROR, "weapon number (%d) out of range\n", weaponnum);
 		return qfalse;
 	} //end if
 	return qtrue;
@@ -204,20 +204,9 @@ static weaponconfig_t *LoadWeaponConfig(const char *filename)
 	weaponconfig_t *wc;
 	weaponinfo_t weaponinfo;
 
-	max_weaponinfo = (int) LibVarValue("max_weaponinfo", "32");
-	if (max_weaponinfo < 0)
-	{
-		botimport.Print(PRT_ERROR, "max_weaponinfo = %d\n", max_weaponinfo);
-		max_weaponinfo = 32;
-		LibVarSet("max_weaponinfo", "32");
-	} //end if
-	max_projectileinfo = (int) LibVarValue("max_projectileinfo", "32");
-	if (max_projectileinfo < 0)
-	{
-		botimport.Print(PRT_ERROR, "max_projectileinfo = %d\n", max_projectileinfo);
-		max_projectileinfo = 32;
-		LibVarSet("max_projectileinfo", "32");
-	} //end if
+	constexpr int arrayBudget = (INT_MAX - sizeof(weaponconfig_t)) / 2;
+	max_weaponinfo = LibVarCount("max_weaponinfo", "32", arrayBudget / sizeof(weaponinfo_t) - 1);
+	max_projectileinfo = LibVarCount("max_projectileinfo", "32", arrayBudget / sizeof(projectileinfo_t) - 1);
 	Q_strncpyz( path, filename, sizeof( path ) );
 	PC_SetBaseFolder(BOTFILESBASEFOLDER);
 	source = LoadSourceFile(path);
@@ -353,6 +342,8 @@ static void BotFreeWeaponWeights(int weaponstate)
 	if (!ws) return;
 	if (ws->weaponweightconfig) FreeWeightConfig(ws->weaponweightconfig);
 	if (ws->weaponweightindex) FreeMemory(ws->weaponweightindex);
+	ws->weaponweightconfig = nullptr;
+	ws->weaponweightindex = nullptr;
 } //end of the function BotFreeWeaponWeights
 //===========================================================================
 //
@@ -367,6 +358,7 @@ int BotLoadWeaponWeights(int weaponstate, const char *filename)
 	ws = BotWeaponStateFromHandle(weaponstate);
 	if (!ws) return BLERR_CANNOTLOADWEAPONWEIGHTS;
 	BotFreeWeaponWeights(weaponstate);
+	if (!weaponconfig) return BLERR_CANNOTLOADWEAPONCONFIG;
 	//
 	ws->weaponweightconfig = ReadWeightConfig(filename);
 	if (!ws->weaponweightconfig)
@@ -374,7 +366,6 @@ int BotLoadWeaponWeights(int weaponstate, const char *filename)
 		botimport.Print(PRT_FATAL, "couldn't load weapon config %s\n", filename);
 		return BLERR_CANNOTLOADWEAPONWEIGHTS;
 	} //end if
-	if (!weaponconfig) return BLERR_CANNOTLOADWEAPONCONFIG;
 	ws->weaponweightindex = WeaponWeightIndex(ws->weaponweightconfig, weaponconfig);
 	return BLERR_NOERROR;
 } //end of the function BotLoadWeaponWeights
@@ -386,12 +377,15 @@ int BotLoadWeaponWeights(int weaponstate, const char *filename)
 //===========================================================================
 void BotGetWeaponInfo(int weaponstate, int weapon, weaponinfo_t *weaponinfo)
 {
-	bot_weaponstate_t *ws;
-
+	if (!weaponinfo || !BotWeaponStateFromHandle(weaponstate)) return;
+	// QL qagame 0x1001a01d probes the initial WP_NONE with number = -1.
+	// Leaving the result untouched lets its aim code select the machinegun.
+	if (weapon == 0 && weaponconfig && Com_GameIsQuakeLive())
+	{
+		if (botDeveloper) botimport.Print(PRT_MESSAGE, "BotGetWeaponInfo: no weapon selected yet\n");
+		return;
+	}
 	if (!BotValidWeaponNumber(weapon)) return;
-	ws = BotWeaponStateFromHandle(weaponstate);
-	if (!ws) return;
-	if (!weaponconfig) return;
 	*weaponinfo = weaponconfig->weaponinfo[weapon];
 } //end of the function BotGetWeaponInfo
 //===========================================================================
@@ -413,7 +407,7 @@ int BotChooseBestFightWeapon(int weaponstate, int *inventory)
 	if (!weaponconfig) return 0;
 
 	//if the bot has no weapon weight configuration
-	if (!ws->weaponweightconfig) return 0;
+	if (!inventory || !ws->weaponweightconfig || !ws->weaponweightindex) return 0;
 
 	bestweight = 0;
 	bestweapon = 0;
@@ -447,7 +441,7 @@ int BotChooseBestFightWeaponSTVEF(int weaponstate, int *inventory, int favorFixe
 	if (!ws) return 0;
 	wc = weaponconfig;
 	if (!weaponconfig) return 0;
-	if (!ws->weaponweightconfig) return 0;
+	if (!inventory || !ws->weaponweightconfig || !ws->weaponweightindex) return 0;
 
 	bestweight = 0;
 	bestweapon = 0;
@@ -480,6 +474,8 @@ int BotChooseBestFightWeaponSTVEF(int weaponstate, int *inventory, int favorFixe
 //===========================================================================
 void BotResetWeaponState(int weaponstate)
 {
+	// Retail 0x4a6260 checks the handle and keeps the loaded weights.
+	(void)BotWeaponStateFromHandle(weaponstate);
 } //end of the function BotResetWeaponState
 //========================================================================
 //

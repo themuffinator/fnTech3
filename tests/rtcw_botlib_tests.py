@@ -29,6 +29,7 @@ PRELUDE = r'''
 static const comGameProfile_t *profile;
 const comGameProfile_t *Com_GameProfile(){return profile;}
 int Com_GameIsRTCW(){return profile->id==COM_GAME_RTCW_SP||profile->id==COM_GAME_RTCW_MP;}
+int Com_GameIsQuakeLive(){return profile->id==COM_GAME_QUAKELIVE;}
 int Com_GameIsSTVEF(){return profile->titleId==COM_GAME_TITLE_STVEF;}
 int Com_GameIsSTVEFMP(){return profile->id==COM_GAME_STVEF_MP;}
 int Com_GameIsWolfET(){return profile->id==COM_GAME_WOLFET;}
@@ -258,7 +259,7 @@ int main(){botimport.Print=print;checkLifecycle();checkArguments();assert(alloca
 
 class RTCWBotLibTests(unittest.TestCase):
     def test_variable_allocation_failures_and_aliased_replacement(self):
-        source = PRELUDE[:PRELUDE.index('static int Export_BotLibSetup();')]
+        source = PRELUDE[:PRELUDE.index('static int Export_BotLibSetup();')] + '\nbotlib_import_t botimport;\n'
         source = source.replace('void *GetMemory(unsigned long size){',
             'static int failAllocation=-1;\nvoid *GetMemory(unsigned long size){'
             'if(failAllocation==0)throw Drop{};if(failAllocation>0)--failAllocation;')
@@ -313,12 +314,19 @@ int main(){
         self.compile_and_run(source, extra)
 
     def test_numeric_settings_and_empty_action_shutdown(self):
-        source = PRELUDE[:PRELUDE.index('static int Export_BotLibSetup();')]
+        source = PRELUDE[:PRELUDE.index('static int Export_BotLibSetup();')] + '\nbotlib_import_t botimport;\n'
         source += '\nbotlib_globals_t botlibglobals;\nstatic bot_input_t *botinputs;\nstatic unsigned actionExtras[MAX_GAME_CLIENTS];\n'
         actions = (ROOT / 'code/botlib/be_ea.cpp').read_text()
         source += function(actions, 'int EA_Setup(void)') + '\n' + function(actions, 'void EA_Shutdown(void)')
         source += r'''
+static int warnings;
+static void QDECL countWarning(int type,const char*,...){assert(type==PRT_WARNING);++warnings;}
 int main(){
+ botimport.Print = countWarning;
+ LibVarSet("count","123456789");
+ assert(LibVarCount("count","4",16)==4&&warnings==1);
+ assert(LibVarCount("count","4",16)==4&&warnings==1);
+ LibVarDeAllocAll();
  EA_Shutdown();assert(!BotLibClientCapacity()&&EA_Setup()==BLERR_LIBRARYNOTSETUP);
  comGameProfile_t selected{};profile=&selected;selected.maxClients=64;selected.bots.navigationWorlds=1;
  for(int count:{-1,0,MAX_GAME_CLIENTS+1,256}){botlibglobals.maxclients=count;

@@ -18,6 +18,7 @@ def route_source():
     for signature in ('static ID_INLINE float AAS_RoutingTime(',
                       'static void AAS_CreateReversedReachability(',
                       'static void AAS_CalculateAreaTravelTimes(',
+                      'static bool AAS_RouteCacheAreaInCluster(',
                       'static void AAS_UpdateAreaRoutingCache(',
                       'static aas_routingcache_t *AAS_GetAreaRoutingCache(',
                       'static void AAS_UpdatePortalRoutingCache(',

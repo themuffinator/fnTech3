@@ -189,6 +189,7 @@ struct bot_chatstate_t
 	int numconsolemessages;
 	//the bot chat lines
 	bot_chat_t *chat;
+	bool ownsChat;
 };
 
 struct bot_ichatdata_t {
@@ -245,17 +246,13 @@ static void InitConsoleMessageHeap(void)
 
 	if (consolemessageheap) FreeMemory(consolemessageheap);
 	//
-	max_messages = (int) LibVarValue("max_messages", "1024");
+	max_messages = LibVarCount("max_messages", "1024", INT_MAX / sizeof(bot_consolemessage_t) - 1);
 	consolemessageheap = botlib::ClearedHunkAlloc<bot_consolemessage_t>(max_messages);
-	consolemessageheap[0].prev = nullptr;
-	consolemessageheap[0].next = &consolemessageheap[1];
-	for (i = 1; i < max_messages-1; i++)
+	for (i = 1; i < max_messages; i++)
 	{
 		consolemessageheap[i].prev = &consolemessageheap[i - 1];
-		consolemessageheap[i].next = &consolemessageheap[i + 1];
+		consolemessageheap[i - 1].next = &consolemessageheap[i];
 	} //end for
-	consolemessageheap[max_messages-1].prev = &consolemessageheap[max_messages-2];
-	consolemessageheap[max_messages-1].next = nullptr;
 	//pointer to the free console messages
 	freeconsolemessages = consolemessageheap;
 } //end of the function InitConsoleMessageHeap
@@ -722,7 +719,7 @@ static bot_synonymlist_t *BotLoadSynonyms( const char *filename )
 							FreeSource(source);
 							return nullptr;
 						} //end if
-						len = PAD(len+1, sizeof(long));
+						len = PAD(len+1, alignof(void *));
 						size += sizeof(bot_synonym_t) + len;
 						if (pass && ptr)
 						{
@@ -1071,7 +1068,7 @@ static bot_randomlist_t *BotLoadRandomStrings( const char *filename )
 				return nullptr;
 			} //end if
 			len = strlen(token.string) + 1;
-			len = PAD(len, sizeof(long));
+			len = PAD(len, alignof(void *));
 			size += sizeof(bot_randomlist_t) + len;
 			if (pass && ptr)
 			{
@@ -1101,7 +1098,7 @@ static bot_randomlist_t *BotLoadRandomStrings( const char *filename )
 					return nullptr;
 				} //end if
 				len = strlen(chatmessagestring) + 1;
-				len = PAD(len, sizeof(long));
+				len = PAD(len, alignof(void *));
 				size += sizeof(bot_randomstring_t) + len;
 				if (pass && ptr)
 				{
@@ -2211,7 +2208,7 @@ static bot_chat_t *BotLoadInitialChat(const char *chatfile, const char *chatname
 								return nullptr;
 							} //end if
 							len = strlen(chatmessagestring) + 1;
-							len = PAD(len, sizeof(long));
+							len = PAD(len, alignof(void *));
 							if (pass && ptr)
 							{
 								chatmessage = reinterpret_cast<bot_chatmessage_t *>(ptr);
@@ -2282,14 +2279,12 @@ static bot_chat_t *BotLoadInitialChat(const char *chatfile, const char *chatname
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
-static void BotFreeChatFile(int chatstate)
+static void BotFreeChatFile(bot_chatstate_t *cs)
 {
-	bot_chatstate_t *cs;
-
-	cs = BotChatStateFromHandle(chatstate);
-	if (!cs) return;
-	if (cs->chat) FreeMemory(cs->chat);
+	// Cached chats belong to ichatdata until shutdown, even across reloads.
+	if (cs->ownsChat) FreeMemory(cs->chat);
 	cs->chat = nullptr;
+	cs->ownsChat = false;
 } //end of the function BotFreeChatFile
 //===========================================================================
 //
@@ -2300,15 +2295,14 @@ static void BotFreeChatFile(int chatstate)
 int BotLoadChatFile(int chatstate, const char *chatfile, const char *chatname)
 {
 	bot_chatstate_t *cs;
-	int n, avail = 0;
+	int n, avail = -1;
 
 	cs = BotChatStateFromHandle(chatstate);
 	if (!cs) return BLERR_CANNOTLOADICHAT;
-	BotFreeChatFile(chatstate);
+	BotFreeChatFile(cs);
 
 	if (!LibVarGetValue("bot_reloadcharacters"))
 	{
-		avail = -1;
 		for( n = 0; n < MAX_CLIENTS; n++ ) {
 			if( !ichatdata[n] ) {
 				if( avail == -1 ) {
@@ -2339,7 +2333,8 @@ int BotLoadChatFile(int chatstate, const char *chatfile, const char *chatname)
 		botimport.Print(PRT_FATAL, "couldn't load chat %s from %s\n", chatname, chatfile);
 		return BLERR_CANNOTLOADICHAT;
 	} //end if
-	if (!LibVarGetValue("bot_reloadcharacters"))
+	cs->ownsChat = avail < 0;
+	if (!cs->ownsChat)
 	{
 		ichatdata[avail] = botlib::ClearedAlloc<bot_ichatdata_t>();
 		ichatdata[avail]->chat = cs->chat;
@@ -2579,7 +2574,7 @@ int BotNumInitialChats(int chatstate, const char *type)
 	bot_chattype_t *t;
 
 	cs = BotChatStateFromHandle(chatstate);
-	if (!cs) return 0;
+	if (!cs || !cs->chat) return 0;
 
 	for (t = cs->chat->types; t; t = t->next)
 	{
@@ -3121,10 +3116,7 @@ void BotFreeChatState(int handle)
 		botimport.Print(PRT_FATAL, "invalid chat state %d\n", handle);
 		return;
 	} //end if
-	if (LibVarGetValue("bot_reloadcharacters"))
-	{
-		BotFreeChatFile(handle);
-	} //end if
+	BotFreeChatFile(botchatstates[handle]);
 	//free all the console messages left in the chat state
 	for (h = BotNextConsoleMessage(handle, &m); h; h = BotNextConsoleMessage(handle, &m))
 	{
@@ -3181,7 +3173,7 @@ void BotShutdownChatAI(void)
 	int i;
 
 	//free all remaining chat states
-	for(i = 0; i < MAX_CLIENTS; i++)
+	for (i = 1; i <= MAX_CLIENTS; i++)
 	{
 		if (botchatstates[i])
 		{
@@ -3200,6 +3192,7 @@ void BotShutdownChatAI(void)
 	} //end for
 	if (consolemessageheap) FreeMemory(consolemessageheap);
 	consolemessageheap = nullptr;
+	freeconsolemessages = nullptr;
 	if (matchtemplates) BotFreeMatchTemplates(matchtemplates);
 	matchtemplates = nullptr;
 	if (randomstrings) FreeMemory(randomstrings);

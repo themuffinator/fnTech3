@@ -62,6 +62,7 @@ struct weightconfig_s
 	int numweights;
 	weight_t weights[MAX_WEIGHTS];
 	char		filename[MAX_QPATH];
+	bool cached;
 };
 using weightconfig_t = weightconfig_s;
 
