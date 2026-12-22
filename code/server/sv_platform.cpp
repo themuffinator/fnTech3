@@ -66,8 +66,7 @@ fnqlSteamGameServerConfig_t BuildSteamGameServerConfig( const char *mapName )
 	fnqlSteamGameServerConfig_t config{};
 	char account[MAX_CVAR_VALUE_STRING];
 	const int gamePort = Cvar_VariableIntegerValue( "net_port" );
-	const bool secure = Cvar_VariableIntegerValue( "sv_steamSecure" ) != 0
-		&& ( !sv_vac || sv_vac->integer != 0 );
+	const bool secure = SV_SteamSecureMode() != qfalse;
 
 	config.size = sizeof( config );
 	config.suppress_heartbeats = sv_masterAdvertise && !sv_masterAdvertise->integer ? 1u : 0u;
@@ -397,6 +396,24 @@ void SV_RefreshPlatformServiceCvars( void ) {
 		"Selected server-statistics provider." );
 	SetReadOnlyStatus( "sv_statsPolicy", SV_GetServerStatsPolicyLabel(),
 		"Server-statistics fallback policy." );
+}
+
+qboolean SV_SteamSecureMode( void ) {
+	return Com_GameIsQuakeLive() && Cvar_VariableIntegerValue( "sv_steamSecure" ) != 0
+		&& ( !sv_vac || sv_vac->integer != 0 ) ? qtrue : qfalse;
+}
+
+qboolean SV_SteamAuthReady( void ) {
+	// A listen server can have a signed-in Steam user before its GameServer
+	// owns any sessions. Check the server role and its current login directly.
+	if ( !hasLastGameServerConfig || lastGameServerConfig.server_mode != 3u ||
+		!FNQL_Steam_Available( FNQL_STEAM_CAP_GAME_SERVER | FNQL_STEAM_CAP_AUTH ) ) {
+		return qfalse;
+	}
+	fnqlSteamStatus_t status{};
+	status.size = sizeof( status );
+	return FNQL_Steam_GetStatus( &status ) && status.game_server_logged_on &&
+		( status.initialized_roles & FNQL_STEAM_ROLE_GAME_SERVER ) ? qtrue : qfalse;
 }
 
 void SV_SteamGameServerStart( const char *mapName ) {

@@ -561,6 +561,12 @@ vm_t	*VM_CreateNative( vmIndex_t index, syscall_t systemCalls, dllSyscall_t dllS
 vm_t	*VM_CreateTable( vmIndex_t index, const char *symbolName, vmMainFunc_t dispatcher, void **symbol );
 vm_t	*VM_CreateHosted( vmIndex_t index, vmMainFunc_t dispatcher );
 qboolean VM_HasPinnedNativeModule( vmIndex_t index );
+#if defined( __linux__ ) && defined( __i386__ ) && !defined( USE_DEDICATED )
+#define FNTECH3_QL_LINUX_CLIENT 1
+void VM_SetQLClientPaks( qboolean pure, const char *checksums );
+qboolean VM_QLClientPureChecksum( vmIndex_t index, int *checksum );
+qboolean FS_QLClientModulePak( const char *filename, const void *bytes, int length, int *checksum );
+#endif
 
 void	VM_Free( vm_t *vm );
 void	VM_Clear(void);

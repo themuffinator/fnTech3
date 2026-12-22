@@ -724,6 +724,8 @@ void		SV_PublishWorkshopReferences( void );
 void		SV_SteamGameServerStart( const char *mapName );
 void		SV_SteamPublishServerInfo( void );
 void		SV_SteamGameServerStop( void );
+qboolean	SV_SteamSecureMode( void );
+qboolean	SV_SteamAuthReady( void );
 void		SV_SteamP2PFrame( void );
 void		SV_SteamP2PCloseClient( uint64_t steamId );
 void		SV_SteamHandleIncomingPacket( const netadr_t *from, const msg_t *msg );

@@ -28,6 +28,8 @@ PRELUDE = r'''
 #include <string.h>
 #include "code/qcommon/game_manager.h"
 #define QDECL
+#include <stddef.h>
+#include "code/qcommon/fnql_module.h"
 #define ARCH_STRING "test"
 #define DLL_EXT ".so"
 #define MAX_QPATH 64
@@ -46,6 +48,18 @@ typedef enum {
     VM_DLL_ENTRY_INVALID, VM_DLL_ENTRY_LEGACY, VM_DLL_ENTRY_STRUCTURED
 } vmDllEntryAbi_t;
 static comGameProfile_t profile;
+enum { VM_GAME, VM_CGAME, VM_UI };
+static const char *vmName[] = {"qagame", "cgame", "ui"};
+static int qlProfile, wantCompanion, metadata;
+static fnqlModuleInfo_t info;
+static const fnqlModuleInfo_t *ModuleInfo(void) { return &info; }
+int Com_GameIsQuakeLive(void) { return qlProfile; }
+static const char *Cvar_VariableString(const char *setting) {
+    assert(qlProfile && !strcmp(setting, "vm_gameProvider"));
+    return wantCompanion ? "fnql" : "retail";
+}
+static int VM_GetExpectedNativeApiVersion(vmIndex_t slot) { return 10 - slot; }
+#define Q_stricmp strcmp
 static int library, exports, imports;
 static int absent, missingEntry, hasMain, publishes;
 static int legacyCalls, structuredCalls, unloads, cacheReleases;
@@ -108,6 +122,11 @@ static void Sys_UnloadLibrary(void *handle) {
 static void *Sys_LoadFunction(void *handle, const char *name) {
     void *result = NULL;
     assert(handle == &library);
+    if (!strcmp(name, FNQL_MODULE_INFO_SYMBOL) && metadata) {
+        fnqlGetModuleInfo_t symbol = ModuleInfo;
+        assert(sizeof(symbol) == sizeof(result));
+        memcpy(&result, &symbol, sizeof(result));
+    }
     if (!strcmp(name, "vmMain") && hasMain) {
         vmMainFunc_t symbol = Main;
         assert(sizeof(symbol) == sizeof(result));
@@ -194,6 +213,39 @@ int main(void) {
     candidates[0] = NULL;
     Scenario(COM_MODULE_API_LEGACY_NATIVE, 0, 0, 0, 0, 1);
     assert(opens == 0); /* Missing profile candidate cannot reach the OS loader. */
+    // The server provider is opt-in and cannot select a QL module for Q3.
+    wantCompanion = 1;
+    assert(!VM_QLCompanionSelected(VM_GAME));
+    qlProfile = 1;
+    assert(VM_QLCompanionSelected(VM_GAME));
+    candidates[0] = "fnql_qagametest.so";
+    pinnedExpected = 0;
+    hasMain = 0;
+    publishes = 1;
+    Scenario(ql, 0, 0, 0, 1, 1); /* Metadata is mandatory. */
+    metadata = 1;
+    info = (fnqlModuleInfo_t){sizeof(info), FNQL_MODULE_INFO_VERSION, FNQL_MODULE_PRODUCT,
+        "qagame", "1", "", FNQL_MODULE_CAP_RETAIL_WIRE, 10};
+    Scenario(ql, 0, 0, 0, 1, 1); /* Bot ABI required only on the game. */
+    info.capabilities |= FNQL_MODULE_CAP_QL_BOT_ENTITIES;
+    Scenario(ql, 1, 0, 1, 0, 1);
+    hasMain = 1;
+    Scenario(ql, 0, 0, 0, 1, 1); /* A legacy entry is never a companion. */
+    for (int slot = VM_CGAME; slot <= VM_UI; ++slot) {
+        info.module = vmName[slot];
+        info.nativeApi = VM_GetExpectedNativeApiVersion(slot);
+        info.capabilities = FNQL_MODULE_CAP_RETAIL_WIRE;
+        assert(VM_QLModuleMatches(&library, slot));
+        assert(!VM_QLModuleMatches(&library, VM_GAME));
+        info.nativeApi++;
+        assert(!VM_QLModuleMatches(&library, slot));
+        info.nativeApi--;
+        info.capabilities = 0;
+        assert(!VM_QLModuleMatches(&library, slot));
+        info.capabilities = FNQL_MODULE_CAP_RETAIL_WIRE;
+        info.module = "wrong";
+        assert(!VM_QLModuleMatches(&library, slot));
+    }
     return 0;
 }
 '''
@@ -210,6 +262,8 @@ class NativeModuleLoadingTests(unittest.TestCase):
             "static vmDllEntryAbi_t VM_SelectDllEntryAbi",
             "static unsigned VM_ModuleApiForDllEntryAbi",
             "static qboolean VM_AssignDllFunction",
+            "static qboolean VM_QLCompanionSelected",
+            "static qboolean VM_QLModuleMatches",
             "static void * QDECL VM_LoadDll",
         ))
         scratch = ROOT / ".tmp"

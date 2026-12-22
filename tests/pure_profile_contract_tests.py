@@ -35,6 +35,7 @@ PRELUDE = r'''
 #include <vector>
 #include "code/qcommon/game_profile.h"
 #include "code/qcommon/protocol_contract.hpp"
+#include "code/server/ql_client_packages.hpp"
 static netchanWireProfile_t wireProfile = NETCHAN_WIRE_LEGACY_Q3;
 static netchanWireProfile_t CL_ActiveWireProfile() { return wireProfile; }
 typedef int qboolean;
@@ -52,7 +53,10 @@ static int uiChecksum = 22;
 static bool cl_connectedToPureServer = true;
 static struct { int serverId; } cl = {17};
 static struct { bool demoplaying; } clc;
-static struct { int pure, serverId, checksumFeed, checksumFeedServerId; } sv = {1,17,7,17};
+static struct {
+    int pure, serverId, checksumFeed, checksumFeedServerId;
+    int fnqlClientPakChecksums[8], numFnqlClientPaks;
+} sv = {1,17,7,17,{},0};
 static struct { int time; } svs = {10000};
 struct client_t { int gotCP, pureAuthentic, lastSnapshotTime, state; const char *name;
     struct { netchanWireProfile_t wireProfile; } netchan; };
@@ -76,6 +80,15 @@ const comGameProfile_t *Com_GameProfile() {
         mohaa ? COM_PURE_PROOF_MOHAA_REFERENCES : COM_PURE_PROOF_QL_NATIVE;
     profile.key = "fixture";
     return &profile;
+}
+int Com_GameIsQuakeLive() { return Com_GameProfile()->pureProof == COM_PURE_PROOF_QL_NATIVE; }
+enum { VM_CGAME = 1 };
+static bool verifiedCompanion;
+static qboolean VM_QLClientPureChecksum(int slot, int *out) {
+    assert(Com_GameIsQuakeLive() && slot == VM_CGAME);
+    if (!verifiedCompanion) return qfalse;
+    *out = -1234;
+    return qtrue;
 }
 int Com_PureProofIsNativeModulePair(const comGameProfile_t *profile) {
     return profile && (profile->pureProof == COM_PURE_PROOF_RTCW_NATIVE
@@ -222,6 +235,25 @@ int main() {
     assert(sent == "cp 17 99 @ 11 22 99 122 " && binaryLookups == 1);
     assert(Verify(sent).pureAuthentic && !drops);
     Reject("cp 17 11 22 @ 11 22 99 122");
+    // Compile the real Linux client branch as well. A rejected native package
+    // cannot borrow the retail DLL proof, even when both are installed.
+    const int priorCommands = reliableCommands, priorLookups = binaryLookups;
+    try { CL_LinuxPureChecksums(); assert(false); } catch(const std::runtime_error &) {}
+    assert(reliableCommands == priorCommands && binaryLookups == priorLookups);
+    verifiedCompanion = true;
+    CL_LinuxPureChecksums();
+    assert(sent == "cp 17 -1234 @ 11 22 99 122 " && binaryLookups == priorLookups);
+    Reject(sent);
+    sv.fnqlClientPakChecksums[0] = -1234;
+    sv.numFnqlClientPaks = 1;
+    assert(Verify(sent).pureAuthentic && !drops);
+    assert(Verify("cp 17 99 @ 11 22 99 122").pureAuthentic && !drops);
+    Reject("cp 17 -1233 @ 11 22 99 122");
+    q3 = true;
+    Reject("cp 17 -1234 22 @ 11 22 99 122");
+    q3 = false;
+    sv.numFnqlClientPaks = 0;
+    Reject(sent);
     Reject("cp 17 99 @x 11 22 99 122");
     Reject("cp 17 99 @ 11 11 5");
     Reject("cp 17 99 @ 55 49");
@@ -350,6 +382,9 @@ class PureProfileContractTests(unittest.TestCase):
             (server, "static bool SV_ParsePureChecksum"),
             (server, "static void SV_VerifyPaks_f"),
         ))
+        linux = function(client, "static void CL_SendPureChecksums").replace(
+            "CL_SendPureChecksums", "CL_LinuxPureChecksums")
+        extracted += "\n#define FNTECH3_QL_LINUX_CLIENT 1\n" + linux + "\n#undef FNTECH3_QL_LINUX_CLIENT\n"
         scratch = ROOT / ".tmp"
         scratch.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="pure-profile-", dir=scratch) as folder:

@@ -18,6 +18,8 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import ql_linux_inventory as inventory
 from scripts import ql_linux_steam_probe as steam
+from scripts import ql_steam_client_probe as client_probe
+from scripts import ql_retail_join_probe as retail_probe
 
 
 def elf(bits: int, kind: int = 3) -> bytes:
@@ -70,16 +72,174 @@ class LinuxInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             steam.runtime(self.root, "aarch64")
 
+    def test_client_package_must_contain_exactly_one_matching_native_pair(self):
+        path = self.root / "client.pk3"
+        stage = self.root / "stage"
+        for arch, suffix, bits in (("i686", "i386", 32), ("x86_64", "x86_64", 64)):
+            with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as package:
+                for module in ("ui", "cgame"):
+                    package.writestr(f"fnql_{module}{suffix}.so", elf(bits))
+            self.assertEqual(steam.stage_client_package(path, stage, arch), arch)
+            self.assertEqual((stage / "fnql_game_client.pk3").read_bytes(), path.read_bytes())
+            with self.assertRaises(ValueError):
+                steam.stage_client_package(path, stage, "i686" if bits == 64 else "x86_64")
+        with zipfile.ZipFile(path, "a") as package:
+            package.writestr("autoexec.cfg", "echo unexpected")
+        with self.assertRaises(ValueError):
+            steam.stage_client_package(path, stage)
+        with zipfile.ZipFile(path, "w") as package:
+            package.writestr("fnql_cgamei386.so", elf(32))
+            package.writestr("fnql_uii386.so", elf(64))
+        with self.assertRaises(ValueError):
+            steam.stage_client_package(path, stage)
+
+    def test_loader_shadow_must_be_the_same_game_module(self):
+        module = self.root / "fnql_qagamex86_64.so"
+        module.write_bytes(elf(64))
+        shadow = self.root / ".tmp" / "native" / "copy" / module.name
+        shadow.parent.mkdir(parents=True)
+        shadow.write_bytes(elf(64))
+        self.assertTrue(steam.game_mapped({module}, module, self.root))
+        self.assertTrue(steam.game_mapped({shadow}, module, self.root))
+        shadow.write_bytes(elf(32))
+        self.assertFalse(steam.game_mapped({shadow}, module, self.root))
+        other = self.root / "linux64" / module.name
+        other.write_bytes(elf(64))
+        self.assertFalse(steam.game_mapped({other}, module, self.root))
+
     def test_live_gate_requires_callback_and_the_same_players_ticket(self):
         log = ("Steam provider: active\ngame server logged on: yes\n"
                '"sv_steamServerState" is:"connected^7"\n'
                "Platform authentication validated client 3.\nClientBegin: 1\n")
         self.assertTrue(steam.report(log)["connected"])
         self.assertFalse(steam.report(log)["ticket"])
-        self.assertTrue(steam.report(log + "ClientBegin: 3\n")["ticket"])
+        # Neither a historic slot number nor a game log proves that its
+        # current occupant is active and still holds a validated ticket.
+        self.assertFalse(steam.report(log + "ClientBegin: 3\n")["ticket"])
+        snapshot = ("Steam auth state: secure=1 ready=1 time=10203\n"
+                    "Steam auth slot=3 start=21 validated=1 active=1 pure=1\n"
+                    "Steam auth end.\n")
+        self.assertTrue(steam.report(log + snapshot)["ticket"])
+        self.assertFalse(steam.report(log + snapshot + "Steam provider: active\n")["ticket"])
+        for field in ("secure", "ready", "validated", "active", "pure"):
+            with self.subTest(field=field):
+                incomplete = snapshot.replace(field + "=1", field + "=0")
+                self.assertFalse(steam.report(log + snapshot + incomplete)["ticket"])
+        self.assertFalse(steam.report(log + snapshot.split("Steam auth end")[0])["ticket"])
+        self.assertTrue(steam.report(log + snapshot + "Going to CS_ZOMBIE\n")["disconnect"])
         lost = steam.report(log + "Steam provider: active\ngame server logged on: no\n")
         self.assertFalse(lost["connected"])
         self.assertFalse(lost["logged_on"])
+
+    def test_ticket_window_needs_fresh_continuous_samples_of_one_session(self):
+        window = steam.TicketWindow()
+        self.assertFalse(window.observe(100, {(3, 1)}, 0.0))
+        self.assertFalse(window.observe(4100, {(3, 1)}, 4.0))
+        self.assertFalse(window.observe(8100, {(3, 2)}, 8.0))
+        self.assertFalse(window.observe(10100, set(), 10.0))
+        self.assertFalse(window.observe(18100, {(3, 2)}, 18.0))
+        self.assertFalse(window.observe(18100, {(3, 2)}, 26.0))
+        self.assertFalse(window.observe(27100, {(3, 2)}, 27.0))
+        self.assertTrue(window.observe(34100, {(3, 2), (4, 3)}, 34.0))
+        self.assertFalse(window.observe(100, {(3, 2)}, 42.0))
+        old = "Steam auth ended slot=3 start=1 validated=1\n"
+        denied = "Steam auth ended slot=3 start=2 validated=0\n"
+        released = "Steam auth ended slot=3 start=2 validated=1\n"
+        self.assertEqual(window.completed(old + denied), 0)
+        self.assertEqual(window.completed(old + released + released), 1)
+        self.assertEqual(window.completed("^5" + released), 1)
+
+    def test_map_change_requires_the_original_session_on_the_new_map(self):
+        status = 'Steam provider: active\n"mapname" is:"bloodrun^7"\n'
+        self.assertTrue(steam.report(status, "bloodrun")["map"])
+        self.assertFalse(steam.report(status)["map"])
+        window = steam.TicketWindow()
+        first, second = (3, 10), (3, 40)
+        first_end = "Steam auth ended slot=3 start=10 validated=1\n"
+        second_end = "Steam auth ended slot=3 start=40 validated=1\n"
+        window.observe(1000, {first}, 1.0)
+        self.assertTrue(window.observe(10000, {first, second}, 10.0))
+        window.change_map()
+        self.assertEqual(window.before_change, {first})
+        self.assertFalse(window.observe(12000, {first}, 12.0))
+        window.observe_new_map({second})
+        self.assertFalse(window.carried)
+        self.assertEqual(window.completed(first_end), 0)
+        window.observe_new_map({first})
+        self.assertEqual(window.carried, {first})
+        window.observe(15000, {second}, 15.0)
+        window.observe(24000, {second}, 24.0)
+        self.assertEqual(window.completed(second_end), 0)
+        self.assertEqual(window.completed(first_end + second_end), 2)
+
+    def test_client_gate_checks_every_connection_and_the_last_sample(self):
+        login = "Steam provider: active\nclient logged on: yes\n"
+        start = "QL steam check start\n"
+        issue = "Steam issued the client session ticket.\n"
+        sample = "Steam client ticket: signed=1 held=1 issued=1 retail=1 pure=1 active=1 time="
+        match = start + issue + sample + "100\n" + sample + "8100\n"
+        self.assertTrue(client_probe.report(login + match * 2, 2)["pure_play"])
+        self.assertFalse(client_probe.report(login + match, 2)["pure_play"])
+        self.assertFalse(client_probe.report(login + match + start, 2)["issued"])
+        self.assertFalse(client_probe.report(login + match.replace("8100", "8099"), 1)["pure_play"])
+        for flag in ("signed", "held", "issued", "retail", "pure", "active"):
+            late = sample.replace(flag + "=1", flag + "=0") + "9000\n"
+            self.assertFalse(client_probe.report(login + match + late, 1)["pure_play"])
+        rejected = client_probe.report(start + "No Steam auth token.\n", 1)
+        self.assertTrue(rejected["missing_ticket"] and rejected["refused"])
+        self.assertFalse(rejected["pure_play"] or rejected["issued"])
+        self.assertEqual(rejected["refusal"], "missing_ticket")
+        for message, kind in (
+                ("Steam authentication is unavailable on this server.", "server_auth_unavailable"),
+                ("Failed to authenticate with Steam: Auth ticket invalid", "ticket_rejected"),
+                ("Failed to verify Steam auth token", "ticket_rejected"),
+                ("Platform authentication timed out", "validation_timeout"),
+                ("Steam could not issue the client ticket", "ticket_issuance_failed"),
+                ("Unpure client detected", "pure_rejected")):
+            denied = client_probe.report(start + message + " [private message]", 1)
+            self.assertEqual(denied["refusal"], kind)
+            self.assertTrue(denied["refused"])
+            self.assertNotIn("[private message]", json.dumps(denied))
+
+    def test_retail_commands_never_send_quit_to_the_steam_launcher(self):
+        command = retail_probe.steam_command(Path("steam.exe"), self.root, 29998)
+        self.assertEqual(command[1:3], ["-applaunch", "282440"])
+        self.assertNotIn("+quit", command)
+        self.assertNotIn("quit", command)
+        self.assertEqual(command[-2:], ["+exec", f"{self.root.name}.cfg"])
+        config = retail_probe.client_config("127.0.0.1:29999").splitlines()
+        self.assertEqual(config.count("connect 127.0.0.1:29999"), 2)
+        self.assertEqual(config.count("disconnect"), 2)
+        self.assertEqual(config[-1], "quit")
+        with self.assertRaises(ValueError):
+            retail_probe.client_config("127.0.0.1:29999\nquit")
+
+    def test_win32_client_requires_matching_pe32_engine_and_provider(self):
+        path = self.root / "image"
+        image = bytearray(90)
+        image[:2] = b"MZ"
+        struct.pack_into("<I4sH", image, 60, 64, b"PE\0\0", 0x14C)
+        struct.pack_into("<H", image, 88, 0x10B)
+        path.write_bytes(image)
+        client_probe.check_win32(path, dll=False)
+        with self.assertRaises(ValueError):
+            client_probe.check_win32(path, dll=True)
+        struct.pack_into("<H", image, 86, 0x2000)
+        path.write_bytes(image)
+        client_probe.check_win32(path, dll=True)
+        struct.pack_into("<H", image, 68, 0x8664)
+        path.write_bytes(image)
+        with self.assertRaises(ValueError):
+            client_probe.check_win32(path, dll=True)
+
+    def test_client_gate_accepts_only_a_local_numeric_endpoint(self):
+        for address in ("127.0.0.1:27960", "10.0.1.2:27960", "172.24.0.3:28280"):
+            self.assertEqual(client_probe.endpoint(address), address)
+        for address in ("0.0.0.0:27960", "8.8.8.8:27960", "127.0.0.1:0",
+                        "127.0.0.1:65536", "localhost:27960", "127.0.0.1:27960\nquit"):
+            with self.assertRaises(ValueError):
+                client_probe.endpoint(address)
+
 
     def test_dual_arch_depot_only_reads_named_files_and_is_repeatable(self):
         report = self.run_cli("--qlds", self.root)

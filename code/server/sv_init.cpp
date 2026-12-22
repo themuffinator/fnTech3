@@ -1836,7 +1836,6 @@ void SV_Shutdown( const char *finalmsg ) {
 	SV_MOHAAGameSpyStop();
 	if ( Com_GameIsQuakeLive() ) {
 		SV_FlushAllSteamStats();
-		SV_SteamGameServerStop();
 	}
 	SV_ShutdownGameProgs();
 	if ( Com_GameIsQuakeLive() ) {
@@ -1852,6 +1851,10 @@ void SV_Shutdown( const char *finalmsg ) {
 		for ( client_t &client : SV_Clients() ) {
 			SV_FreeClient( &client );
 		}
+	}
+	// End each ticket and close its P2P session while the GameServer is still live.
+	if ( Com_GameIsQuakeLive() ) {
+		SV_SteamGameServerStop();
 	}
 	// Q3Test's client channels go with their slots, as the IHV Test's do.
 	if ( Com_GameIsQ3Test() ) {

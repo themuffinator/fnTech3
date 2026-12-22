@@ -1,4 +1,4 @@
-"""Execute RTCW, ET and Academy pak/byte verification before pinned native reload."""
+"""Verify RTCW, ET, Academy and Quake Live packages before pinned native reload."""
 from pathlib import Path
 import os
 import shutil
@@ -51,7 +51,7 @@ static int FS_FilenameCompare(const char *a, const char *b) {
 }
 static long FS_HashFileName(const char *, unsigned) { return 0; }
 struct fileInPack_t { const char *name; unsigned long size; const byte *bytes; fileInPack_t *next; };
-struct pack_t { int referenced, exclude, hashSize = 1; bool pure = true; fileInPack_t *hashTable[1]; };
+struct pack_t { int referenced, exclude, hashSize = 1, pure_checksum; bool pure = true; fileInPack_t *hashTable[1]; };
 struct searchpath_t { pack_t *pack; searchpath_t *next; };
 static byte payload[9000], pinnedBytes[9000];
 static fileInPack_t entry, other;
@@ -98,6 +98,26 @@ static qboolean VM_WriteNativeCacheFile(const char *, const void *bytes, int len
 }
 static void *Sys_LoadLibrary(const char *) { ++loads; return &pak; }
 static int Q_stricmp(const char *a, const char *b) { return FS_FilenameCompare(a,b); }
+'''
+
+QL_PRELUDE = r'''
+#undef ARCH_STRING
+#undef DLL_EXT
+#define ARCH_STRING "i386"
+#define DLL_EXT ".so"
+#define MAX_STRING_CHARS 1024
+#define FNTECH3_QL_LINUX_CLIENT 1
+#define Com_sprintf std::snprintf
+static const char *vmName[] = {"qagame", "cgame", "ui"};
+static qboolean vmQLPure;
+static char vmQLClientPaks[MAX_STRING_CHARS];
+static bool useCompanion = true;
+static const char *Cvar_VariableString(const char *name) {
+    assert(!std::strcmp(name, "vm_gameProvider") || !std::strcmp(name, "vm_uiProvider") ||
+           !std::strcmp(name, "vm_cgameProvider"));
+    return useCompanion ? "fnql" : "retail";
+}
+int Com_GameIsQuakeLive() { return profile.pureProof == COM_PURE_PROOF_QL_NATIVE; }
 '''
 
 CHECKS = r'''
@@ -198,6 +218,46 @@ int main() {
         assert(FS_ModuleReferenceFlag("cgame_mp_x86.dll") == 0);
     }
   }
+  for (auto slot : {VM_CGAME, VM_UI}) {
+    Reset();
+    entry.name = other.name = slot == VM_CGAME ? "fnql_cgamei386.so" : "fnql_uii386.so";
+    vmPinnedNative[slot].filename = entry.name;
+    pak.pure_checksum = -2147483647 - 1;
+    lower.pure_checksum = 123;
+    int checksum = 999;
+    VM_SetQLClientPaks(qtrue, "-2147483648");
+    assert(!VM_QLClientPureChecksum(slot, &checksum) && checksum == 999 && !opens);
+    profile.pureProof = COM_PURE_PROOF_QL_NATIVE;
+    useCompanion = false;
+    assert(!VM_QLClientPureChecksum(slot, &checksum) && !opens);
+    useCompanion = true;
+    assert(VM_QLClientPureChecksum(slot, &checksum) && checksum == pak.pure_checksum);
+    assert(!VM_QLClientPureChecksum(VM_GAME, nullptr));
+    for (auto list : {"", "123", "2147483648", "0-2147483648", "-21474836480", "-2147483648x"}) {
+        VM_SetQLClientPaks(qtrue, list);
+        assert(!VM_QLClientPureChecksum(slot, nullptr));
+    }
+    char huge[MAX_STRING_CHARS+1];
+    std::memset(huge, ' ', sizeof(huge));
+    std::memcpy(huge, "-2147483648", 11); huge[MAX_STRING_CHARS] = 0;
+    VM_SetQLClientPaks(qtrue, huge);
+    assert(!VM_QLClientPureChecksum(slot, nullptr));
+    VM_SetQLClientPaks(qtrue, "1 -2147483648 123");
+    payload[4096] ^= 1;
+    assert(!VM_QLClientPureChecksum(slot, nullptr) && !lower.referenced);
+    payload[4096] ^= 1;
+    failCrc = true;
+    assert(!VM_QLClientPureChecksum(slot, nullptr));
+    failCrc = false;
+    pak.pure = false;
+    assert(VM_QLClientPureChecksum(slot, &checksum) && checksum == 123);
+    VM_SetQLClientPaks(qfalse, "123");
+    assert(!VM_QLClientPureChecksum(slot, nullptr));
+    VM_SetQLClientPaks(qtrue, "123");
+    vmPinnedNative[slot].filename = "cgamex86.dll";
+    assert(!VM_QLClientPureChecksum(slot, nullptr));
+    assert(!FS_QLClientModulePak("cgamex86.dll", pinnedBytes, sizeof(pinnedBytes), &checksum));
+  }
 }
 '''
 
@@ -213,8 +273,14 @@ class RTCWPureModuleTests(unittest.TestCase):
         constants = '\n'.join(line for line in header.splitlines() if line.startswith('#define')
                               and any('FS_' + flag + '_REF' in line for flag in ('GENERAL', 'UI', 'CGAME')))
         body = constants + PRELUDE + function(files, 'static int FS_ModuleReferenceFlag(')
+        body += function(files, 'static qboolean FS_MatchNativeModuleBytes(')
         body += function(files, 'qboolean FS_VerifyNativeModulePak(')
-        body += function(vm, 'static void *VM_LoadPinnedDll(') + CHECKS
+        body += function(vm, 'static void *VM_LoadPinnedDll(') + QL_PRELUDE
+        body += function(files, 'qboolean FS_QLClientModulePak(')
+        for signature in ('static qboolean VM_QLCompanionSelected(', 'void VM_SetQLClientPaks(',
+                          'static qboolean VM_QLPakListed(', 'qboolean VM_QLClientPureChecksum('):
+            body += function(vm, signature)
+        body += CHECKS
         (ROOT / '.tmp').mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='rtcw-pure-', dir=ROOT / '.tmp') as temp:
             folder = Path(temp)

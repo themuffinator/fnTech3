@@ -358,22 +358,12 @@ struct SteamChallengeTicket {
 	std::uint32_t size = 0;
 	std::uint32_t handle = 0;
 	std::uint64_t steamId = 0;
+	bool issued = false;
 	fnql::client::auth::ChallengeRequestMode requestMode =
 		fnql::client::auth::ChallengeRequestMode::None;
 };
 
 SteamChallengeTicket steamChallengeTicket;
-
-static void CL_ClearSteamChallengeTicket() {
-	if ( steamChallengeTicket.handle != 0 ) {
-		FNQL_Steam_CancelAuthTicket( steamChallengeTicket.handle );
-	}
-	volatile byte *ticket = steamChallengeTicket.bytes.data();
-	for ( std::size_t i = 0; i < steamChallengeTicket.bytes.size(); ++i ) {
-		ticket[i] = 0;
-	}
-	steamChallengeTicket = {};
-}
 
 static void CL_EraseSteamChallengePayload() {
 	volatile byte *ticket = steamChallengeTicket.bytes.data();
@@ -385,32 +375,74 @@ static void CL_EraseSteamChallengePayload() {
 		fnql::client::auth::ChallengeRequestMode::None;
 }
 
-static bool CL_AcquireSteamChallengeTicket( std::uint32_t capacity ) {
-	if ( steamChallengeTicket.handle != 0 && steamChallengeTicket.size != 0 &&
-		steamChallengeTicket.steamId != 0 ) {
-		return steamChallengeTicket.size <= capacity;
+static void CL_ClearSteamChallengeTicket() {
+	const auto handle = steamChallengeTicket.handle;
+	CL_EraseSteamChallengePayload();
+	steamChallengeTicket.handle = 0;
+	steamChallengeTicket.steamId = 0;
+	steamChallengeTicket.issued = false;
+	if ( handle != 0 ) {
+		FNQL_Steam_CancelAuthTicket( handle );
 	}
-	if ( steamChallengeTicket.handle != 0 ) {
+}
+
+static void CL_SteamChallengeEvent( const fnqlSteamEvent_t *event, void * ) {
+	if ( event->type != FNQL_STEAM_EVENT_CLIENT_TICKET_RESULT ||
+		steamChallengeTicket.handle == 0 || event->subject_id != steamChallengeTicket.handle ) {
+		return;
+	}
+	// Only the remote server can accept a ticket. Keep the handle until
+	// disconnect even after the challenge response has consumed its bytes.
+	if ( event->result == FNQL_STEAM_RESULT_OK && event->value == 1 ) {
+		steamChallengeTicket.issued = true;
+		Com_DPrintf( "Steam issued the client session ticket.\n" );
+	} else if ( event->result != FNQL_STEAM_RESULT_PENDING ) {
+		Com_Printf( S_COLOR_YELLOW "Steam could not issue the client ticket (result %u).\n",
+			static_cast<unsigned int>( event->value ) );
 		CL_ClearSteamChallengeTicket();
 	}
-	if ( !FNQL_Steam_Available( FNQL_STEAM_CAP_AUTH | FNQL_STEAM_CAP_IDENTITY ) ) {
-		return false;
-	}
+}
+
+// An operator can check the local ticket and game state without logging
+// identifiers. Only the remote GameServer knows its authorization decision.
+static void CL_SteamTicketStatus_f() {
 	fnqlSteamStatus_t status{};
 	status.size = sizeof( status );
-	if ( !FNQL_Steam_GetStatus( &status ) || status.local_steam_id == 0 ) {
-		return false;
-	}
-	std::uint32_t ticketSize = 0;
-	std::uint32_t ticketHandle = 0;
-	if ( FNQL_Steam_GetAuthTicket( steamChallengeTicket.bytes.data(), capacity,
-		&ticketSize, &ticketHandle ) != FNQL_STEAM_RESULT_OK ||
-		ticketSize == 0 || ticketSize > capacity || ticketHandle == 0 ) {
+	const bool signedIn = FNQL_Steam_GetStatus( &status ) && status.client_logged_on &&
+		status.local_steam_id != 0;
+	const bool held = signedIn && steamChallengeTicket.handle != 0 &&
+		steamChallengeTicket.steamId == status.local_steam_id;
+	const bool retail = cls.state >= CA_CONNECTED && !clc.demoplaying &&
+		clc.netchan.wireProfile == NETCHAN_WIRE_QL_RETAIL &&
+		clc.netchan.remoteAddress.type != NA_LOOPBACK;
+	Com_Printf( "Steam client ticket: signed=%d held=%d issued=%d retail=%d pure=%d active=%d time=%u\n",
+		signedIn, held, held && steamChallengeTicket.issued, retail,
+		retail && cl_connectedToPureServer, retail && cls.state == CA_ACTIVE,
+		static_cast<unsigned int>( cls.realtime ) );
+}
+
+static bool CL_AcquireSteamChallengeTicket( std::uint32_t capacity ) {
+	fnqlSteamStatus_t status{};
+	status.size = sizeof( status );
+	if ( !FNQL_Steam_Available( FNQL_STEAM_CAP_AUTH | FNQL_STEAM_CAP_IDENTITY ) ||
+		!FNQL_Steam_GetStatus( &status ) || !status.client_logged_on || !status.local_steam_id ) {
 		CL_ClearSteamChallengeTicket();
 		return false;
 	}
-	steamChallengeTicket.size = ticketSize;
-	steamChallengeTicket.handle = ticketHandle;
+	// Retransmit only on behalf of the account that requested this challenge.
+	if ( steamChallengeTicket.handle != 0 && steamChallengeTicket.size != 0 &&
+		steamChallengeTicket.size <= capacity && steamChallengeTicket.steamId == status.local_steam_id ) {
+		return true;
+	}
+	CL_ClearSteamChallengeTicket();
+	const auto result = FNQL_Steam_GetAuthTicket( steamChallengeTicket.bytes.data(), capacity,
+		&steamChallengeTicket.size, &steamChallengeTicket.handle );
+	if ( result != FNQL_STEAM_RESULT_OK || !steamChallengeTicket.handle ||
+		!steamChallengeTicket.size || steamChallengeTicket.size > capacity ) {
+		// Older providers can return a live handle alongside an invalid length.
+		CL_ClearSteamChallengeTicket();
+		return false;
+	}
 	steamChallengeTicket.steamId = status.local_steam_id;
 	return true;
 }
@@ -2758,7 +2790,6 @@ qboolean CL_Disconnect( qboolean showMainMenu ) {
 	// into the browser menu after the session has ended.
 	Cvar_Set( "timescale", "1" );
 	Cvar_Set( "r_uiFullScreen", "1" );
-	CL_ClearSteamChallengeTicket();
 	CL_Workshop_Reset();
 
 	if ( publishGameEnd ) {
@@ -2852,6 +2883,8 @@ qboolean CL_Disconnect( qboolean showMainMenu ) {
 	CL_cURL_Cleanup();
 #endif
 
+	// Keep the ticket valid for game switches and the final disconnect packets.
+	CL_ClearSteamChallengeTicket();
 	CL_ClearState();
 
 	// Wipe in place; avoid manufacturing a sizeable aggregate temporary on the
@@ -2864,6 +2897,9 @@ qboolean CL_Disconnect( qboolean showMainMenu ) {
 	Cvar_Set( "sv_cheats", "1" );
 
 	// not connected to a pure server anymore
+#ifdef FNTECH3_QL_LINUX_CLIENT
+	VM_SetQLClientPaks( qfalse, "" );
+#endif
 	cl_connectedToPureServer = 0;
 
 	CL_UpdateGUID( nullptr, 0 );
@@ -3376,9 +3412,16 @@ static void CL_SendPureChecksums( void ) {
 		len = Com_sprintf( cMsg.data(), static_cast<int>( cMsg.size() ),
 			"cp %d ", cl.serverId );
 	} else if ( Com_GameProfile()->pureProof == COM_PURE_PROOF_QL_NATIVE ) {
+#ifdef FNTECH3_QL_LINUX_CLIENT
+		if ( !VM_QLClientPureChecksum( VM_CGAME, &binChecksum ) ) {
+			Com_Error( ERR_DROP, "Pure server did not accept the active FnQL-game client package" );
+			return;
+		}
+#else
 		if ( !FS_FileIsInPAK( QL_NATIVE_CGAME_DLL, &binChecksum, nullptr ) ) {
 			Com_Error( ERR_FATAL, "CL_SendPureChecksums: no pak file for %s", QL_NATIVE_CGAME_DLL );
 		}
+#endif
 		len = Com_sprintf( cMsg.data(), static_cast<int>( cMsg.size() ),
 			"cp %d %d ", cl.serverId, binChecksum );
 	} else {
@@ -7349,6 +7392,10 @@ void CL_Init( void ) {
 	if ( quakeLive ) {
 		Cvar_Get ("cg_stereoSeparation", "0.4", CVAR_ARCHIVE);
 		CL_WebHost_Init();
+		Cmd_AddCommand( "steam_ticket_status", CL_SteamTicketStatus_f );
+		if ( !FNQL_Steam_AddEventSink( CL_SteamChallengeEvent, nullptr ) ) {
+			Com_DPrintf( "Steam ticket notifications unavailable.\n" );
+		}
 		CL_Workshop_Init();
 	} else {
 		// Quake III treats this deprecated cvar as read-only zero.
@@ -7504,6 +7551,8 @@ void CL_Shutdown( const char *finalmsg, qboolean quit ) {
 	noGameRestart = quit != qfalse;
 	CL_Disconnect( qfalse );
 	if ( Com_GameIsQuakeLive() ) {
+		Cmd_RemoveCommand( "steam_ticket_status" );
+		FNQL_Steam_RemoveEventSink( CL_SteamChallengeEvent, nullptr );
 		CL_Workshop_Shutdown();
 		CL_WebHost_Shutdown();
 		CL_WebPak_Shutdown();
