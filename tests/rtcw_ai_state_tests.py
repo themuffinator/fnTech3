@@ -81,7 +81,7 @@ static void checkPools(){
    assert(BotAllocGoalState(h-1)==h&&BotAllocMoveState()==h);
    auto *gs=BotGoalStateFromHandle(h);auto *ms=BotMoveStateFromHandle(h);assert(gs&&ms);
    assert(gs->client==h-1&&cleared(*ms));gs->client=0;assert(cleared(*gs));gs->client=h-1;
-   gs->lastreachabilityarea=31;gs->goalstacktop=5;gs->goalstack[3].number=4;
+   gs->lastreachabilityarea=31;gs->goalstacktop=5;gs->goalstack[3].base.number=4;gs->goalstack[3].extra.priority=1;
    gs->avoidgoals[0]=9;gs->avoidgoaltimes[0]=17;
    gs->itemweightconfig=botlib::ClearedAlloc<weightconfig_t>();gs->itemweightindex=botlib::ClearedAlloc<int>(4);
    auto *config=gs->itemweightconfig;auto *index=gs->itemweightindex;

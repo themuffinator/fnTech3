@@ -1904,6 +1904,22 @@ jka_identity_tests = executable('fntech3_jka_identity_tests',
 )
 test('fntech3_jka_identity', jka_identity_tests)
 
+botlib_tests = executable('fntech3_botlib_tests',
+  'tests/botlib_tests.cpp',
+  'code/qcommon/q_shared.c',
+  'code/qcommon/q_math.c',
+  'code/qcommon/game_profile.cpp',
+  link_with: botlib,
+  include_directories: include_directories('code/botlib'),
+  c_args: common_c_args,
+  cpp_args: common_cpp_args + ['-DBOTLIB'],
+  dependencies: libm.found() ? [libm] : [],
+)
+test('fntech3_botlib_q3', botlib_tests, args: ['quake3'])
+if not q3_only
+  test('fntech3_botlib_ql', botlib_tests, args: ['quakelive'])
+endif
+
 game_profile_tests = executable('fntech3_game_profile_tests',
   [
     'tests/game_profile_tests.cpp',

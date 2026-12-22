@@ -55,6 +55,22 @@ struct bot_goal_s
 };
 using bot_goal_t = bot_goal_s;
 
+// Only native retail Quake Live exchanges the 64-byte goal (0x49e650).
+// QVMs and FnQL-game retain the original 56-byte bot_goal_t.
+struct bot_goalextra_t
+{
+	int priority;
+	float nextthink;
+};
+struct bot_qlgoal_t
+{
+	bot_goal_t base;
+	bot_goalextra_t extra;
+};
+static_assert(sizeof(bot_goal_t) == 56 && sizeof(bot_qlgoal_t) == 64);
+void BotPushQLGoal(int state, const bot_qlgoal_t *goal);
+int BotGetQLGoal(int state, int depth, bot_qlgoal_t *out);
+
 //reset the whole goal state, but keep the item weights
 void BotResetGoalState(int goalstate);
 //reset avoid goals

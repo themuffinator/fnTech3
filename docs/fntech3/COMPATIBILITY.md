@@ -59,6 +59,11 @@ contract; RTCW SP additionally requires campaign, AI, and save/load evidence.
 
 ## Status
 
+The [22 December bot checks](2026-12-22-bot-decisions.md) cover Quake Live
+weapon selection, item goals and movement. The Win32 server ran retail
+qagame across map changes and restarts. Separate Quake III tests cover
+the original scoring rules.
+
 On 22 December, an [installation check](2026-12-22-pak-discovery.md)
 corrected a false conflict between Jedi Academy and Jedi Outcast. The same
 round checked [archive reads and file listings](2026-12-22-archive-reading.md),

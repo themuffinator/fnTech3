@@ -32,6 +32,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "l_memory.h"
 #include "l_libvar.h"
+#include "botlib.h"
+#include "be_interface.h"
 
 //list with library variables
 libvar_t *libvarlist = nullptr;
@@ -285,3 +287,14 @@ void LibVarSetNotModified( const char *var_name )
 	} //end if
 } //end of the function LibVarSetNotModified
 #endif
+
+int LibVarCount(const char *name, const char *fallback, int maximum)
+{
+	const libvar_t *var = LibVar(name, fallback);
+	if (var->value >= 1 && static_cast<double>(var->value) <= maximum)
+		return static_cast<int>(var->value);
+
+	botimport.Print(PRT_WARNING, "Invalid %s '%s', using %s\n", name, var->string, fallback);
+	LibVarSet(name, fallback);
+	return static_cast<int>(var->value);
+}

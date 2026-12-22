@@ -63,3 +63,6 @@ qboolean LibVarChanged( const char *var_name );
 //sets the library variable to unmodified
 void LibVarSetNotModified( const char *var_name );
 #endif
+
+// Return a positive allocation count bounded by the caller's element size.
+int LibVarCount(const char *name, const char *fallback, int maximum);

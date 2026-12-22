@@ -1719,7 +1719,7 @@ static void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 	//AREA_DISABLED flag (stvoyHM.exe 0x004992d0)
 	const bool holomatch = Com_GameIsSTVEFMP() != 0;
 	const bool goalrow = rtcw || wolfet || holomatch;
-	int i, nextareanum, cluster, badtravelflags, clusterareanum, linknum;
+	int i, nextareanum, badtravelflags, clusterareanum, linknum;
 	int numreachabilityareas;
 	unsigned short int t;
 	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
@@ -1789,10 +1789,9 @@ static void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 			if (AAS_AreaContentsTravelFlags_inline(reach->areanum) & badtravelflags) continue;
 			//number of the area the reversed reachability leads to
 			nextareanum = revlink->areanum;
-			//get the cluster number of the area
-			cluster = aasworld.areasettings[nextareanum].cluster;
-			//don't leave the cluster
-			if (cluster > 0 && cluster != areacache->cluster) continue;
+			// An adjacent portal can lead to a different pair of clusters. Its
+			// back slot need not belong to this cluster (QL Windsong Keep).
+			if (!AAS_RouteCacheAreaInCluster(nextareanum, areacache->cluster)) continue;
 			//get the number of the area in the cluster
 			clusterareanum = AAS_ClusterAreaNum(areacache->cluster, nextareanum);
 			if (clusterareanum < 0 || clusterareanum >= numreachabilityareas) continue;

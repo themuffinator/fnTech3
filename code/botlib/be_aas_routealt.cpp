@@ -106,7 +106,9 @@ int AAS_AlternativeRouteGoals(vec3_t start, int startareanum, vec3_t goal, int g
 	startmillisecs = Sys_MilliSeconds();
 #endif
 
-	if (!startareanum || !goalareanum)
+	if (!altroutegoals || maxaltroutegoals <= 0 || !aasworld.initialized ||
+		startareanum <= 0 || startareanum >= aasworld.numareas ||
+		goalareanum <= 0 || goalareanum >= aasworld.numareas)
 		return 0;
 	//travel time towards the goal area
 	goaltraveltime = AAS_AreaTravelTimeToGoalArea(startareanum, start, goalareanum, travelflags);

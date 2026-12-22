@@ -170,7 +170,7 @@ struct bot_goalstate_t
 	int client;									//client using this goal state
 	int lastreachabilityarea;					//last area with reachabilities the bot was in
 	//
-	bot_goal_t goalstack[MAX_GOALSTACK];		//goal stack
+	bot_qlgoal_t goalstack[MAX_GOALSTACK];	// retail goals include the optional tail
 	int goalstacktop;							//the top of the goal stack
 	//
 	int avoidgoals[MAX_AVOIDGOALS];				//goals to avoid
@@ -279,13 +279,7 @@ static itemconfig_t *LoadItemConfig( const char *filename )
 	itemconfig_t *ic;
 	iteminfo_t *ii;
 
-	max_iteminfo = (int) LibVarValue("max_iteminfo", "256");
-	if (max_iteminfo < 0)
-	{
-		botimport.Print(PRT_ERROR, "max_iteminfo = %d\n", max_iteminfo);
-		max_iteminfo = 256;
-		LibVarSet( "max_iteminfo", "256" );
-	}
+	max_iteminfo = LibVarCount("max_iteminfo", "256", (INT_MAX / 2) / sizeof(iteminfo_t));
 
 	Q_strncpyz( path, filename, sizeof( path ) );
 	PC_SetBaseFolder(BOTFILESBASEFOLDER);
@@ -380,7 +374,7 @@ static void InitLevelItemHeap(void)
 
 	if (levelitemheap) FreeMemory(levelitemheap);
 
-	max_levelitems = (int) LibVarValue("max_levelitems", "256");
+	max_levelitems = LibVarCount("max_levelitems", "256", INT_MAX / sizeof(levelitem_t) - 1);
 	levelitemheap = botlib::ClearedAlloc<levelitem_t>(max_levelitems);
 
 	for (i = 0; i < max_levelitems-1; i++)
@@ -863,7 +857,7 @@ int BotGetLevelItemGoal(int index, const char *name, bot_goal_t *goal)
 {
 	levelitem_t *li;
 
-	if (!itemconfig) return -1;
+	if (!itemconfig || !name || !goal) return -1;
 	li = levelitems;
 	if (index >= 0)
 	{
@@ -1201,7 +1195,7 @@ void BotDumpGoalStack(int goalstate)
 	if (!gs) return;
 	for (i = 1; i <= gs->goalstacktop; i++)
 	{
-		BotGoalName(gs->goalstack[i].number, name, 32);
+		BotGoalName(gs->goalstack[i].base.number, name, 32);
 		Log_Write("%d: %s", i, name);
 	} //end for
 } //end of the function BotDumpGoalStack
@@ -1211,20 +1205,37 @@ void BotDumpGoalStack(int goalstate)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-void BotPushGoal(int goalstate, bot_goal_t *goal)
+static bool PushGoal(int state, bot_goalstate_t *gs, const bot_qlgoal_t &goal)
 {
-	bot_goalstate_t *gs;
-
-	gs = BotGoalStateFromHandle(goalstate);
-	if (!gs) return;
-	if (gs->goalstacktop >= MAX_GOALSTACK-1)
+	if (gs->goalstacktop >= MAX_GOALSTACK - 1)
 	{
 		botimport.Print(PRT_ERROR, "goal heap overflow\n");
-		BotDumpGoalStack(goalstate);
-		return;
-	} //end if
-	gs->goalstacktop++;
-	gs->goalstack[gs->goalstacktop] = *goal;
+		BotDumpGoalStack(state);
+		return false;
+	}
+	gs->goalstack[++gs->goalstacktop] = goal;
+	return true;
+}
+
+void BotPushQLGoal(int state, const bot_qlgoal_t *goal)
+{
+	auto *gs = BotGoalStateFromHandle(state);
+	if (gs && goal) PushGoal(state, gs, *goal);
+}
+
+int BotGetQLGoal(int state, int depth, bot_qlgoal_t *out)
+{
+	const auto *gs = BotGoalStateFromHandle(state);
+	if (!gs || !out || depth < 0 || depth >= gs->goalstacktop) return qfalse;
+	*out = gs->goalstack[gs->goalstacktop - depth];
+	return qtrue;
+}
+
+void BotPushGoal(int goalstate, bot_goal_t *goal)
+{
+	if (!goal) return;
+	const bot_qlgoal_t entry = {*goal, {}};
+	BotPushQLGoal(goalstate, &entry);
 } //end of the function BotPushGoal
 //===========================================================================
 //
@@ -1265,9 +1276,9 @@ int BotGetTopGoal(int goalstate, bot_goal_t *goal)
 	bot_goalstate_t *gs;
 
 	gs = BotGoalStateFromHandle(goalstate);
-	if (!gs) return qfalse;
+	if (!gs || !goal) return qfalse;
 	if (!gs->goalstacktop) return qfalse;
-	*goal = gs->goalstack[gs->goalstacktop];
+	*goal = gs->goalstack[gs->goalstacktop].base;
 	return qtrue;
 } //end of the function BotGetTopGoal
 //===========================================================================
@@ -1281,335 +1292,168 @@ int BotGetSecondGoal(int goalstate, bot_goal_t *goal)
 	bot_goalstate_t *gs;
 
 	gs = BotGoalStateFromHandle(goalstate);
-	if (!gs) return qfalse;
+	if (!gs || !goal) return qfalse;
 	if (gs->goalstacktop <= 1) return qfalse;
-	*goal = gs->goalstack[gs->goalstacktop-1];
+	*goal = gs->goalstack[gs->goalstacktop-1].base;
 	return qtrue;
 } //end of the function BotGetSecondGoal
-//===========================================================================
-// pops a new long term goal on the goal stack in the goalstate
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
+// Both item selectors use the same eligibility and ranking rules. The retail
+// LTG and NBG loops (0x49e870, 0x49eda0) also read the QL entity extension.
+namespace {
+enum QLItemType { QL_WEAPON = 1, QL_AMMO = 2, QL_ARMOR = 3, QL_HEALTH = 4, QL_POWERUP = 5, QL_TEAM = 8 };
+
+bool LargePickup(const aas_entityinfo_t &item)
+{
+	return (item.itemType == QL_ARMOR || item.itemType == QL_HEALTH) && item.itemQuantity >= 25;
+}
+
+bool CanCollect(const aas_entityinfo_t &player, const aas_entityinfo_t &item, int state, int number)
+{
+	switch (item.itemType)
+	{
+		case QL_HEALTH:
+			// The retail cutoff is 100, including when the player is overstacked.
+			return item.itemQuantity >= 100 || player.health < player.maxHealth;
+		case QL_WEAPON:
+		case QL_AMMO:
+			if (item.itemTag < 0 || item.itemTag >= 16 || player.ammoFull[item.itemTag]) return false;
+			return item.itemType != QL_WEAPON || BotAvoidGoalTime(state, number) <= 0;
+		case QL_TEAM:
+			return !player.carriesFlag || item.nextthink == 0;
+		case QL_POWERUP:
+			return player.trainingClear != 0;
+		default:
+			return true;
+	}
+}
+
+bool EnabledForGame(const levelitem_t &item)
+{
+	const int mode = g_gametype == GT_SINGLE_PLAYER ? IFL_NOTSINGLE :
+		g_gametype >= GT_TEAM ? IFL_NOTTEAM : IFL_NOTFREE;
+	return !(item.flags & (mode | IFL_NOTBOT)) && item.goalareanum &&
+		(item.entitynum || (item.flags & IFL_ROAM));
+}
+
+int ChooseItem(int state, vec3_t origin, int *inventory, int flags, bool nearby,
+	const bot_goal_t *ltg, float maxTime)
+{
+	auto *gs = BotGoalStateFromHandle(state);
+	if (!gs || !origin || !inventory || !itemconfig || !gs->itemweightconfig ||
+		!gs->itemweightindex || !AAS_Initialized()) return qfalse;
+	const bool quakeLive = Com_GameIsQuakeLive() != 0;
+	if (quakeLive && (gs->client < 0 || gs->client >= botlibglobals.maxentities)) return qfalse;
+	int area = BotReachabilityArea(origin, gs->client);
+	if (area && AAS_AreaReachability(area)) gs->lastreachabilityarea = area;
+	else area = gs->lastreachabilityarea;
+	if (!area) return qfalse;
+
+	const int onward = ltg ? AAS_AreaTravelTimeToGoalArea(area, origin, ltg->areanum, flags) : 0;
+	aas_entityinfo_t player = {}, destination = {};
+	if (quakeLive)
+	{
+		AAS_EntityInfo(gs->client, &player);
+		if (ltg && ltg->entitynum > 0 && ltg->entitynum < botlibglobals.maxentities)
+			AAS_EntityInfo(ltg->entitynum, &destination);
+	}
+
+	float bestScore = 0;
+	const levelitem_t *best = nullptr;
+	aas_entityinfo_t chosen = {};
+	for (auto *li = levelitems; li; li = li->next)
+	{
+		if (!EnabledForGame(*li)) continue;
+		aas_entityinfo_t entity = {};
+		if (quakeLive && li->entitynum)
+		{
+			AAS_EntityInfo(li->entitynum, &entity);
+			if (!CanCollect(player, entity, state, li->number)) continue;
+		}
+
+		const auto &info = itemconfig->iteminfo[li->iteminfo];
+		const int index = gs->itemweightindex[info.number];
+		if (index < 0) continue;
+#ifdef UNDECIDEDFUZZY
+		float score = FuzzyWeightUndecided(inventory, gs->itemweightconfig, index);
+#else
+		float score = FuzzyWeight(inventory, gs->itemweightconfig, index);
+#endif
+#ifdef DROPPEDWEIGHT
+		if (li->timeout) score += droppedweight->value;
+#endif
+		if (li->flags & IFL_ROAM) score *= li->weight;
+		if (!(score > 0)) continue;
+
+		const int travel = AAS_AreaTravelTimeToGoalArea(area, origin, li->goalareanum, flags);
+		if (travel <= 0) continue;
+		if (nearby)
+		{
+			// Retail 0x49f0c9 sets a 50-tick limit for minor detours on
+			// the way to a large health or armor pickup.
+			const bool minor = entity.itemType == QL_AMMO ||
+				((entity.itemType == QL_HEALTH || entity.itemType == QL_ARMOR) && entity.itemQuantity == 5);
+			const float limit = minor && LargePickup(destination) ? 50.0f : maxTime;
+			if (!(travel < limit)) continue;
+		}
+		if (entity.itemType)
+		{
+			// nextthink is in seconds. LTG allows a one-second wait on
+			// arrival, NBG allows none. Team items bypass this time test.
+			const float arrival = static_cast<float>(travel * 0.01 + (nearby ? 0.0 : 1.0));
+			if (entity.itemType != QL_TEAM && entity.nextthink - AAS_Time() > arrival) continue;
+		}
+		else if (BotAvoidGoalTime(state, li->number) > travel * 0.009) continue;
+
+		score /= static_cast<float>(travel) * TRAVELTIME_SCALE;
+		if (!(score > bestScore)) continue;
+		if (ltg && !li->timeout &&
+			AAS_AreaTravelTimeToGoalArea(li->goalareanum, li->goalorigin, ltg->areanum, flags) > onward)
+			continue;
+		bestScore = score;
+		best = li;
+		chosen = entity;
+	}
+	if (!best) return qfalse;
+
+	const auto &info = itemconfig->iteminfo[best->iteminfo];
+	bot_qlgoal_t result = {};
+	auto &goal = result.base;
+	VectorCopy(best->goalorigin, goal.origin);
+	VectorCopy(info.mins, goal.mins);
+	VectorCopy(info.maxs, goal.maxs);
+	goal.areanum = best->goalareanum;
+	goal.entitynum = best->entitynum;
+	goal.number = best->number;
+	goal.flags = GFL_ITEM;
+	if (best->timeout) goal.flags |= GFL_DROPPED;
+	if (best->flags & IFL_ROAM) goal.flags |= GFL_ROAM;
+	goal.iteminfo = best->iteminfo;
+
+	const bool priority = LargePickup(chosen) || (chosen.itemType == QL_POWERUP && !best->timeout);
+	if (!nearby)
+	{
+		result.extra.priority = priority;
+		if (!best->timeout && !(best->flags & IFL_ROAM)) result.extra.nextthink = chosen.nextthink;
+	}
+	float avoid = info.respawntime ? info.respawntime : AVOID_DEFAULT_TIME;
+	if (avoid < AVOID_MINIMUM_TIME) avoid = AVOID_MINIMUM_TIME;
+	if (best->timeout) avoid = AVOID_DROPPED_TIME;
+	if (priority) avoid = 1;
+	if (!PushGoal(state, gs, result)) return qfalse;
+	BotAddToAvoidGoals(gs, best->number, avoid);
+	return qtrue;
+}
+} // namespace
+
 int BotChooseLTGItem(int goalstate, vec3_t origin, int *inventory, int travelflags)
 {
-	int areanum, t, weightnum;
-	float weight, bestweight, avoidtime;
-	iteminfo_t *iteminfo;
-	itemconfig_t *ic;
-	levelitem_t *li, *bestitem;
-	bot_goal_t goal;
-	bot_goalstate_t *gs;
+	return ChooseItem(goalstate, origin, inventory, travelflags, false, nullptr, 0);
+}
 
-	gs = BotGoalStateFromHandle(goalstate);
-	if (!gs)
-		return qfalse;
-	if (!gs->itemweightconfig)
-		return qfalse;
-	//get the area the bot is in
-	areanum = BotReachabilityArea(origin, gs->client);
-	//if the bot is in solid or if the area the bot is in has no reachability links
-	if (!areanum || !AAS_AreaReachability(areanum))
-	{
-		//use the last valid area the bot was in
-		areanum = gs->lastreachabilityarea;
-	} //end if
-	//remember the last area with reachabilities the bot was in
-	gs->lastreachabilityarea = areanum;
-	//if still in solid
-	if (!areanum)
-		return qfalse;
-	//the item configuration
-	ic = itemconfig;
-	if (!itemconfig)
-		return qfalse;
-	//best weight and item so far
-	bestweight = 0;
-	bestitem = nullptr;
-	goal = {};
-	//go through the items in the level
-	for (li = levelitems; li; li = li->next)
-	{
-		if (g_gametype == GT_SINGLE_PLAYER) {
-			if (li->flags & IFL_NOTSINGLE)
-				continue;
-		}
-		else if (g_gametype >= GT_TEAM) {
-			if (li->flags & IFL_NOTTEAM)
-				continue;
-		}
-		else {
-			if (li->flags & IFL_NOTFREE)
-				continue;
-		}
-		if (li->flags & IFL_NOTBOT)
-			continue;
-		//if the item is not in a possible goal area
-		if (!li->goalareanum)
-			continue;
-		//FIXME: is this a good thing? added this for items that never spawned into the game (f.i. CTF flags in obelisk)
-		if (!li->entitynum && !(li->flags & IFL_ROAM))
-			continue;
-		//get the fuzzy weight function for this item
-		iteminfo = &ic->iteminfo[li->iteminfo];
-		weightnum = gs->itemweightindex[iteminfo->number];
-		if (weightnum < 0)
-			continue;
-
-#ifdef UNDECIDEDFUZZY
-		weight = FuzzyWeightUndecided(inventory, gs->itemweightconfig, weightnum);
-#else
-		weight = FuzzyWeight(inventory, gs->itemweightconfig, weightnum);
-#endif //UNDECIDEDFUZZY
-#ifdef DROPPEDWEIGHT
-		//HACK: to make dropped items more attractive
-		if (li->timeout)
-			weight += droppedweight->value;
-#endif //DROPPEDWEIGHT
-		//use weight scale for item_botroam
-		if (li->flags & IFL_ROAM) weight *= li->weight;
-		//
-		if (weight > 0)
-		{
-			//get the travel time towards the goal area
-			t = AAS_AreaTravelTimeToGoalArea(areanum, origin, li->goalareanum, travelflags);
-			//if the goal is reachable
-			if (t > 0)
-			{
-				//if this item won't respawn before we get there
-				avoidtime = BotAvoidGoalTime(goalstate, li->number);
-				if (avoidtime - t * 0.009 > 0)
-					continue;
-				//
-				weight /= (float) t * TRAVELTIME_SCALE;
-				//
-				if (weight > bestweight)
-				{
-					bestweight = weight;
-					bestitem = li;
-				} //end if
-			} //end if
-		} //end if
-	} //end for
-	//if no goal item found
-	if (!bestitem)
-	{
-		/*
-		//if not in lava or slime
-		if (!AAS_AreaLava(areanum) && !AAS_AreaSlime(areanum))
-		{
-			if (AAS_RandomGoalArea(areanum, travelflags, &goal.areanum, goal.origin))
-			{
-				VectorSet(goal.mins, -15, -15, -15);
-				VectorSet(goal.maxs, 15, 15, 15);
-				goal.entitynum = 0;
-				goal.number = 0;
-				goal.flags = GFL_ROAM;
-				goal.iteminfo = 0;
-				//push the goal on the stack
-				BotPushGoal(goalstate, &goal);
-				//
-#ifdef DEBUG
-				botimport.Print(PRT_MESSAGE, "chosen roam goal area %d\n", goal.areanum);
-#endif //DEBUG
-				return qtrue;
-			} //end if
-		} //end if
-		*/
-		return qfalse;
-	} //end if
-	//create a bot goal for this item
-	iteminfo = &ic->iteminfo[bestitem->iteminfo];
-	VectorCopy(bestitem->goalorigin, goal.origin);
-	VectorCopy(iteminfo->mins, goal.mins);
-	VectorCopy(iteminfo->maxs, goal.maxs);
-	goal.areanum = bestitem->goalareanum;
-	goal.entitynum = bestitem->entitynum;
-	goal.number = bestitem->number;
-	goal.flags = GFL_ITEM;
-	if (bestitem->timeout)
-		goal.flags |= GFL_DROPPED;
-	if (bestitem->flags & IFL_ROAM)
-		goal.flags |= GFL_ROAM;
-	goal.iteminfo = bestitem->iteminfo;
-	//if it's a dropped item
-	if (bestitem->timeout)
-	{
-		avoidtime = AVOID_DROPPED_TIME;
-	} //end if
-	else
-	{
-		avoidtime = iteminfo->respawntime;
-		if (!avoidtime)
-			avoidtime = AVOID_DEFAULT_TIME;
-		if (avoidtime < AVOID_MINIMUM_TIME)
-			avoidtime = AVOID_MINIMUM_TIME;
-	} //end else
-	//add the chosen goal to the goals to avoid for a while
-	BotAddToAvoidGoals(gs, bestitem->number, avoidtime);
-	//push the goal on the stack
-	BotPushGoal(goalstate, &goal);
-	//
-	return qtrue;
-} //end of the function BotChooseLTGItem
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
 int BotChooseNBGItem(int goalstate, vec3_t origin, int *inventory, int travelflags,
-														bot_goal_t *ltg, float maxtime)
+	bot_goal_t *ltg, float maxtime)
 {
-	int areanum, t, weightnum, ltg_time;
-	float weight, bestweight, avoidtime;
-	iteminfo_t *iteminfo;
-	itemconfig_t *ic;
-	levelitem_t *li, *bestitem;
-	bot_goal_t goal;
-	bot_goalstate_t *gs;
-
-	gs = BotGoalStateFromHandle(goalstate);
-	if (!gs)
-		return qfalse;
-	if (!gs->itemweightconfig)
-		return qfalse;
-	//get the area the bot is in
-	areanum = BotReachabilityArea(origin, gs->client);
-	//if the bot is in solid or if the area the bot is in has no reachability links
-	if (!areanum || !AAS_AreaReachability(areanum))
-	{
-		//use the last valid area the bot was in
-		areanum = gs->lastreachabilityarea;
-	} //end if
-	//remember the last area with reachabilities the bot was in
-	gs->lastreachabilityarea = areanum;
-	//if still in solid
-	if (!areanum)
-		return qfalse;
-	//
-	if (ltg) ltg_time = AAS_AreaTravelTimeToGoalArea(areanum, origin, ltg->areanum, travelflags);
-	else ltg_time = 99999;
-	//the item configuration
-	ic = itemconfig;
-	if (!itemconfig)
-		return qfalse;
-	//best weight and item so far
-	bestweight = 0;
-	bestitem = nullptr;
-	goal = {};
-	//go through the items in the level
-	for (li = levelitems; li; li = li->next)
-	{
-		if (g_gametype == GT_SINGLE_PLAYER) {
-			if (li->flags & IFL_NOTSINGLE)
-				continue;
-		}
-		else if (g_gametype >= GT_TEAM) {
-			if (li->flags & IFL_NOTTEAM)
-				continue;
-		}
-		else {
-			if (li->flags & IFL_NOTFREE)
-				continue;
-		}
-		if (li->flags & IFL_NOTBOT)
-			continue;
-		//if the item is in a possible goal area
-		if (!li->goalareanum)
-			continue;
-		//FIXME: is this a good thing? added this for items that never spawned into the game (f.i. CTF flags in obelisk)
-		if (!li->entitynum && !(li->flags & IFL_ROAM))
-			continue;
-		//get the fuzzy weight function for this item
-		iteminfo = &ic->iteminfo[li->iteminfo];
-		weightnum = gs->itemweightindex[iteminfo->number];
-		if (weightnum < 0)
-			continue;
-		//
-#ifdef UNDECIDEDFUZZY
-		weight = FuzzyWeightUndecided(inventory, gs->itemweightconfig, weightnum);
-#else
-		weight = FuzzyWeight(inventory, gs->itemweightconfig, weightnum);
-#endif //UNDECIDEDFUZZY
-#ifdef DROPPEDWEIGHT
-		//HACK: to make dropped items more attractive
-		if (li->timeout)
-			weight += droppedweight->value;
-#endif //DROPPEDWEIGHT
-		//use weight scale for item_botroam
-		if (li->flags & IFL_ROAM) weight *= li->weight;
-		//
-		if (weight > 0)
-		{
-			//get the travel time towards the goal area
-			t = AAS_AreaTravelTimeToGoalArea(areanum, origin, li->goalareanum, travelflags);
-			//if the goal is reachable
-			if (t > 0 && t < maxtime)
-			{
-				//if this item won't respawn before we get there
-				avoidtime = BotAvoidGoalTime(goalstate, li->number);
-				if (avoidtime - t * 0.009 > 0)
-					continue;
-				//
-				weight /= (float) t * TRAVELTIME_SCALE;
-				//
-				if (weight > bestweight)
-				{
-					t = 0;
-					if (ltg && !li->timeout)
-					{
-						//get the travel time from the goal to the long term goal
-						t = AAS_AreaTravelTimeToGoalArea(li->goalareanum, li->goalorigin, ltg->areanum, travelflags);
-					} //end if
-					//if the travel back is possible and doesn't take too long
-					if (t <= ltg_time)
-					{
-						bestweight = weight;
-						bestitem = li;
-					} //end if
-				} //end if
-			} //end if
-		} //end if
-	} //end for
-	//if no goal item found
-	if (!bestitem)
-		return qfalse;
-	//create a bot goal for this item
-	iteminfo = &ic->iteminfo[bestitem->iteminfo];
-	VectorCopy(bestitem->goalorigin, goal.origin);
-	VectorCopy(iteminfo->mins, goal.mins);
-	VectorCopy(iteminfo->maxs, goal.maxs);
-	goal.areanum = bestitem->goalareanum;
-	goal.entitynum = bestitem->entitynum;
-	goal.number = bestitem->number;
-	goal.flags = GFL_ITEM;
-	if (bestitem->timeout)
-		goal.flags |= GFL_DROPPED;
-	if (bestitem->flags & IFL_ROAM)
-		goal.flags |= GFL_ROAM;
-	goal.iteminfo = bestitem->iteminfo;
-	//if it's a dropped item
-	if (bestitem->timeout)
-	{
-		avoidtime = AVOID_DROPPED_TIME;
-	} //end if
-	else
-	{
-		avoidtime = iteminfo->respawntime;
-		if (!avoidtime)
-			avoidtime = AVOID_DEFAULT_TIME;
-		if (avoidtime < AVOID_MINIMUM_TIME)
-			avoidtime = AVOID_MINIMUM_TIME;
-	} //end else
-	//add the chosen goal to the goals to avoid for a while
-	BotAddToAvoidGoals(gs, bestitem->number, avoidtime);
-	//push the goal on the stack
-	BotPushGoal(goalstate, &goal);
-	//
-	return qtrue;
+	return ChooseItem(goalstate, origin, inventory, travelflags, true, ltg, maxtime);
 } //end of the function BotChooseNBGItem
 //===========================================================================
 // Elite Force 1.20's item choice (stvoyHM.exe botlib: long term 0x48ec70,
@@ -1845,7 +1689,7 @@ void BotResetGoalState(int goalstate)
 
 	gs = BotGoalStateFromHandle(goalstate);
 	if (!gs) return;
-	std::fill_n(gs->goalstack, MAX_GOALSTACK, bot_goal_t{});
+	std::fill_n(gs->goalstack, MAX_GOALSTACK, bot_qlgoal_t{});
 	gs->goalstacktop = 0;
 	BotResetAvoidGoals(goalstate);
 } //end of the function BotResetGoalState
@@ -1861,6 +1705,8 @@ int BotLoadItemWeights(int goalstate, const char *filename)
 
 	gs = BotGoalStateFromHandle(goalstate);
 	if (!gs) return BLERR_CANNOTLOADITEMWEIGHTS;
+	BotFreeItemWeights(goalstate);
+	if (!itemconfig) return BLERR_CANNOTLOADITEMWEIGHTS;
 	//load the weight configuration
 	gs->itemweightconfig = ReadWeightConfig(filename);
 	if (!gs->itemweightconfig)
@@ -1868,8 +1714,6 @@ int BotLoadItemWeights(int goalstate, const char *filename)
 		botimport.Print(PRT_FATAL, "couldn't load weights\n");
 		return BLERR_CANNOTLOADITEMWEIGHTS;
 	} //end if
-	//if there's no item configuration
-	if (!itemconfig) return BLERR_CANNOTLOADITEMWEIGHTS;
 	//create the item weight index
 	gs->itemweightindex = ItemWeightIndex(gs->itemweightconfig, itemconfig);
 	//everything went ok

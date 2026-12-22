@@ -155,7 +155,15 @@ int main(){
    assert(botinputs[0].speed==(accepted?200:0));assert(bool(botinputs[0].actionflags&ACTION_CROUCH)==accepted);
   }
   predictedMove.stopevent=0;predictionResult=0;ms->moveflags=MFL_ONGROUND;EA_ResetInput(0);
-  assert(BotMoveInDirection(state,direction,200,0)==!rtcw&&botinputs[0].speed==(rtcw?0:200));
+  const bool rejectFailure=rtcw||Com_GameIsQuakeLive();
+  assert(BotMoveInDirection(state,direction,200,0)==!rejectFailure&&botinputs[0].speed==(rejectFailure?0:200));
+  if(rejectFailure){
+   // A clipped prediction clears its result. Being far from (0,0,0) must
+   // not turn that empty result into apparent forward motion.
+   predictedMove={};ms->origin[0]=256;EA_ResetInput(0);
+   assert(!BotMoveInDirection(state,direction,200,0)&&!botinputs[0].speed);
+   ms->origin[0]=0;
+  }
   predictionResult=1;predictedMove.frames=30;ms->moveflags=MFL_ONGROUND;EA_ResetInput(0);
   assert(!BotMoveInDirection(state,direction,200,MOVE_JUMP)&&!botinputs[0].actionflags&&!botinputs[0].speed);
   assert(predictionCalls>0);finish();

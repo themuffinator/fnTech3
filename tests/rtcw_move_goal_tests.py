@@ -24,8 +24,13 @@ int AAS_RTCWMovementReachability(const float*,int,int,int,int,int routeFlags,int
 bool AAS_RTCWMovementFuturePosition(int,const float*,int,int,float *out){
  ++futureCalls;if(!futureEnabled)return false;VectorCopy(futurePosition,out);return true;
 }
-static int BotGetReachabilityToGoal(vec3_t,int,int,int,int*,float*,int*,bot_goal_t*,int flags,bot_avoidspot_t*,int,int*){
- return AAS_RTCWMovementReachability(nullptr,0,0,0,0,flags,flags);
+static int BotGetReachabilityToGoal(vec3_t,int,int,int,int*,float*,int*,bot_goal_t*,int flags,int moveFlags,bot_avoidspot_t*,int,int*){
+ return AAS_RTCWMovementReachability(nullptr,0,0,0,0,flags,moveFlags);
+}
+int AAS_AreaDoNotEnter(int){return 0;}
+static int BotAvoidSpots(vec3_t,aas_reachability_t*,bot_avoidspot_t*,int){assert(false);return 0;}
+static int BotValidTravel(vec3_t,aas_reachability_t *reach,int flags){
+ return (AAS_TravelFlagForType(reach->traveltype)&~flags)==0;
 }
 int AAS_TravelFlagForType(int type){return type==TRAVEL_WALK?TFL_WALK:type==TRAVEL_JUMPPAD?TFL_JUMPPAD:
  type==TRAVEL_ELEVATOR?TFL_ELEVATOR:type==TRAVEL_FUNCBOB?TFL_FUNCBOB:type==TRAVEL_GRAPPLEHOOK?TFL_GRAPPLEHOOK:0;}
@@ -121,7 +126,7 @@ int main(){for(const auto &p:profiles){profile=&p;if(!p.bots.navigationWorlds)co
  aasworld.reachability[1].traveltype=aasworld.reachability[2].traveltype=TRAVEL_JUMPPAD;
  BotMoveToGoal(&result,1,&goal,TFL_WALK|TFL_JUMPPAD);
  assert(selectionCalls&&ms->lastreachnum==(rtcw?1:2)&&ms->lastareanum==1&&!futureCalls);
- assert(observedRouteFlags==(rtcw?(TFL_WALK|TFL_JUMPPAD):TFL_JUMPPAD)&&observedMoveFlags==TFL_JUMPPAD);
+ assert(observedRouteFlags==((rtcw||Com_GameIsQuakeLive())?(TFL_WALK|TFL_JUMPPAD):TFL_JUMPPAD)&&observedMoveFlags==TFL_JUMPPAD);
  auto &r=aasworld.reachability[1];r.traveltype=TRAVEL_WALK|TRAVELFLAG_NOTTEAM1;
  assert(BotMoveTravelType(&r)==(rtcw?r.traveltype:TRAVEL_WALK));
  r.traveltype=TRAVEL_BFGJUMP;assert(BotReachabilityTime(&r)==(rtcw?8:6));
