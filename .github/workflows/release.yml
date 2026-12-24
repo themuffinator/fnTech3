@@ -86,7 +86,7 @@ jobs:
           echo 'Source commit: ${{ steps.meta.outputs.head_commit }}' >> "$GITHUB_STEP_SUMMARY"
 
   windows-msys32:
-    needs: [prepare]
+    needs: [prepare, source-validation]
     name: Build Windows-MSYS2 x86
     runs-on: windows-latest
     timeout-minutes: 90
@@ -161,7 +161,7 @@ jobs:
           retention-days: 5
 
   windows-msvc:
-    needs: [prepare]
+    needs: [prepare, source-validation]
     name: Build Windows-MSVC x86
     runs-on: windows-2022
     timeout-minutes: 60
@@ -240,7 +240,7 @@ jobs:
         run: python -m pytest
 
   linux-x86-regression:
-    needs: [prepare]
+    needs: [prepare, source-validation]
     name: Run Linux i686 Meson regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -298,7 +298,7 @@ jobs:
         run: meson test -C .tmp/meson-linux-release-tests --print-errorlogs
 
   ubuntu-x86:
-    needs: [prepare]
+    needs: [prepare, source-validation]
     name: Build Ubuntu x86
     runs-on: ubuntu-24.04
     timeout-minutes: 60
