@@ -333,6 +333,7 @@ server_src = [
   'code/server/sv_platform.cpp',
 	'code/server/sv_factory.cpp',
   'code/server/sv_snapshot.cpp',
+  'code/server/sv_vis_batch.cpp',
   'code/server/sv_world.cpp',
   'code/server/sv_zmq.cpp',
 ]
@@ -2399,6 +2400,14 @@ jobs_tests = executable('fntech3_jobs_tests',
   cpp_args: common_cpp_args,
 )
 test('fntech3_jobs', jobs_tests, timeout: 60)
+
+sv_vis_batch_tests = executable('fntech3_sv_vis_batch_tests',
+  ['tests/sv_vis_batch_tests.cpp', 'code/server/sv_vis_batch.cpp', 'code/qcommon/jobs.cpp'],
+  include_directories: include_directories('code/qcommon', 'code/server'),
+  dependencies: jobs_test_deps,
+  cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+)
+test('fntech3_sv_vis_batch', sv_vis_batch_tests, timeout: 120)
 
 job_scope_callback_module = shared_module('fntech3_job_scope_callback_module',
   'tests/job_scope_callback_module.c',

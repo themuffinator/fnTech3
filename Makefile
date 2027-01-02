@@ -1324,6 +1324,7 @@ Q3OBJ = \
   $(B)/client/sv_platform.o \
   $(B)/client/sv_factory.o \
   $(B)/client/sv_snapshot.o \
+  $(B)/client/sv_vis_batch.o \
   $(B)/client/sv_world.o \
   $(B)/client/sv_zmq.o \
   \
@@ -1552,6 +1553,7 @@ Q3DOBJ = \
   $(B)/ded/sv_platform.o \
   $(B)/ded/sv_factory.o \
   $(B)/ded/sv_snapshot.o \
+  $(B)/ded/sv_vis_batch.o \
   $(B)/ded/sv_world.o \
   $(B)/ded/sv_zmq.o \
   \

@@ -227,6 +227,7 @@ SET(SERVER_SRCS
 	code/server/sv_platform.cpp
 	code/server/sv_factory.cpp
 	code/server/sv_snapshot.cpp
+	code/server/sv_vis_batch.cpp
 	code/server/sv_world.cpp
 	code/server/sv_zmq.cpp
 )
@@ -662,6 +663,19 @@ IF(UNIX)
 	target_link_libraries(fntech3_jobs_tests PRIVATE m)
 ENDIF()
 add_test(NAME fntech3_jobs COMMAND fntech3_jobs_tests)
+
+ADD_EXECUTABLE(fntech3_sv_vis_batch_tests
+	tests/sv_vis_batch_tests.cpp
+	code/server/sv_vis_batch.cpp
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_sv_vis_batch_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_sv_vis_batch_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_sv_vis_batch_tests PRIVATE code/qcommon code/server)
+target_link_libraries(fntech3_sv_vis_batch_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_sv_vis_batch_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_sv_vis_batch COMMAND fntech3_sv_vis_batch_tests)
 
 ADD_LIBRARY(fntech3_job_scope_callback_module MODULE
 	tests/job_scope_callback_module.c)
