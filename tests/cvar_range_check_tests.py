@@ -74,6 +74,7 @@ uint32_t FnTech3_RTCWCvarFlagsToInternal( comGameId_t profile, uint32_t flags ) 
 void CL_WebView_PublishCvarChange( const char *name, const char *value, qboolean replicate ) {
 	(void)replicate; snprintf( published, sizeof( published ), "%s=%s", name, value );
 }
+void Jobs_AssertOwnerThread( const char *iface ) { (void)iface; }
 
 /* One configuration line, the way Cbuf hands it to the seta command. */
 static void Seta( const char *name, const char *value ) {
