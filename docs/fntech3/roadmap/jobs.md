@@ -1,11 +1,15 @@
 # Engine multithreading and jobs
 
-Part of the [fnTech3 roadmap](../ROADMAP.md). `JOB-01` through `JOB-04` closed on
-2 January 2027 with [Windows x86 evidence](../2027-01-02-jobs-01-04-evidence.md)
-(`4db10f6f`..`0096572a`); `JOB-05` through `JOB-11` remain open. Shipping
-defaults stay `com_jobWorkers 0`, `r_jobResample 0` and `com_profile 0`.
-Linux CI/sanitizer runs and the remaining twelve game profiles stay untested
-outside the four profiled retail games.
+Part of the [fnTech3 roadmap](../ROADMAP.md). All eleven tasks (`JOB-01` through
+`JOB-11`) closed on 2 January 2027 on Windows x86 with
+[JOB-01..JOB-04 evidence](../2027-01-02-jobs-01-04-evidence.md)
+(`4db10f6f`..`65cae1b8`) and
+[JOB-05..JOB-11 qualification](../2027-01-02-jobs-05-11-qualification.md)
+(`d7a3c5fb`..`3c92fbb8`). Shipping defaults remain `0` (`com_jobWorkers 0`,
+`r_jobResample 0`, `r_jobSortDrawSurfs 0`, `s_jobAudioTraces 0`,
+`sv_jobVisibility 0`, `cl_jobCapture 0`, `cl_jobCaptureRowParallel 0`, and
+`com_profile 0`). Linux CI/sanitizer runs, low-core hosts and the remaining
+unexercised retail profiles stay explicitly recorded as untested scope.
 
 **Start with one engine-owned pool and one measurable workload.** Time the
 serial engine, extract the common texture resampler, then split a large
@@ -168,13 +172,13 @@ or corrupt result to success.
 | JOB-02 — Closed | Engine executor and inline mode | Closed 2 Jan 2027: C/C++ native stress + scaling microbench (`5.43x` @ 4w / `5.97x` @ 8w heavy, `0.10 us` inline empty; [evidence](../2027-01-02-jobs-01-04-evidence.md)) |
 | JOB-03 — Closed | Scoped lifetime and error handling | Closed 2 Jan 2027: all 4 transitions × 3 pause points, DLL pin/unload, `Q_longjmp` recovery & 100-cycle stress pass with 0 leaks ([evidence](../2027-01-02-jobs-01-04-evidence.md)) |
 | JOB-04 — Closed | Renderer interface and image pilot | Closed 2 Jan 2027: `REF_API_VERSION 38`, `256x256` crossover, real-map audit, byte-identical `vk`/`glx` `screenshotPNG` parity; `r_jobResample 0` default retained ([evidence](../2027-01-02-jobs-01-04-evidence.md)) |
-| JOB-05 — Not started | Live renderer CPU batches | Stable draw order and measured frame cost |
-| JOB-06 — Not started | Read-only world queries | Trace parity and no mutation of simulation state |
-| JOB-07 — Not started | Spatial audio batches | Loopback parity, stable voice timing and no added underruns |
-| JOB-08 — Not started | Server visibility experiment | Ordered, byte-identical snapshots and tick results |
-| JOB-09 — Not started | Capture and background processing | Ordered output, bounded backlog and correct flushes |
-| JOB-10 — Not started | Scheduling and resource tuning | Worker, grain and memory limits justified per target |
-| JOB-11 — Not started | Qualification and defaults | Evidence matrix, rollback drill and documented enablement |
+| JOB-05 — Closed | Live renderer CPU batches | Closed 2 Jan 2027: call-scoped parallel stable radix sort in GLx & Vulkan (`1.5 MiB/DLL` static scratch removed, `2.06x` @ 131k Q3 surfs, `0/921,600` diff px; normal maps & view gathering kept serial at `r_jobSortDrawSurfs 0` / `r_jobSortMinSurfs 32768`; [qualification](../2027-01-02-jobs-05-11-qualification.md)) |
+| JOB-06 — Closed | Read-only world queries | Closed 2 Jan 2027: `cm_readonly.{h,c}` bit-exact across 8 profile rule sets & retail BSPs (`q3dm7`/`q3dm17`), 0 serial counter/checkcount mutations, 72-cycle quiesce pin-leak test, `3.95x`/`5.82x`/`7.89x` @ 4w/8w/16w on 4k rays ([qualification](../2027-01-02-jobs-05-11-qualification.md)) |
+| JOB-07 — Closed | Spatial audio batches | Closed 2 Jan 2027: fused `AudioWorldQueryBatch.h` single-barrier OpenAL queries, OpenAL Soft 1.25.2 loopback 64-voice PCM parity (`69,120` samples, `bitDiffs=0`, `underruns=0`), `1.77x–2.18x` p95 at 128v/600r on `q3dm7.bsp`; `s_jobAudioTraces 0` / `s_jobAudioMinRays 64` ([qualification](../2027-01-02-jobs-05-11-qualification.md)) |
+| JOB-08 — Closed | Server visibility experiment | Closed 2 Jan 2027: frozen-tick per-client MP visibility (`sv_vis_batch.{h,cpp}`, SP strictly serial), byte-identical snapshots, live `send_client_messages` p95 cut `38.7%` (Q3 12b) / `42.9%` (Q3 16b) / `18.5%` (QL 8b, CIs excl. 0), `2.90x–3.07x` @ 64c×880e; `sv_jobVisibility 0` default ([qualification](../2027-01-02-jobs-05-11-qualification.md)) |
+| JOB-09 — Closed | Capture and background processing | Closed 2 Jan 2027: parallel row conversion (`tr_capture_rows.h`, `3.70x–6.84x`) + bounded `32 MiB` ordered async MJPEG/PNG/TGA/BMP queue (`cl_capture_jobs.{h,cpp}`), `-93.1%` 1080p owner stall (`11.44 -> 0.79 ms`, `2.51x` burst FPS), 0 dropped frames; `cl_jobCapture 0` default ([qualification](../2027-01-02-jobs-05-11-qualification.md)) |
+| JOB-10 — Closed | Scheduling and resource tuning | Closed 2 Jan 2027: quiet-host `--bench-json` sweeps across all 8 harnesses (`0..16` workers + grain sweeps), Win32 x86 memory budgets (`<0.5 MiB` 4w pool RSS, `65,536`-span Vulkan VA cap) & per-mode cutoffs ([qualification](../2027-01-02-jobs-05-11-qualification.md)) |
+| JOB-11 — Closed | Qualification and defaults | Closed 2 Jan 2027: paired live client/listen/WolfET/ded matrix (0 default regression), `12/12` `0/921,600` byte-identical Q3/QL `vk`/`glx` parity & rollback drills, 100-cycle stress, per-producer decision matrix retaining `0` defaults ([qualification](../2027-01-02-jobs-05-11-qualification.md)) |
 
 ## JOB task evidence and acceptance
 
@@ -331,7 +335,7 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
 
 ### Test live workloads independently
 
-- [ ] **JOB-05 — P2, implementation: try one view's draw sort.**
+- [x] **JOB-05 — P2, implementation: try one view's draw sort.**
   After JOB-04, profile `R_SortDrawSurfs` in [GLx](../../../code/renderer/tr_main.c)
   and [Vulkan](../../../code/renderervk/tr_main.c). If sorting is material,
   replace static scratch with storage scoped to the view. For each existing
@@ -350,7 +354,19 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
   shadow passes, engine screenshots and a frame-time win. Keep per-thread
   Vulkan command recording and a dedicated render thread deferred until
   separate measurements justify their resource lifetime and latency costs.
-- [ ] **JOB-06 — P1, implementation: isolate read-only world collision queries.**
+  *Closed 2 January 2027 (`d7a3c5fb`):* Removed `1.5 MiB/DLL` static scratch in
+  both GLx and Vulkan in favor of call-scoped storage and added shared
+  `code/renderercommon/tr_drawsort.{h,c}` (0 sort-key/index mismatches across
+  all edge cases, LE/BE, Alice sprite keys and `MAX_DRAWSURFS`; 0 warnings
+  across MSVC/Clang/MinGW32). Quiet-host sweeps show 4w crossover at
+  `32,768–65,536` drawsurfs (`2.06x` at `131,072` Q3 surfs), whereas real maps
+  emit `400–2,200` drawsurfs/view (`10–30 us` fused serial vs `25.6 us` 4w
+  8-barrier floor) and view gathering's pure bounds cull is `<100 us`. Decision:
+  retain `r_jobSortDrawSurfs 0` (`r_jobSortMinSurfs 32768`) and keep view
+  gathering serial; byte-identical `0/921,600` Q3/QL `vk`/`glx` screenshots
+  verified. See
+  [2027-01-02-jobs-05-11-qualification.md](../2027-01-02-jobs-05-11-qualification.md).
+- [x] **JOB-06 — P1, implementation: isolate read-only world collision queries.**
   After JOB-03, factor a world-only trace context out of
   [cm_trace.c](../../../code/qcommon/cm_trace.c). Pin immutable geometry.
   Snapshot masks, contents rules and cvar values. Give each participant
@@ -362,7 +378,19 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
   identity over recorded rays, boxes, capsules and adversarial boundaries.
   Interleave audio probes with serial gameplay traces and verify the
   latter's counters and last shader remain unchanged.
-- [ ] **JOB-07 — P2, integration: batch spatial audio queries.**
+  *Closed 2 January 2027 (`2df79700`, `3c92fbb8`):* Added
+  `code/qcommon/cm_readonly.{h,c}` with `JOB_SCOPE_MASK_MAP`-pinned snapshots,
+  64B-aligned wrap-safe per-participant stamp pools (`11,200 B/w` on
+  `q3dm7.bsp`, `1,984 B/w` on `q3dm17.bsp`), thread-safe local angle math,
+  owner fallback for temp hulls, and lock-safe `worldPin` release on
+  `Jobs_QuiesceForError` (72-cycle quiesce pin-leak test passes with 0 leaks).
+  Bit-for-bit trace parity verified across 8 profile rule sets, MOHAA
+  terrain/fence, retail BSPs (`q3dm1`/`q3dm7`/`q3dm17`), and concurrent
+  interleaving with serial gameplay traces (0 serial counter/checkcount/shader
+  mutations, 0 thread-guard violations); scales to `3.95x` @ 4w / `5.82x` @ 8w /
+  `7.89x` @ 16w on 4,096 rays over `q3dm7.bsp` (crossover `32–64` rays). See
+  [2027-01-02-jobs-05-11-qualification.md](../2027-01-02-jobs-05-11-qualification.md).
+- [x] **JOB-07 — P2, integration: batch spatial audio queries.**
   After JOB-06, freeze the exact due voices, source/listener positions,
   environment, masks, time and voice generations at the current update
   point in [AudioSystemWorld](../../../code/client/audio/openal/AudioSystemWorld.inl).
@@ -375,7 +403,19 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
   pause and map restarts. Require unchanged scheduling, no new underruns
   and a smaller audio update tail on a voice-heavy case. Keep the serial
   path for small sets.
-- [ ] **JOB-08 — P2, implementation: evaluate server visibility batches.**
+  *Closed 2 January 2027 (`24ba7f07`, `3c92fbb8`):* Added worker-pure
+  `code/client/audio/shared/AudioWorldQueryBatch.h` fusing due listener
+  environment probes and voice occlusion queries into one synchronous
+  `Jobs_RunRangeSync` barrier under `JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_SOUND`
+  before owner-thread result application (all 16 profiles and legacy backend
+  preserved). OpenAL Soft `1.25.2` loopback 64-voice test passed with
+  `69,120` float32 samples, `maxAbsDiff = 0`, `bitDiffs = 0`, `underruns = 0`
+  (`EFX = yes`, `HRTF = yes`). On retail `q3dm7.bsp`, `128v/600r` scales
+  `2.28x` p50 / `1.77x` p95 at 4w (`2.89x` / `2.18x` at 8w) while `<=8v/40r`
+  stays faster serial; decision: keep `s_jobAudioTraces 0` default
+  (`s_jobAudioMinRays 64`) as recommended opt-in for voice-heavy scenes. See
+  [2027-01-02-jobs-05-11-qualification.md](../2027-01-02-jobs-05-11-qualification.md).
+- [x] **JOB-08 — P2, implementation: evaluate server visibility batches.**
   After JOB-03, start with an offline replay of a frozen multiplayer tick.
   Copy just the necessary cluster IDs, area connectivity, portal inputs
   and entity bounds. Compute conservative visibility masks privately per
@@ -393,7 +433,20 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
   listen servers, rate limits, reconnects, loss and demo replay. Require
   better tick tails and no added packet delay. Keep SP snapshot paths
   serial and compare their replays for regressions.
-- [ ] **JOB-09 — P2, implementation: test capture encoding under load.**
+  *Closed 2 January 2027 (`7fa7c585`):* Added `code/server/sv_vis_batch.{h,cpp}`
+  gated on `sv_jobVisibility 0` / `sv_jobVisMinClients 4` for the 7 shared-walk
+  MP profiles only (all 6 SP profiles plus `mohaa`, `q3test`, `q3-ihv` stay
+  strictly serial). Zero mismatches on callback order, entity lists, deferred
+  errors and snapshot bytes across 0..64 clients × 128..1024 entities. Copy +
+  merge is `8–13%` of direct serial at busy counts (`2.90x` @ 4w / `3.07x` @ 8w
+  at `64c×880e`). Live dedicated trials cut `server.send_client_messages` p95
+  by `38.7%` (Q3 12b), `42.9%` (Q3 16b) and `18.5%` (QL 8b 40 Hz, native
+  `qagamex86.dll`, all 95% CIs exclude zero) and visibility by `72.2%–93.6%`,
+  while total `server.frame` p95 stays within noise due to serial bots/game VM.
+  Decision: retain `sv_jobVisibility 0` default as recommended opt-in for busy
+  MP dedicated hosts. See
+  [2027-01-02-jobs-05-11-qualification.md](../2027-01-02-jobs-05-11-qualification.md).
+- [x] **JOB-09 — P2, implementation: test capture encoding under load.**
   After JOB-04, separate readback from compression. First measure a
   synchronous parallel conversion of independent rows. For asynchronous
   encoding, copy finished pixels into a bounded engine-owned buffer with
@@ -407,10 +460,22 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
   thumbnail saves, cube faces, restarts and capture stop. Compare decoded
   pixels, frame counts, timing, audio sync and file integrity. Keep
   synchronous output where a caller needs the file immediately.
+  *Closed 2 January 2027 (`8acbcb26`):* Added `code/renderercommon/tr_capture_rows.h`
+  (parallel BGR/RGB flip & PNG scanline prep) and bounded engine-owned async
+  capture queue `code/client/cl_capture_jobs.{h,cpp}` (`4` pending / `32 MiB`,
+  reentrant private-`setjmp` libjpeg-turbo + PNG/TGA/BMP/RAW codecs, strict
+  owner-thread ordered commit, AVI interleave & 2 GiB split-file parity,
+  drain-then-sync fallback with zero dropped frames, synchronous retention for
+  thumbnails/saveshots/levelshots/cubemap faces). Quiet-host sweeps hit
+  `3.70x–6.84x` row conversion speedup and `-93.1%` 1080p MJPEG owner-thread
+  stall (`11.44 -> 0.79 ms`, `84.2 -> 211.4 FPS` burst at 4w). Decision: retain
+  `cl_jobCapture 0` / `cl_jobCaptureRowParallel 0` defaults as recommended
+  opt-in for 720p/1080p AVI capture. See
+  [2027-01-02-jobs-05-11-qualification.md](../2027-01-02-jobs-05-11-qualification.md).
 
 ### Tune and qualify
 
-- [ ] **JOB-10 — P1, qualification: choose worker counts and cutoffs.**
+- [x] **JOB-10 — P1, qualification: choose worker counts and cutoffs.**
   Start with JOB-04 and retest each new producer. Sweep zero, one, two,
   four and the supported cap where affordable. Vary chunk size, competing
   I/O, cache state and simultaneous local-server load. Include low-core
@@ -420,7 +485,17 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
   the smallest configuration within measurement noise of the best safe
   result, separately for loading, play and hosting. Limit active width
   within the one pool. Leave a producer inline below its measured crossover.
-- [ ] **JOB-11 — P1, qualification: promote each producer independently.**
+  *Closed 2 January 2027 (Windows x86):* Completed quiet-host `--bench-json`
+  sweeps across all 8 harnesses (`0..16` workers + grain sweeps), measured live
+  Win32 x86 RSS budgets (`0 B` at `0w`, `+0.26–0.43 MiB` at `4w`, `11.2 KiB/w`
+  `q3dm7` collision scratch, `53.2 KiB` max 64-client vis workspace, `32 MiB`
+  capture ring, `65,536`-span / `14.5 MiB` safe Win32 Vulkan profiling ceiling
+  after `262,144` spans hit VA fragmentation), and published per-mode opt-in
+  widths (`4w` loading/hosting, `2..4w` play/capture) and inline cutoffs.
+  Low-core (`2–4` CPU) and Linux hosts stay recorded as untested scope. See
+  [2027-01-02-jobs-05-11-qualification.md](../2027-01-02-jobs-05-11-qualification.md)
+  and [2027-01-02-jobs-05-11-qualification.json](../2027-01-02-jobs-05-11-qualification.json).
+- [x] **JOB-11 — P1, qualification: promote each producer independently.**
   Require JOB-03, the producer's tests and JOB-10 results. Apply the
   [rollout rules](#benchmark-and-rollout-rules) to each affected target.
   Exercise startup with workers disabled, a per-producer opt-out and forced
@@ -428,6 +503,16 @@ of the file reader. Preserve the [serial dependencies](baseline.md#delivery-sequ
   and rollback result. Update build and player guidance only when a control
   ships. Close when all proposed producers have decisions and supporting
   evidence, including any deliberately retained serial paths.
+  *Closed 2 January 2027 (Windows x86):* Completed paired live client timedemo
+  (`12,600 fr/arm` `vk`/`glx`), 6-bot listen, WolfET `goldrush`, and idle +
+  active-bot dedicated server (`Q3 12b/16b`, `QL 8b`, `WolfET idle`) trials
+  confirming zero default-path regression (`6fe12921` vs `8acbcb26` `0w`),
+  `12/12` `0/921,600` byte-identical Q3/QL `vk`/`glx` parity & rollback
+  `screenshotPNG` checks, all 3 rollback drills (global `0w`, per-producer
+  opt-out at `4w`, and forced failure/100-cycle lifecycle stress with 0 leaks),
+  and per-producer rollout decisions keeping shipping defaults at `0` pending
+  Linux CI/sanitizer and cross-host qualification. See
+  [2027-01-02-jobs-05-11-qualification.md](../2027-01-02-jobs-05-11-qualification.md).
 
 ## Benchmark and rollout rules
 

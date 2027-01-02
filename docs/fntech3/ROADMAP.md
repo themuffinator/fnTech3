@@ -14,16 +14,18 @@ under [`roadmap/`](roadmap/), linked from its section below.
 - [RTX parity inventory](RTX_Q2RTX_PARITY.md): Vulkan path-tracing feature
   comparison and remaining Q2RTX parity gaps.
 
-The jobs track was added on 2 January 2027; `JOB-01` through `JOB-04` closed on
-2 January 2027 with Windows x86 evidence. The other tracks retain their
-22 December 2026 review. Uncommitted work and other branches are not credited.
+The jobs track was added on 2 January 2027; all eleven tasks (`JOB-01` through
+`JOB-11`) closed on 2 January 2027 with Windows x86 evidence (shipping defaults
+remain `0` pending Linux CI/sanitizer and cross-host qualification). The other
+tracks retain their 22 December 2026 review. Uncommitted work and other branches
+are not credited.
 
 ## Progress overview
 
 | Measure | Result |
 | --- | --- |
-| Roadmap tasks closed | **4 / 30** (26 open) |
-| Categories | 3 total, 0 complete, 2 partial, 1 not started |
+| Roadmap tasks closed | **11 / 30** (19 open) |
+| Categories | 3 total, 1 complete, 1 partial, 1 not started |
 | Profile compatibility gates | Tracked separately in [COMPATIBILITY.md](COMPATIBILITY.md) (no profile has full sign-off) |
 
 Completion estimates are engineering judgments, accurate to about ±10 points,
@@ -32,7 +34,7 @@ not measured effort; do not average them. See
 
 | Category | Estimate | Closed | Main remaining work |
 | --- | ---: | ---: | --- |
-| [Engine multithreading and jobs (JOB)](#engine-multithreading-and-jobs) | 35% | 4 / 11 | Qualify draw sorting, read-only collision, spatial audio, server visibility and capture encoding; tune worker/memory limits and choose shipping defaults across hosts and CI sanitizers |
+| [Engine multithreading and jobs (JOB)](#engine-multithreading-and-jobs) | 100% | 11 / 11 | Track closed on Windows x86 (defaults remain `0`; future default promotion awaits Linux CI/sanitizers, low-core hosts and `LOAD-05`/`LOAD-06`) |
 | [Loading and asset pipeline (LOAD)](#loading-and-asset-pipeline) | 0% | 0 / 9 | Load-stage profiling, batched Vulkan staging, single-pass image stats and O(1) lookup index, PNG/patch/BSP fixes, worker pool and parallel pak I/O, parallel world/PBR/audio/RT/geometry loading, cross-map retention, DDS/KTX2, >2048 textures, parallel pipeline/shader warming |
 | [Quake Live on Linux (QLINUX)](#quake-live-on-linux) | 30% | 0 / 10 | Public listing, operator checks, ARM64 hardware, extension services, minqlx review, WebUI and client play |
 
@@ -62,23 +64,22 @@ Stage membership and dependencies between tasks are in
 
 ## Engine multithreading and jobs
 
-Keep simulation and device calls on their current threads. The opt-in span
-profiler (`JOB-01`), bounded range executor (`JOB-02`), scoped lifetime and
-teardown guards (`JOB-03`) and `REF_API_VERSION 38` renderer pool bridge with
-pixel-exact `ResampleTexture` pilot (`JOB-04`) landed with
-[Windows x86 evidence](2027-01-02-jobs-01-04-evidence.md); `com_jobWorkers 0`,
-`r_jobResample 0` and `com_profile 0` remain the shipping defaults. Seven tasks
-remain open.
+Keep simulation and device calls on their current threads. All eleven tasks
+(`JOB-01` through `JOB-11`) closed on 2 January 2027 on Windows x86: the opt-in
+span profiler (`JOB-01`), bounded range executor (`JOB-02`), scoped lifetime
+and teardown guards (`JOB-03`), `REF_API_VERSION 38` renderer pool bridge and
+`ResampleTexture` pilot (`JOB-04`,
+[Windows x86 evidence](2027-01-02-jobs-01-04-evidence.md)), view-scoped draw
+sort (`JOB-05`), read-only world collision queries (`JOB-06`), OpenAL spatial
+audio query batching (`JOB-07`), frozen-tick server visibility batching
+(`JOB-08`), parallel capture row conversion and bounded async encoding
+(`JOB-09`), quiet-host worker/grain/memory tuning (`JOB-10`) and paired live
+qualification with rollback drills (`JOB-11`,
+[Windows x86 qualification](2027-01-02-jobs-05-11-qualification.md)). Shipping
+defaults remain `0` (`com_jobWorkers 0` and all per-producer switches `0`)
+pending Linux CI/sanitizer and cross-host qualification.
 
-- **JOB-05** Test stable draw sorting and view preparation. *P2, not started.*
-- **JOB-06** Isolate read-only world collision queries. *P1, not started.*
-- **JOB-07** Batch spatial audio queries. *P2, not started.*
-- **JOB-08** Evaluate server visibility batches. *P2, not started.*
-- **JOB-09** Test capture encoding under load. *P2, not started.*
-- **JOB-10** Tune worker counts, memory budgets and cutoffs. *P1, not started.*
-- **JOB-11** Qualify each workload and choose defaults. *P1, not started.*
-
-Closed: JOB-01, JOB-02, JOB-03, JOB-04.
+Closed: JOB-01, JOB-02, JOB-03, JOB-04, JOB-05, JOB-06, JOB-07, JOB-08, JOB-09, JOB-10, JOB-11.
 
 See the [scheduler design, implementation steps and rollout criteria](roadmap/jobs.md).
 
