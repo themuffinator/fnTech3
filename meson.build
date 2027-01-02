@@ -281,6 +281,7 @@ qcommon_src = [
 	'code/qcommon/history.c',
   'code/qcommon/huffman_static.c',
   'code/qcommon/huffman.c',
+  'code/qcommon/jobs.cpp',
   'code/qcommon/keys.c',
   'code/qcommon/md4.c',
   'code/qcommon/md5.c',
@@ -2282,6 +2283,29 @@ native_seh_tests = executable('fntech3_native_seh_tests',
   c_args: common_c_args,
 )
 test('fntech3_native_seh', native_seh_tests)
+
+jobs_test_deps = [thread_dep]
+if libm.found()
+  jobs_test_deps += libm
+endif
+
+jobs_c_tests = executable('fntech3_jobs_c_tests',
+  ['tests/jobs_c_tests.c', 'code/qcommon/jobs.cpp'],
+  include_directories: include_directories('code/qcommon'),
+  dependencies: jobs_test_deps,
+  c_args: common_c_args,
+  cpp_args: common_cpp_args,
+)
+test('fntech3_jobs_c', jobs_c_tests, timeout: 60)
+
+jobs_tests = executable('fntech3_jobs_tests',
+  ['tests/jobs_tests.cpp', 'tests/jobs_alloc_counter.cpp', 'tests/jobs_c_caller.c', 'code/qcommon/jobs.cpp'],
+  include_directories: include_directories('code/qcommon'),
+  dependencies: jobs_test_deps,
+  c_args: common_c_args,
+  cpp_args: common_cpp_args,
+)
+test('fntech3_jobs', jobs_tests, timeout: 60)
 
 netchan_safety_tests = executable('fnql_netchan_safety_tests',
   'tests/netchan_safety_tests.cpp',

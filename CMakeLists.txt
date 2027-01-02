@@ -567,6 +567,30 @@ ADD_EXECUTABLE(fnql_huffman_decoder_tests
 target_include_directories(fnql_huffman_decoder_tests PRIVATE code/qcommon)
 add_test(NAME fnql_huffman_decoder COMMAND fnql_huffman_decoder_tests)
 
+ADD_EXECUTABLE(fntech3_jobs_c_tests
+	tests/jobs_c_tests.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_jobs_c_tests PRIVATE cxx_std_17)
+target_include_directories(fntech3_jobs_c_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_jobs_c_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_jobs_c_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_jobs_c COMMAND fntech3_jobs_c_tests)
+
+ADD_EXECUTABLE(fntech3_jobs_tests
+	tests/jobs_tests.cpp
+	tests/jobs_alloc_counter.cpp
+	tests/jobs_c_caller.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_jobs_tests PRIVATE cxx_std_17)
+target_include_directories(fntech3_jobs_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_jobs_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_jobs_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_jobs COMMAND fntech3_jobs_tests)
+
 ADD_EXECUTABLE(fntech3_q_shared_text_tests
 	tests/q_shared_text_tests.cpp
 	code/qcommon/q_shared.c)

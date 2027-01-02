@@ -1280,6 +1280,7 @@ Q3OBJ = \
   $(B)/client/com_alice_ui.o \
   $(B)/client/native_seh.o \
   $(B)/client/history.o \
+  $(B)/client/jobs.o \
   $(B)/client/keys.o \
   $(B)/client/md4.o \
   $(B)/client/md5.o \
@@ -1573,6 +1574,7 @@ Q3DOBJ = \
   $(B)/ded/com_alice_ui.o \
   $(B)/ded/native_seh.o \
   $(B)/ded/history.o \
+  $(B)/ded/jobs.o \
   $(B)/ded/keys.o \
   $(B)/ded/md4.o \
   $(B)/ded/md5.o \
