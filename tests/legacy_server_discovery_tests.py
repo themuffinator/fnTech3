@@ -469,6 +469,10 @@ static void Com_DPrintf(const char *, ...) {}
 static qboolean ritual;
 static qboolean Com_GameIsRitual(void) { return ritual; }
 static void FS_Restart(int) { ++restarts; }
+enum { JOB_SCOPE_MASK_FS = 2u };
+static void Jobs_ScopeOpen(unsigned int) {}
+static void Jobs_ScopeClose(unsigned int) {}
+static void Jobs_ScopeDrain(unsigned int) {}
 static void Z_Free(void *p) { std::free(p); }
 static char *FS_CopyString(const char *s) { char *c = (char *)std::malloc(std::strlen(s) + 1); std::strcpy(c, s); return c; }
 ''' + function(files, 'static qboolean FS_PakIsPure( const pack_t *pack )') + '\n' + \

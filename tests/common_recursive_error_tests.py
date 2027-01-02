@@ -34,6 +34,9 @@ static jmp_buf abortframe;
 static int scenario, cancelled, codeWrites, nativeUnlinks, cbufInitializations;
 static int forcedStarts, forcedEnds, serverStops, redirects, pureResets, shutdowns, sysErrors;
 static char systemMessage[1024];
+#define JOB_SCOPE_MASK_ALL 0u
+void Jobs_AssertOwnerThread(const char *iface) { (void)iface; }
+void Jobs_QuiesceForError(unsigned int scopeMask) { (void)scopeMask; }
 void Com_Error(errorParm_t,const char *,...);
 void Sys_CancelRelaunch(void) { ++cancelled; }
 void Cvar_SetIntegerValue(const char *name,int code) { assert(!strcmp(name,"com_errorCode") && code==ERR_DROP);++codeWrites; }

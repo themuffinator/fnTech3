@@ -1310,12 +1310,13 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 #endif
 #endif
 
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_MAP );
+
 	// Retail frame baselines are written only in Com_Frame: a level load
 	// contributes to the next frame, up to that profile's cap.
 	if ( !( Com_ProfileFrameRules( Com_GameProfile()->id ) & FRAME_RETAIL ) ) {
 		Com_FrameInit();
 	}
-	Jobs_ScopeOpen( JOB_SCOPE_MASK_MAP );
 }
 
 

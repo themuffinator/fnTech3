@@ -3739,11 +3739,17 @@ Filename are relative to the quake search path
 a null buffer will just return the file length without loading
 ============
 */
-static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
+int FS_ReadFile( const char *qpath, void **buffer ) {
 	fileHandle_t	h;
 	byte*			buf;
 	qboolean		isConfig;
 	long			len;
+	int				result;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profReadFile;
+	Com_ProfileBeginFast( &profReadFile, COM_PROF_CAT_FILESYSTEM, "fs.read_file",
+		qpath ? COM_SkipPath( (char *)qpath ) : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
 
 #ifdef JOBS_ASSERT_OWNER_THREAD
 	JOBS_ASSERT_OWNER_THREAD( "FS_ReadFile" );
@@ -3759,6 +3765,7 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 
 	buf = NULL;	// quiet compiler warning
 	isConfig = qfalse;
+	result = -1;
 
 	// if this is a .cfg file and we are playing back a journal, read
 	// it from the journal file
@@ -3770,22 +3777,27 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 			r = FS_Read( &len, sizeof( len ), com_journalDataFile );
 			if ( r != sizeof( len ) ) {
 				if (buffer != NULL) *buffer = NULL;
-				return -1;
+				result = -1;
+				goto fs_readfile_done;
 			}
 			// if the file didn't exist when the journal was created
 			if (!len) {
 				if (buffer == NULL) {
-					return 1;			// hack for old journal files
+					result = 1;			// hack for old journal files
+					goto fs_readfile_done;
 				}
 				*buffer = NULL;
-				return -1;
+				result = -1;
+				goto fs_readfile_done;
 			}
 			if ( len < 0 || len >= INT_MAX ) {
 				if ( buffer ) *buffer = NULL;
-				return -1;
+				result = -1;
+				goto fs_readfile_done;
 			}
 			if (buffer == NULL) {
-				return len;
+				result = (int)len;
+				goto fs_readfile_done;
 			}
 
 			buf = Hunk_AllocateTempMemory(len+1);
@@ -3802,7 +3814,8 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 			// guarantee that it will have a trailing 0 for string operations
 			buf[len] = '\0';
 
-			return len;
+			result = (int)len;
+			goto fs_readfile_done;
 		} else if ( com_journal->integer == 1 ) {
 			isConfig = qtrue;
 		}
@@ -3812,7 +3825,8 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 	// normal game data while staying limited to the fixed allowlist above.
 	len = FS_ReadFileFromRootArchive( qpath, buffer );
 	if ( len >= 0 ) {
-		return len;
+		result = (int)len;
+		goto fs_readfile_done;
 	}
 
 	// look for it in the filesystem or pack files
@@ -3833,7 +3847,8 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 			FS_Write( &len, sizeof( len ), com_journalDataFile );
 			FS_Flush( com_journalDataFile );
 		}
-		return -1;
+		result = -1;
+		goto fs_readfile_done;
 	}
 
 	if ( !buffer ) {
@@ -3843,7 +3858,8 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 			FS_Flush( com_journalDataFile );
 		}
 		FS_FCloseFile( h );
-		return len;
+		result = (int)len;
+		goto fs_readfile_done;
 	}
 
 	buf = FS_AllocFileBuffer( len + 1, qpath );
@@ -3864,7 +3880,8 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 				FS_Write( &len, sizeof( len ), com_journalDataFile );
 				FS_Flush( com_journalDataFile );
 			}
-			return -1;
+			result = -1;
+			goto fs_readfile_done;
 		}
 	}
 
@@ -3882,23 +3899,15 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 		FS_Write( buf, len, com_journalDataFile );
 		FS_Flush( com_journalDataFile );
 	}
-	return len;
-}
+	result = (int)len;
 
-int FS_ReadFile( const char *qpath, void **buffer ) {
+fs_readfile_done:
 #ifdef FNTECH3_PROFILE_H
-	comProfileToken_t profReadFile;
-	int result;
-	Com_ProfileBeginFast( &profReadFile, COM_PROF_CAT_FILESYSTEM, "fs.read_file",
-		qpath ? COM_SkipPath( (char *)qpath ) : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
-	result = FS_ReadFileImpl( qpath, buffer );
 	Com_ProfileEndFast( &profReadFile, result >= 0 ? 1u : 0u,
 		(uint64_t)( result > 0 && buffer != NULL ? result : 0 ), 0, 0,
 		result >= 0 ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_SKIPPED );
-	return result;
-#else
-	return FS_ReadFileImpl( qpath, buffer );
 #endif
+	return result;
 }
 
 

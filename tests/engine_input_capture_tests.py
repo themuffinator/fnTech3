@@ -412,6 +412,9 @@ static void CL_WriteGamestate(qboolean) {}
 static void S_AliceMusicFreeAll() {}
 static void S_AliceFadeSound(float) {}
 static void S_MOHAAFadeSound(float) {}
+enum { JOB_SCOPE_MASK_MAP = 1u, JOB_SCOPE_MASK_CONNECTION = 16u };
+static void Jobs_ScopeClose(unsigned int) {}
+static void Jobs_ScopeDrain(unsigned int) {}
 struct ScopedFileHandle {};
 static int OpenPureFileRead(const char *, ScopedFileHandle &) { return -1; }
 static void CL_StopRecord_f() { clc.demorecording = qfalse; }

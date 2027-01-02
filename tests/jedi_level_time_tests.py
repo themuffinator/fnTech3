@@ -46,6 +46,9 @@ cvar_t *sv_levelTimeReset=&resetCvar;
 int Com_GameConfigstringLimit( void ){return 4;}
 void Z_Free( void * ){}
 int Com_GameIsRitual( void ){return current.id==COM_GAME_ALICE||current.id==COM_GAME_FAKK2;}
+enum { JOB_SCOPE_MASK_MAP = 1u };
+static void Jobs_ScopeClose( unsigned int ) {}
+static void Jobs_ScopeDrain( unsigned int ) {}
 '''
 
 CHECKS = r'''

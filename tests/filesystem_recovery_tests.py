@@ -51,6 +51,10 @@ void Cvar_Set(const char*n,const char*v){
  else assert(!strcmp(n,"fs_restrict")&&!strcmp(v,"0"));
 }
 [[noreturn]] void Com_Error(int severity,const char*){throw severity;}
+#define JOB_SCOPE_MASK_FS 0u
+void Jobs_ScopeOpen(unsigned int) {}
+void Jobs_ScopeClose(unsigned int) {}
+void Jobs_ScopeDrain(unsigned int) {}
 void SV_FactoryRefreshMountedContent(){++refreshes;}
 '''+function+r'''
 int main(int argc,char**argv){
