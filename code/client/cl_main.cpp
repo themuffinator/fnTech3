@@ -54,6 +54,7 @@ extern "C" {
 #include "../compat/rtcw_limbo_chat.hpp"
 #include "../qcommon/alice_tiki.h"
 #include "../qcommon/alice_runtime.h"
+#include "../qcommon/jobs.h"
 #include "../compat/alice_render_abi.h"
 #include "cl_mohaa.h"
 #include "../mohaa/mohaa_tiki.h"
@@ -811,6 +812,76 @@ refexport_t	re;
 #ifdef USE_RENDERER_DLOPEN
 static void	*rendererLib;
 #endif
+static jobPin_t cl_rendererJobPin = JOB_PIN_INVALID_INIT;
+
+typedef struct clRefRangeAdapter_s {
+	refJobRangeFn_t fn;
+	void           *context;
+} clRefRangeAdapter_t;
+
+static jobStatus_t CL_RefJobsRangeTrampoline( jobRangeContext_t *ctx ) {
+	const clRefRangeAdapter_t *adapter = static_cast<const clRefRangeAdapter_t *>( ctx->userContext );
+	if ( !adapter || !adapter->fn ) {
+		ctx->failedIndex = ctx->begin;
+		return JOB_STATUS_INVALID_ARGUMENT;
+	}
+	const int rc = adapter->fn( ctx->begin, ctx->end, adapter->context );
+	if ( rc != 0 ) {
+		ctx->errorCode = rc;
+		ctx->failedIndex = ctx->begin;
+		return JOB_STATUS_FAILED;
+	}
+	return JOB_STATUS_OK;
+}
+
+static uint32_t CL_RefJobsWorkerCount( void ) {
+	return Jobs_WorkerCount();
+}
+
+static int CL_RefJobsRunRangeSync( uint32_t count, uint32_t grain, refJobPriority_t priority,
+	refJobRangeFn_t fn, void *context )
+{
+	if ( count == 0u ) {
+		return 0;
+	}
+	if ( !fn ) {
+		return -1;
+	}
+	JOBS_ASSERT_OWNER_THREAD( "ri.Jobs_RunRangeSync" );
+
+	clRefRangeAdapter_t adapter;
+	adapter.fn = fn;
+	adapter.context = context;
+
+	jobRangeDesc_t desc;
+	Jobs_DefaultRangeDesc( &desc );
+	desc.scopeMask = JOB_SCOPE_MASK_RENDERER;
+	switch ( priority ) {
+	case REF_JOB_PRIORITY_FOREGROUND:
+		desc.priority = JOB_PRIORITY_FOREGROUND;
+		break;
+	case REF_JOB_PRIORITY_BACKGROUND:
+		desc.priority = JOB_PRIORITY_BACKGROUND;
+		break;
+	case REF_JOB_PRIORITY_LOAD:
+	default:
+		desc.priority = JOB_PRIORITY_LOAD;
+		break;
+	}
+	desc.count = count;
+	desc.grain = grain;
+	desc.fn = CL_RefJobsRangeTrampoline;
+	desc.userContext = &adapter;
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		desc.pins[0] = cl_rendererJobPin;
+		desc.pinCount = 1u;
+	}
+
+	jobGroupResult_t result{};
+	jobRejectReason_t reject = JOB_REJECT_NONE;
+	const jobStatus_t status = Jobs_RunRangeSync( &desc, &result, &reject );
+	return ( status == JOB_STATUS_OK && result.scopesValid ) ? 0 : -1;
+}
 
 static std::array<ping_t, MAX_PINGREQUESTS> cl_pinglist;
 
@@ -861,7 +932,6 @@ static void CL_Ping_f( void );
 static void CL_InitRef( void );
 static void CL_ShutdownRef( refShutdownCode_t code );
 static void CL_InitGLimp_Cvars( void );
-static jobPin_t cl_rendererJobPin = JOB_PIN_INVALID_INIT;
 
 static void CL_NextDemo( void );
 
@@ -6042,6 +6112,7 @@ static void CL_ShutdownRef( refShutdownCode_t code ) {
 	CL_ClearAvatarImageHandles();
 
 	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinMarkClosing( cl_rendererJobPin );
 		Jobs_PinRelease( cl_rendererJobPin );
 		cl_rendererJobPin = JOB_PIN_INVALID_INIT;
 	}
@@ -6577,19 +6648,33 @@ static void CL_InitRef( void ) {
 	rimp.FS_ReadTempStreamAt = FS_ReadTempStreamAt;
 	rimp.FS_CloseTempStream = FS_CloseTempStream;
 	rimp.Profile = Com_ProfileGetImportTable();
+	rimp.Jobs_WorkerCount = CL_RefJobsWorkerCount;
+	rimp.Jobs_RunRangeSync = CL_RefJobsRunRangeSync;
 	ret = GetRefAPI( REF_API_VERSION, &rimp );
 
 	Com_Printf( "-------------------------------\n");
 
 	if ( !ret ) {
-		Com_Error (ERR_FATAL, "Couldn't initialize refresh" );
+#ifdef USE_RENDERER_DLOPEN
+		if ( rendererLib ) {
+			Sys_UnloadLibrary( rendererLib );
+			rendererLib = nullptr;
+		}
+		Com_Error( ERR_FATAL, "Couldn't initialize refresh (%s; engine REF_API_VERSION %i)",
+			dllName.data(), REF_API_VERSION );
+#else
+		Com_Error( ERR_FATAL, "Couldn't initialize refresh (engine REF_API_VERSION %i)",
+			REF_API_VERSION );
+#endif
 	}
 
 	re = *ret;
 	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinMarkClosing( cl_rendererJobPin );
 		Jobs_PinRelease( cl_rendererJobPin );
 		cl_rendererJobPin = JOB_PIN_INVALID_INIT;
 	}
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_RENDERER );
 	cl_rendererJobPin = Jobs_PinCreate( JOB_SCOPE_MASK_RENDERER, nullptr, nullptr );
 
 	// unpause so the cgame definitely gets a snapshot and renders a frame

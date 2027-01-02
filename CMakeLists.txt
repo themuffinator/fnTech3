@@ -561,6 +561,21 @@ target_include_directories(fnql_bmp_loader_tests PRIVATE
 	code/renderercommon)
 add_test(NAME fnql_bmp_loader COMMAND fnql_bmp_loader_tests)
 
+ADD_EXECUTABLE(fntech3_resample_texture_tests
+	tests/resample_texture_tests.c
+	code/renderercommon/tr_image_resample.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_resample_texture_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_resample_texture_tests PRIVATE FNTECH3_HAVE_JOBS)
+target_include_directories(fntech3_resample_texture_tests PRIVATE
+	code/qcommon
+	code/renderercommon)
+target_link_libraries(fntech3_resample_texture_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_resample_texture_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_resample_texture COMMAND fntech3_resample_texture_tests)
+
 ADD_EXECUTABLE(fnql_huffman_decoder_tests
 	tests/huffman_decoder_tests.c
 	code/qcommon/huffman.c)
@@ -854,6 +869,8 @@ IF(Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/map_overbright_cap_source_tests.py")
 	add_test(NAME fnql_renderer_contract_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/renderer_contract_source_tests.py")
+	add_test(NAME fntech3_renderer_api_version
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/renderer_api_version_tests.py")
 	add_test(NAME fnql_surface_geometry_limits_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/surface_geometry_limits_source_tests.py")
 	add_test(NAME fnql_renderer_cvar_compat_source
@@ -965,6 +982,23 @@ IF(USE_RENDERER_DLOPEN)
 				TARGET_LINK_LIBRARIES(${FNQL_RENDERER_TARGET} PRIVATE m)
 			ENDIF()
 		ENDFOREACH()
+	ENDIF()
+
+	SET(FNTECH3_RENDERER_MODULE_TARGETS)
+	IF(USE_GLX AND TARGET ${RENDERER_PREFIX}_glx${RENDEXT})
+		LIST(APPEND FNTECH3_RENDERER_MODULE_TARGETS $<TARGET_FILE:${RENDERER_PREFIX}_glx${RENDEXT}>)
+	ENDIF()
+	IF(USE_VK AND TARGET ${RENDERER_PREFIX}_vk${RENDEXT})
+		LIST(APPEND FNTECH3_RENDERER_MODULE_TARGETS $<TARGET_FILE:${RENDERER_PREFIX}_vk${RENDEXT}>)
+	ENDIF()
+	IF(FNTECH3_RENDERER_MODULE_TARGETS)
+		ADD_EXECUTABLE(fntech3_renderer_module_abi_tests tests/renderer_module_abi_tests.cpp)
+		target_compile_features(fntech3_renderer_module_abi_tests PRIVATE cxx_std_17)
+		target_include_directories(fntech3_renderer_module_abi_tests PRIVATE code/qcommon code/renderercommon)
+		IF(UNIX)
+			target_link_libraries(fntech3_renderer_module_abi_tests PRIVATE ${CMAKE_DL_LIBS})
+		ENDIF()
+		add_test(NAME fntech3_renderer_module_abi COMMAND fntech3_renderer_module_abi_tests ${FNTECH3_RENDERER_MODULE_TARGETS})
 	ENDIF()
 ELSE()
 	IF(RENDERER_DEFAULT STREQUAL "glx")

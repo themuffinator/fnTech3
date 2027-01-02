@@ -426,6 +426,7 @@ renderer_common_src = [
   'code/renderercommon/tr_image_jpg.c',
   'code/renderercommon/tr_image_pcx.c',
   'code/renderercommon/tr_image_png.c',
+  'code/renderercommon/tr_image_resample.c',
   'code/renderercommon/tr_image_tga.c',
   'code/renderercommon/tr_image_wal.c',
   'code/renderercommon/tr_noise.c',
@@ -2194,6 +2195,39 @@ bmp_loader_tests = executable('fnql_bmp_loader_tests',
   c_args: common_c_args,
 )
 test('fnql_bmp_loader', bmp_loader_tests)
+
+resample_texture_tests = executable('fntech3_resample_texture_tests',
+  [
+    'tests/resample_texture_tests.c',
+    'code/renderercommon/tr_image_resample.c',
+    'code/qcommon/jobs.cpp',
+  ],
+  include_directories: include_directories('code/qcommon', 'code/renderercommon'),
+  dependencies: libm.found() ? [thread_dep, libm] : [thread_dep],
+  c_args: common_c_args + ['-DFNTECH3_HAVE_JOBS'],
+  cpp_args: common_cpp_args,
+)
+test('fntech3_resample_texture', resample_texture_tests, timeout: 120)
+test('fntech3_renderer_api_version', python,
+  args: files('tests/renderer_api_version_tests.py'),
+  timeout: 120,
+)
+if build_client and renderer_dlopen and renderer_targets.length() > 0
+  renderer_module_abi_tests = executable('fntech3_renderer_module_abi_tests',
+    'tests/renderer_module_abi_tests.cpp',
+    include_directories: include_dirs,
+    cpp_args: common_cpp_args,
+    dependencies: not win32 ? [cpp.find_library('dl', required: false)] : [],
+  )
+  renderer_module_args = []
+  foreach rt : renderer_targets
+    renderer_module_args += rt.full_path()
+  endforeach
+  test('fntech3_renderer_module_abi', renderer_module_abi_tests,
+    args: renderer_module_args,
+    depends: renderer_targets,
+  )
+endif
 
 tga_pcx_loader_tests = executable('fnql_tga_pcx_loader_tests',
   [

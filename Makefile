@@ -1090,6 +1090,7 @@ Q3RENDXOBJ = \
   $(B)/rendx/tr_font_stash.o \
   $(B)/rendx/tr_image.o \
   $(B)/rendx/tr_image_png.o \
+  $(B)/rendx/tr_image_resample.o \
   $(B)/rendx/tr_image_jpg.o \
   $(B)/rendx/tr_image_bmp.o \
   $(B)/rendx/tr_image_tga.o \
@@ -1146,6 +1147,7 @@ Q3RENDVOBJ = \
   $(B)/rendv/tr_font_stash.o \
   $(B)/rendv/tr_image.o \
   $(B)/rendv/tr_image_png.o \
+  $(B)/rendv/tr_image_resample.o \
   $(B)/rendv/tr_image_jpg.o \
   $(B)/rendv/tr_image_bmp.o \
   $(B)/rendv/tr_image_tga.o \

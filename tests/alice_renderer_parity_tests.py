@@ -194,6 +194,9 @@ class AliceRendererParityTests(unittest.TestCase):
             'qboolean (*FS_ReadTempStreamAt)( void *stream, int offset, void *dst, int length );',
             'void\t(*FS_CloseTempStream)( void *stream );',
             'const struct comProfileImport_s *Profile;',
+            'uint32_t (*Jobs_WorkerCount)( void );',
+            'int\t\t(*Jobs_RunRangeSync)( uint32_t count, uint32_t grain, refJobPriority_t priority,',
+            'refJobRangeFn_t fn, void *context );',
         ])
         client = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='latin-1')
         self.assertIn('rimp.AliceLoadingStage = Com_AliceLoadingStage;', client)

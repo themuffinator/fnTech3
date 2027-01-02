@@ -31,7 +31,7 @@ class ProfileTracerSourceTests(unittest.TestCase):
         public = read("code/renderercommon/tr_public.h")
         cl_main = read("code/client/cl_main.cpp")
 
-        self.assertIn("#define\tREF_API_VERSION\t\t37", public)
+        self.assertIn("#define\tREF_API_VERSION\t\t38", public)
         self.assertIn("const struct comProfileImport_s *Profile;", public)
         self.assertIn("rimp.Profile = Com_ProfileGetImportTable();", cl_main)
 

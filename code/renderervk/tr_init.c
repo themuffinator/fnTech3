@@ -276,6 +276,10 @@ cvar_t	*r_flares;
 cvar_t	*r_nobind;
 cvar_t	*r_singleShader;
 cvar_t	*r_roundImagesDown;
+cvar_t	*r_jobResample;
+cvar_t	*r_jobResampleMinPixels;
+cvar_t	*r_jobResampleGrain;
+cvar_t	*r_resampleLog;
 cvar_t	*r_colorMipLevels;
 cvar_t	*r_picmip;
 cvar_t *r_picmip2;
@@ -3067,6 +3071,7 @@ static void R_Register( void )
 
 	// make sure all the commands added here are also removed in R_Shutdown
 	ri.Cmd_AddCommand( "imagelist", R_ImageList_f );
+	ri.Cmd_AddCommand( "r_resampleStats", R_ResampleStats_f );
 	ri.Cmd_AddCommand( "shaderlist", R_ShaderList_f );
 	ri.Cmd_AddCommand( "skinlist", R_SkinList_f );
 	ri.Cmd_AddCommand( "modellist", R_Modellist_f );
@@ -3153,6 +3158,18 @@ static void R_Register( void )
 	ri.Cvar_SetDescription( r_neatsky, "Disables texture mipping for skies." );
 	r_roundImagesDown = ri.Cvar_Get ("r_roundImagesDown", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );
 	ri.Cvar_SetDescription( r_roundImagesDown, "When images are scaled, round images down instead of up." );
+	r_jobResample = ri.Cvar_Get( "r_jobResample", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobResample, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobResample, "Parallelize ResampleTexture rows through the shared engine job pool when workers are enabled." );
+	r_jobResampleMinPixels = ri.Cvar_Get( "r_jobResampleMinPixels", "65536", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobResampleMinPixels, "0", "1073741824", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobResampleMinPixels, "Minimum output pixel count before ResampleTexture dispatches parallel row chunks." );
+	r_jobResampleGrain = ri.Cvar_Get( "r_jobResampleGrain", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobResampleGrain, "0", "32768", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobResampleGrain, "Rows per chunk for parallel ResampleTexture dispatch (0 = automatic)." );
+	r_resampleLog = ri.Cvar_Get( "r_resampleLog", "0", 0 );
+	ri.Cvar_CheckRange( r_resampleLog, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_resampleLog, "Diagnostic ResampleTexture logging (0 = off, 1 = registration summary, 2 = per-texture + summary)." );
 	r_colorMipLevels = ri.Cvar_Get ("r_colorMipLevels", "0", CVAR_LATCH );
 	ri.Cvar_SetDescription( r_colorMipLevels, "Debugging tool to artificially color different mipmap levels so that they are more apparent." );
 	// Alice ships detail stages off and switches them while drawing, from its
@@ -4346,6 +4363,7 @@ static void RE_Shutdown( refShutdownCode_t code ) {
 	ri.Cmd_RemoveCommand( "screenshotPNG" );
 	ri.Cmd_RemoveCommand( "screenshot" );
 	ri.Cmd_RemoveCommand( "imagelist" );
+	ri.Cmd_RemoveCommand( "r_resampleStats" );
 	ri.Cmd_RemoveCommand( "shaderlist" );
 	ri.Cmd_RemoveCommand( "skinlist" );
 	ri.Cmd_RemoveCommand( "gfxinfo" );
@@ -4427,6 +4445,7 @@ Touch all images to make sure they are resident
 =============
 */
 static void RE_EndRegistration( void ) {
+	R_ResampleStatsLogRegistration();
 #ifdef USE_VULKAN
 	vk_wait_idle();
 	// command buffer is not in recording state at this stage
