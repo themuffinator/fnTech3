@@ -1146,10 +1146,17 @@ private:
 	void CleanupFinishedVoices();
 	bool RefreshAudioZonesForCurrentMap();
 	EnvironmentState EvaluateCurrentListenerEnvironment() const;
+	bool PrepareEnvironmentRefresh( int now, bool &outNeedsProbeRays );
+	void FinishEnvironmentRefresh( int now, const EnvironmentState &measured );
 	void RefreshEnvironment();
 	void StartEnvironmentTransition( const EnvironmentState &target, int now );
 	void AdvanceEnvironmentTransition( int now );
 	void UpdateVoiceEnvironment( SoundVoice &voice, const float *voiceOrigin );
+	bool ResolveDueVoiceQueryOrigin( const SoundVoice &voice, int now, float outOrigin[3] ) const;
+	void ExecuteBatchedWorldQueries( int now, bool &envNeedsProbeRays );
+	void BumpOneShotGeneration( const SoundVoice *voice );
+	void BumpLoopGeneration( size_t index );
+	bool VoiceHandledByActiveBatch( const SoundVoice &voice ) const;
 	SoundVoice *FindFreeOneShot();
 	SoundVoice *FindEvictionCandidate();
 	ALuint AllocateVoiceSourceForLoop();
@@ -1187,6 +1194,16 @@ private:
 	int lastListenerUpdateTime_ = 0;
 	bool loopFrameClearPending_ = false;
 	bool lastSoftMuted_ = false;
+	std::vector<uint32_t> activeLoopIndices_;
+	std::vector<awb::VoiceQueryInput> batchVoiceInputs_;
+	std::vector<awb::VoiceQueryOutput> batchVoiceOutputs_;
+	std::array<uint32_t, kMaxVoices> oneShotGenerations_{};
+	std::array<uint64_t, kMaxVoices> oneShotBatchIds_{};
+	std::array<uint32_t, MAX_GENTITIES + fntech3::audio::stvef::AmbientLoopFrame::Capacity> loopGenerations_{};
+	std::array<uint64_t, MAX_GENTITIES + fntech3::audio::stvef::AmbientLoopFrame::Capacity> loopBatchIds_{};
+	uint64_t updateBatchSerial_ = 0;
+	uint64_t activeBatchUpdateId_ = 0;
+	awb::BatchStats batchStats_{};
 	float listenerAxis_[3][3] = {
 		{ 1.0f, 0.0f, 0.0f },
 		{ 0.0f, 1.0f, 0.0f },
@@ -1292,17 +1309,27 @@ void Q3SoundWorld::Reset( OpenALDevice *device ) {
 	lastListenerUpdateTime_ = 0;
 	loopFrameClearPending_ = false;
 	interfaceNext_ = false;
+	activeLoopIndices_.clear();
+	batchVoiceInputs_.clear();
+	batchVoiceOutputs_.clear();
+	updateBatchSerial_ = 0;
+	activeBatchUpdateId_ = 0;
+	batchStats_ = {};
 	for ( int i = 0; i < 3; ++i ) {
 		for ( int j = 0; j < 3; ++j ) {
 			listenerAxis_[i][j] = ( i == j ) ? 1.0f : 0.0f;
 		}
 	}
-	for ( SoundVoice &voice : oneShots_ ) {
-		voice.Release( *device_ );
+	for ( size_t i = 0; i < oneShots_.size(); ++i ) {
+		oneShots_[i].Release( *device_ );
+		++oneShotGenerations_[i];
+		oneShotBatchIds_[i] = 0;
 	}
-	for ( SoundVoice &voice : loopVoices_ ) {
-		voice.Release( *device_ );
-		voice.kind = VoiceKind::Loop;
+	for ( size_t i = 0; i < loopVoices_.size(); ++i ) {
+		loopVoices_[i].Release( *device_ );
+		loopVoices_[i].kind = VoiceKind::Loop;
+		++loopGenerations_[i];
+		loopBatchIds_[i] = 0;
 	}
 	for ( Vec3f &origin : entityOrigins_ ) {
 		origin = Vec3f();
@@ -1323,12 +1350,20 @@ void Q3SoundWorld::StopAllSounds() {
 	rtcwOneShots_.Reset();
 	loopFrameClearPending_ = false;
 	interfaceNext_ = false;
-	for ( SoundVoice &voice : oneShots_ ) {
-		voice.Release( *device_ );
+	activeLoopIndices_.clear();
+	batchVoiceInputs_.clear();
+	batchVoiceOutputs_.clear();
+	activeBatchUpdateId_ = 0;
+	for ( size_t i = 0; i < oneShots_.size(); ++i ) {
+		oneShots_[i].Release( *device_ );
+		++oneShotGenerations_[i];
+		oneShotBatchIds_[i] = 0;
 	}
-	for ( SoundVoice &voice : loopVoices_ ) {
-		voice.Release( *device_ );
-		voice.kind = VoiceKind::Loop;
+	for ( size_t i = 0; i < loopVoices_.size(); ++i ) {
+		loopVoices_[i].Release( *device_ );
+		loopVoices_[i].kind = VoiceKind::Loop;
+		++loopGenerations_[i];
+		loopBatchIds_[i] = 0;
 	}
 }
 
@@ -1352,13 +1387,15 @@ void Q3SoundWorld::ClearLoopingSounds( qboolean killall ) {
 	rtcwLoops_.Clear();
 	stvefAmbientLoops_.Clear();
 	jkaAmbientLoops_.Clear();
-	for ( SoundVoice &voice : loopVoices_ ) {
+	for ( size_t i = 0; i < loopVoices_.size(); ++i ) {
+		SoundVoice &voice = loopVoices_[i];
 		if ( !voice.active ) {
 			continue;
 		}
 		if ( killall ) {
 			voice.Release( *device_ );
 			voice.kind = VoiceKind::Loop;
+			BumpLoopGeneration( i );
 			continue;
 		}
 		voice.refreshedThisFrame = qfalse;
@@ -1371,6 +1408,7 @@ void Q3SoundWorld::StopLoopingSound( int entityNum ) {
 	}
 	loopVoices_[entityNum].Release( *device_ );
 	loopVoices_[entityNum].kind = VoiceKind::Loop;
+	BumpLoopGeneration( static_cast<size_t>( entityNum ) );
 }
 
 ALuint Q3SoundWorld::AllocateVoiceSourceForLoop() {
@@ -1401,6 +1439,7 @@ void Q3SoundWorld::AddLoopingSound( int entityNum, const float *origin, const fl
 		voice.lastOcclusionSmoothTime = 0;
 		voice.occlusionInitialized = false;
 		voice.nextEnvironmentUpdateTime = 0;
+		BumpLoopGeneration( static_cast<size_t>( entityNum ) );
 	}
 
 	voice.fixedOrigin = qtrue;
@@ -1457,6 +1496,7 @@ void Q3SoundWorld::StopMOHAASound( int entityNum, int mohaaChannel ) {
 	for ( SoundVoice &voice : oneShots_ ) {
 		if ( voice.active && voice.entnum == entityNum && voice.mohaaChannel == mohaaChannel ) {
 			voice.Release( *device_ );
+			BumpOneShotGeneration( &voice );
 		}
 	}
 }
@@ -1466,6 +1506,7 @@ void Q3SoundWorld::StopEntityChannelSound( int entityNum, int entchannel ) {
 	for ( SoundVoice &voice : oneShots_ ) {
 		if ( voice.active && voice.entnum == entityNum && voice.entchannel == entchannel ) {
 			voice.Release( *device_ );
+			BumpOneShotGeneration( &voice );
 		}
 	}
 }
@@ -1738,6 +1779,7 @@ void Q3SoundWorld::StartSound( int entityNum, int entchannel, sfxHandle_t handle
 	}
 
 	PlayOneShot(voice, entityNum, entchannel, handle, sample, origin, volume, startTime);
+	BumpOneShotGeneration( voice );
 }
 
 // ET carries a volume with every one-shot, where the other Wolfenstein profile
@@ -1762,6 +1804,7 @@ void Q3SoundWorld::StartWolfETSound( int entity, int channel, sfxHandle_t handle
 	voice.rtcwOneShot = true;
 	PlayOneShot(&voice, entity, channel, handle, sample, origin,
 		static_cast<float>( volume ) / 127.0f, rtcwOneShots_[slot].allocated);
+	BumpOneShotGeneration( &voice );
 }
 
 void Q3SoundWorld::StartRTCWSound( int entity, int channel, sfxHandle_t handle,
@@ -1789,6 +1832,7 @@ void Q3SoundWorld::StartRTCWSound( int entity, int channel, sfxHandle_t handle,
 	}
 	voice.rtcwOneShot = true;
 	PlayOneShot(&voice, entity, channel, handle, sample, origin, 1.0f, rtcwOneShots_[slot].allocated);
+	BumpOneShotGeneration( &voice );
 }
 
 void Q3SoundWorld::PlayOneShot( SoundVoice *voice, int entityNum, int entchannel, sfxHandle_t handle,
@@ -1958,12 +2002,12 @@ EnvironmentState Q3SoundWorld::EvaluateCurrentListenerEnvironment() const {
 	return EvaluateListenerEnvironment( listenerOrigin_.Data() );
 }
 
-void Q3SoundWorld::RefreshEnvironment() {
+bool Q3SoundWorld::PrepareEnvironmentRefresh( int now, bool &outNeedsProbeRays ) {
+	outNeedsProbeRays = false;
 	if ( device_ == nullptr ) {
-		return;
+		return false;
 	}
 
-	const int now = Sys_Milliseconds();
 	if ( RefreshAudioZonesForCurrentMap() ) {
 		nextEnvironmentProbeTime_ = 0;
 	}
@@ -1971,10 +2015,48 @@ void Q3SoundWorld::RefreshEnvironment() {
 	const float moved = DistanceBetweenPoints( listenerOrigin_.Data(), lastEnvironmentProbeOrigin_.Data() );
 	if ( now < nextEnvironmentProbeTime_ && moved < 48.0f ) {
 		device_->UpdateReverb( environment_ );
-		return;
+		return false;
 	}
 
-	const EnvironmentState measured = EvaluateCurrentListenerEnvironment();
+	int aliceRoom = 0;
+	float aliceLevel = 0.0f;
+	if ( Com_GameIsRitual() && S_AliceNamedRoom( &aliceRoom, &aliceLevel ) ) {
+		FinishEnvironmentRefresh( now, EvaluateCurrentListenerEnvironment() );
+		return false;
+	}
+	int mohaaRoom = 0;
+	float mohaaLevel = 0.0f;
+	if ( Com_GameIsMOHAA() && S_MOHAANamedRoom( &mohaaRoom, &mohaaLevel ) ) {
+		FinishEnvironmentRefresh( now, EvaluateCurrentListenerEnvironment() );
+		return false;
+	}
+	if ( audioZones_.Loaded() ) {
+		EnvironmentState zoneEnvironment;
+		if ( audioZones_.EvaluateEnvironment( listenerOrigin_.Data(), zoneEnvironment ) ) {
+			FinishEnvironmentRefresh( now, zoneEnvironment );
+			return false;
+		}
+	}
+	if ( !CollisionWorldReady() ) {
+		EnvironmentState state;
+		SetEnvironmentPreset( state, 0 );
+		FinishEnvironmentRefresh( now, state );
+		return false;
+	}
+
+	if ( s_jobAudioTraces == nullptr || s_jobAudioTraces->integer == 0 || Jobs_WorkerCount() == 0u ) {
+		FinishEnvironmentRefresh( now, EvaluateListenerEnvironment( listenerOrigin_.Data() ) );
+		return false;
+	}
+
+	outNeedsProbeRays = true;
+	return true;
+}
+
+void Q3SoundWorld::FinishEnvironmentRefresh( int now, const EnvironmentState &measured ) {
+	if ( device_ == nullptr ) {
+		return;
+	}
 	if ( EnvironmentStateDiffers( measured, targetEnvironment_ ) ) {
 		StartEnvironmentTransition( measured, now );
 	}
@@ -1982,6 +2064,24 @@ void Q3SoundWorld::RefreshEnvironment() {
 	lastEnvironmentProbeOrigin_ = listenerOrigin_;
 	nextEnvironmentProbeTime_ = now + kEnvironmentProbeIntervalMs;
 	device_->UpdateReverb( environment_ );
+}
+
+void Q3SoundWorld::RefreshEnvironment() {
+	if ( device_ == nullptr ) {
+		return;
+	}
+
+	const int now = Sys_Milliseconds();
+	bool needsProbeRays = false;
+	if ( !PrepareEnvironmentRefresh( now, needsProbeRays ) || !needsProbeRays ) {
+		return;
+	}
+
+	batchVoiceInputs_.clear();
+	ExecuteBatchedWorldQueries( now, needsProbeRays );
+	if ( needsProbeRays ) {
+		FinishEnvironmentRefresh( now, EvaluateListenerEnvironment( listenerOrigin_.Data() ) );
+	}
 }
 
 void Q3SoundWorld::StartEnvironmentTransition( const EnvironmentState &target, int now ) {
@@ -2013,8 +2113,52 @@ void Q3SoundWorld::AdvanceEnvironmentTransition( int now ) {
 	environment_ = BlendEnvironmentStates( transitionStartEnvironment_, targetEnvironment_, SmoothStep( linearBlend ) );
 }
 
+void Q3SoundWorld::BumpOneShotGeneration( const SoundVoice *voice ) {
+	if ( voice == nullptr ) {
+		return;
+	}
+	const std::uintptr_t addr = reinterpret_cast<std::uintptr_t>( voice );
+	const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>( oneShots_.data() );
+	const std::uintptr_t end = reinterpret_cast<std::uintptr_t>( oneShots_.data() + oneShots_.size() );
+	if ( addr >= begin && addr < end ) {
+		const size_t index = static_cast<size_t>( voice - oneShots_.data() );
+		++oneShotGenerations_[index];
+		oneShotBatchIds_[index] = 0;
+	}
+}
+
+void Q3SoundWorld::BumpLoopGeneration( size_t index ) {
+	if ( index < loopGenerations_.size() ) {
+		++loopGenerations_[index];
+		loopBatchIds_[index] = 0;
+	}
+}
+
+bool Q3SoundWorld::VoiceHandledByActiveBatch( const SoundVoice &voice ) const {
+	if ( activeBatchUpdateId_ == 0 ) {
+		return false;
+	}
+	const std::uintptr_t addr = reinterpret_cast<std::uintptr_t>( &voice );
+	const std::uintptr_t oneShotBegin = reinterpret_cast<std::uintptr_t>( oneShots_.data() );
+	const std::uintptr_t oneShotEnd = reinterpret_cast<std::uintptr_t>( oneShots_.data() + oneShots_.size() );
+	if ( addr >= oneShotBegin && addr < oneShotEnd ) {
+		const size_t index = static_cast<size_t>( &voice - oneShots_.data() );
+		return oneShotBatchIds_[index] == activeBatchUpdateId_;
+	}
+	const std::uintptr_t loopBegin = reinterpret_cast<std::uintptr_t>( loopVoices_.data() );
+	const std::uintptr_t loopEnd = reinterpret_cast<std::uintptr_t>( loopVoices_.data() + loopVoices_.size() );
+	if ( addr >= loopBegin && addr < loopEnd ) {
+		const size_t index = static_cast<size_t>( &voice - loopVoices_.data() );
+		return loopBatchIds_[index] == activeBatchUpdateId_;
+	}
+	return false;
+}
+
 void Q3SoundWorld::UpdateVoiceEnvironment( SoundVoice &voice, const float *voiceOrigin ) {
 	if ( !voice.active || voiceOrigin == nullptr ) {
+		return;
+	}
+	if ( VoiceHandledByActiveBatch( voice ) ) {
 		return;
 	}
 
@@ -2824,6 +2968,7 @@ void Q3SoundWorld::CleanupFinishedVoices() {
 		if ( device_->AL().alGetError() != AL_NO_ERROR || ( state != AL_PLAYING && state != AL_PAUSED ) ) {
 			if ( voice.rtcwOneShot ) rtcwOneShots_.Release(static_cast<int>(&voice - oneShots_.data()));
 			voice.Release( *device_ );
+			BumpOneShotGeneration( &voice );
 		}
 	}
 }
@@ -2929,6 +3074,7 @@ bool Q3SoundWorld::AlicePrepare( int voice, sfxHandle_t handle, SoundSample *sam
 	v->doppler = false;
 	v->looping = false;
 	v->alicePlacement = {};
+	BumpOneShotGeneration( v );
 	ResetVoiceOcclusion( *v, 0.0f, Sys_Milliseconds() );
 	return true;
 }
@@ -2974,6 +3120,7 @@ void Q3SoundWorld::AliceStop( int voice ) {
 	}
 	v->Release( *device_ );
 	v->kind = VoiceKind::OneShot;
+	BumpOneShotGeneration( v );
 }
 
 void Q3SoundWorld::AlicePause( int voice ) {
@@ -3111,6 +3258,230 @@ void Q3SoundWorld::ApplyAliceVoice( SoundVoice &voice, qboolean softMuted ) {
 		toneSettings.directTone, toneSettings.sendTone, voice.routeCache );
 }
 
+bool Q3SoundWorld::ResolveDueVoiceQueryOrigin( const SoundVoice &voice, int now, float outOrigin[3] ) const {
+	if ( !voice.active || voice.source == 0 || voice.sample == nullptr ||
+		now < voice.nextEnvironmentUpdateTime || !OcclusionEnabled() || !CollisionWorldReady() ) {
+		return false;
+	}
+
+	if ( voice.alice ) {
+		namespace sfx = fntech3::audio::alice::sfx;
+		const sfx::Placement &placement = voice.alicePlacement;
+		const bool interfaceSound = placement.role == sfx::Role::Interface;
+		const bool listenerSound = placement.role == sfx::Role::Listener;
+		const bool stereoSample = voice.sample->Channels() > 1;
+		const bool positional = !interfaceSound && !listenerSound && !stereoSample;
+		const bool pvsCulled = positional && s_pvs != nullptr && s_pvs->integer &&
+			!S_OriginInPVS( listenerOrigin_.Data(), placement.source.data() );
+		if ( !positional || pvsCulled ) {
+			return false;
+		}
+		VectorCopy( placement.source.data(), outOrigin );
+		return true;
+	}
+
+	if ( !voice.fixedOrigin && ( voice.entnum < 0 || voice.entnum >= MAX_GENTITIES ) ) {
+		return false;
+	}
+	const float *voiceOrigin = voice.fixedOrigin ? voice.origin.Data() : entityOrigins_[voice.entnum].Data();
+
+	if ( Com_GameIsSTVEFSP() ) {
+		namespace stvef = fntech3::audio::stvef;
+		const float distance = DistanceBetweenPoints( voiceOrigin, listenerOrigin_.Data() );
+		const stvef::Span span = STVEFVoiceSpan( voice );
+		const bool listenerSound = voice.interfaceSound || STVEFHeardAtListener( voice, distance, listenerNumber_ );
+		const bool pvsCulled = !listenerSound && s_pvs != nullptr && s_pvs->integer &&
+			!S_OriginInPVS( listenerOrigin_.Data(), voiceOrigin );
+		if ( listenerSound || pvsCulled || !( distance < span.silent ) ) {
+			return false;
+		}
+		VectorCopy( voiceOrigin, outOrigin );
+		return true;
+	}
+
+	const bool listenerAttached = !voice.rtcwLoop && ( voice.entnum == listenerNumber_ );
+	const bool wolfenstein = voice.rtcwLoop || voice.rtcwOneShot;
+	const bool retailPanned = voice.stvefAmbient;
+	const bool localOnly = !retailPanned && ( voice.interfaceSound ||
+		( IsLocalOnlyChannel( voice.entchannel ) && ( !wolfenstein || listenerAttached ) ) );
+	if ( localOnly || retailPanned || listenerAttached ) {
+		return false;
+	}
+
+	const bool twoChannelSample = ( voice.sample->Channels() == 2 );
+	const bool encodedSoundField = voice.sample->EncodedSoundField();
+	const bool stereoSpatializeRequested = ( s_alSpatializeStereo != nullptr && s_alSpatializeStereo->integer );
+	const bool spatializedStereoWorldSource = ( twoChannelSample && !encodedSoundField && stereoSpatializeRequested &&
+		device_ != nullptr && device_->Capabilities().sourceSpatialize && !listenerAttached && !localOnly );
+	const bool monoWorldSource = ( voice.sample->Channels() == 1 && !listenerAttached && !localOnly );
+	const bool positionalSource = !retailPanned && ( monoWorldSource || spatializedStereoWorldSource );
+	const bool pvsCulled = positionalSource && s_pvs != nullptr && s_pvs->integer &&
+		!S_OriginInPVS( listenerOrigin_.Data(), voiceOrigin );
+	if ( pvsCulled ) {
+		return false;
+	}
+
+	const bool mohaa = voice.mohaaMaxDist > 0.0f;
+	if ( wolfenstein || mohaa ) {
+		const fntech3::audio::rtcw::LawDistances wolfensteinSpan = wolfenstein ?
+			fntech3::audio::rtcw::Distances( voice.rtcwLoop ? voice.rtcwLoopData.range : fntech3::audio::rtcw::OneShotRange ) :
+			fntech3::audio::rtcw::LawDistances{};
+		const float lawSilent = wolfenstein ? wolfensteinSpan.silent : voice.mohaaMaxDist;
+		const float distance = DistanceBetweenPoints( voiceOrigin, listenerOrigin_.Data() );
+		if ( !( distance < lawSilent ) ) {
+			return false;
+		}
+	}
+
+	VectorCopy( voiceOrigin, outOrigin );
+	return true;
+}
+
+void Q3SoundWorld::ExecuteBatchedWorldQueries( int now, bool &envNeedsProbeRays ) {
+	const awb::BatchConfig cfg = BuildAudioTraceBatchConfig();
+	if ( !cfg.enabled || Jobs_WorkerCount() == 0u || !CollisionWorldReady() ) {
+		return;
+	}
+	if ( !envNeedsProbeRays && batchVoiceInputs_.empty() ) {
+		return;
+	}
+
+	uint32_t totalEstimatedRays = envNeedsProbeRays ? awb::kEnvironmentProbeTotal : 0u;
+	for ( const awb::VoiceQueryInput &item : batchVoiceInputs_ ) {
+		totalEstimatedRays += item.estimatedRays;
+	}
+	if ( totalEstimatedRays < cfg.minParallelRays ) {
+		return;
+	}
+
+	cmWorldReadOnly_t roWorld{};
+	jobPin_t worldPin = JOB_PIN_INVALID_INIT;
+	if ( CM_WorldTraceAcquire( &roWorld, &worldPin ) != CM_RO_OK ) {
+		return;
+	}
+
+	cmTraceScratchPool_t *scratchPool = nullptr;
+	if ( CM_WorldTraceEnsureScratchPool( &roWorld, &scratchPool, nullptr ) != CM_RO_OK || scratchPool == nullptr ) {
+		CM_WorldTraceRelease( &roWorld );
+		return;
+	}
+
+	if ( envNeedsProbeRays ) {
+		int listenerContents = 0;
+		const cmReadOnlyStatus_t pcStatus = CM_WorldPointContentsReadOnly( &roWorld, listenerOrigin_.Data(), 0, &listenerContents );
+		if ( pcStatus == CM_RO_OK && ContentsHoldLiquid( listenerContents ) ) {
+			EnvironmentState underwaterState;
+			SetEnvironmentPreset( underwaterState, 6 );
+			underwaterState.underwater = qtrue;
+			FinishEnvironmentRefresh( now, underwaterState );
+			envNeedsProbeRays = false;
+			totalEstimatedRays -= awb::kEnvironmentProbeTotal;
+			if ( batchVoiceInputs_.empty() || totalEstimatedRays < cfg.minParallelRays ) {
+				CM_WorldTraceRelease( &roWorld );
+				return;
+			}
+		} else if ( pcStatus != CM_RO_OK ) {
+			CM_WorldTraceRelease( &roWorld );
+			return;
+		}
+	}
+
+	ReadOnlyWorldQueryAdapter adapter;
+	adapter.world = &roWorld;
+	adapter.scratchPool = scratchPool;
+
+	awb::BatchRequest req;
+	req.world = &roWorld;
+	req.worldPin = worldPin;
+	req.ops.traceRay = &AudioReadOnlyTraceRay;
+	req.ops.pointContents = &AudioReadOnlyPointContents;
+	req.ops.opsUser = &adapter;
+	VectorCopy( listenerOrigin_.Data(), req.listenerOrigin );
+	req.occlusionMask = OcclusionMask();
+	req.liquidMask = LiquidMask();
+	req.skySurfaceFlag = SURF_SKY;
+	req.occlusionStrength = ( s_alOcclusionStrength != nullptr ) ? s_alOcclusionStrength->value : 1.0f;
+	req.includeEnvironmentProbes = envNeedsProbeRays;
+	req.voices = batchVoiceInputs_.empty() ? nullptr : batchVoiceInputs_.data();
+	req.voiceCount = static_cast<uint32_t>( batchVoiceInputs_.size() );
+	req.totalEstimatedRays = totalEstimatedRays;
+
+	std::array<awb::EnvProbeResult, awb::kEnvironmentProbeTotal> envProbeResults{};
+	batchVoiceOutputs_.resize( batchVoiceInputs_.size() );
+
+	awb::BatchOutput out;
+	out.envProbes = envNeedsProbeRays ? envProbeResults.data() : nullptr;
+	out.voices = batchVoiceOutputs_.empty() ? nullptr : batchVoiceOutputs_.data();
+
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profBatch{};
+	Com_ProfileBeginFast( &profBatch, COM_PROF_CAT_AUDIO, "audio.trace.batch", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
+	awb::BatchRunSummary summary;
+	const bool batchOk = awb::ExecuteBatch( cfg, req, out, &summary, &batchStats_ );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profBatch, summary.totalRaysTraced, 0u, 0, 0,
+		batchOk ? COM_PROF_OUTCOME_OK : ( summary.cancelled ? COM_PROF_OUTCOME_CANCELLED : COM_PROF_OUTCOME_SKIPPED ) );
+#endif
+
+	CM_WorldTraceRelease( &roWorld );
+	if ( !batchOk ) {
+		return;
+	}
+
+	if ( envNeedsProbeRays ) {
+		FinishEnvironmentRefresh( now, EnvironmentStateFromProbeResults( listenerOrigin_.Data(), envProbeResults.data() ) );
+		envNeedsProbeRays = false;
+	}
+
+	if ( batchVoiceInputs_.empty() ) {
+		return;
+	}
+
+	++updateBatchSerial_;
+	if ( updateBatchSerial_ == 0 ) {
+		++updateBatchSerial_;
+	}
+	activeBatchUpdateId_ = updateBatchSerial_;
+
+	for ( size_t i = 0; i < batchVoiceInputs_.size(); ++i ) {
+		const awb::VoiceQueryInput &item = batchVoiceInputs_[i];
+		const bool isLoop = ( item.isLoop != 0 );
+		SoundVoice &voice = isLoop
+			? loopVoices_[item.voiceIndex]
+			: oneShots_[item.voiceIndex];
+		const uint32_t currentGeneration = isLoop
+			? loopGenerations_[item.voiceIndex]
+			: oneShotGenerations_[item.voiceIndex];
+		if ( !voice.active || currentGeneration != item.voiceGeneration ) {
+			continue;
+		}
+
+		const awb::VoiceQueryOutput &result = batchVoiceOutputs_[i];
+		float rawOcclusion = result.rawOcclusion;
+		bool sourceInLiquid = ( result.sourceInLiquid != 0 );
+		if ( result.needsOwnerFallback != 0 ) {
+			rawOcclusion = ComputeOcclusionFactor( listenerOrigin_.Data(), item.sourceOrigin );
+			sourceInLiquid = PointInLiquid( item.sourceOrigin );
+		}
+
+		float measured = ClampFloat( rawOcclusion * environment_.occlusionMultiplier, 0.0f, 1.0f );
+		voice.liquidBoundary = ( sourceInLiquid != ( environment_.underwater == qtrue ) );
+		if ( voice.liquidBoundary ) {
+			measured = ( std::max )( measured, kLiquidBoundaryOcclusionFloor );
+		}
+
+		SetVoiceOcclusionTarget( voice, measured, now );
+		voice.nextEnvironmentUpdateTime = now + kVoiceEnvironmentIntervalMs;
+		if ( isLoop ) {
+			loopBatchIds_[item.voiceIndex] = activeBatchUpdateId_;
+		} else {
+			oneShotBatchIds_[item.voiceIndex] = activeBatchUpdateId_;
+		}
+	}
+}
+
 void Q3SoundWorld::Update( qboolean softMuted ) {
 #ifdef FNTECH3_PROFILE_H
 	comProfileToken_t profWorld{};
@@ -3120,29 +3491,27 @@ void Q3SoundWorld::Update( qboolean softMuted ) {
 #endif
 	CleanupFinishedVoices();
 	if ( Com_GameIsJKAMP() ) MeasureJKAMouths();
-	RefreshEnvironment();
+	const int updateNow = Sys_Milliseconds();
+	bool envNeedsProbeRays = false;
+	if ( device_ != nullptr ) {
+		PrepareEnvironmentRefresh( updateNow, envNeedsProbeRays );
+	}
 	std::int64_t loopMicroseconds = 0;
 	if ( Com_GameIsRTCW() ) {
 		const bool deviceClock = device_->RefreshTimingDiagnostics();
 		loopMicroseconds = deviceClock ? device_->Capabilities().deviceClockValue / 1000 : Sys_Microseconds();
 	}
 
-	for ( SoundVoice &voice : oneShots_ ) {
-		if ( voice.active ) {
-			ApplyVoice( voice, softMuted );
-#ifdef FNTECH3_PROFILE_H
-			profVoices++;
-#endif
-		}
-	}
-
-	for ( SoundVoice &voice : loopVoices_ ) {
+	activeLoopIndices_.clear();
+	for ( size_t loopIndex = 0; loopIndex < loopVoices_.size(); ++loopIndex ) {
+		SoundVoice &voice = loopVoices_[loopIndex];
 		if ( !voice.active ) {
 			continue;
 		}
 		if ( ( voice.killWhenUnrefreshed || loopFrameClearPending_ ) && !voice.refreshedThisFrame ) {
 			voice.Release( *device_ );
 			voice.kind = VoiceKind::Loop;
+			BumpLoopGeneration( loopIndex );
 			continue;
 		}
 
@@ -3200,12 +3569,62 @@ void Q3SoundWorld::Update( qboolean softMuted ) {
 						voice.sample->Rate(), voice.sample->Frames() ) );
 			}
 		}
+		activeLoopIndices_.push_back( static_cast<uint32_t>( loopIndex ) );
+	}
+
+	activeBatchUpdateId_ = 0;
+	if ( s_jobAudioTraces != nullptr && s_jobAudioTraces->integer != 0 && Jobs_WorkerCount() > 0u ) {
+		batchVoiceInputs_.clear();
+		for ( size_t i = 0; i < oneShots_.size(); ++i ) {
+			const SoundVoice &voice = oneShots_[i];
+			float queryOrigin[3];
+			if ( ResolveDueVoiceQueryOrigin( voice, updateNow, queryOrigin ) ) {
+				awb::VoiceQueryInput item;
+				item.voiceIndex = static_cast<uint32_t>( i );
+				item.voiceGeneration = oneShotGenerations_[i];
+				item.isLoop = 0u;
+				VectorCopy( queryOrigin, item.sourceOrigin );
+				item.estimatedRays = awb::EstimateVoiceRays( listenerOrigin_.Data(), queryOrigin );
+				batchVoiceInputs_.push_back( item );
+			}
+		}
+		for ( uint32_t loopIndex : activeLoopIndices_ ) {
+			const SoundVoice &voice = loopVoices_[loopIndex];
+			float queryOrigin[3];
+			if ( ResolveDueVoiceQueryOrigin( voice, updateNow, queryOrigin ) ) {
+				awb::VoiceQueryInput item;
+				item.voiceIndex = loopIndex;
+				item.voiceGeneration = loopGenerations_[loopIndex];
+				item.isLoop = 1u;
+				VectorCopy( queryOrigin, item.sourceOrigin );
+				item.estimatedRays = awb::EstimateVoiceRays( listenerOrigin_.Data(), queryOrigin );
+				batchVoiceInputs_.push_back( item );
+			}
+		}
+		ExecuteBatchedWorldQueries( updateNow, envNeedsProbeRays );
+	}
+	if ( envNeedsProbeRays ) {
+		FinishEnvironmentRefresh( updateNow, EvaluateListenerEnvironment( listenerOrigin_.Data() ) );
+	}
+
+	for ( SoundVoice &voice : oneShots_ ) {
+		if ( voice.active ) {
+			ApplyVoice( voice, softMuted );
+#ifdef FNTECH3_PROFILE_H
+			profVoices++;
+#endif
+		}
+	}
+
+	for ( uint32_t loopIndex : activeLoopIndices_ ) {
+		SoundVoice &voice = loopVoices_[loopIndex];
 		ApplyVoice( voice, softMuted );
 #ifdef FNTECH3_PROFILE_H
 		profVoices++;
 #endif
 		voice.refreshedThisFrame = voice.killWhenUnrefreshed ? qfalse : qtrue;
 	}
+	activeBatchUpdateId_ = 0;
 	loopFrameClearPending_ = false;
 #ifdef FNTECH3_PROFILE_H
 	Com_ProfileEndFast( &profWorld, profVoices, 0u, 0, 0, COM_PROF_OUTCOME_OK );

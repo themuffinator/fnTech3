@@ -498,12 +498,54 @@ IF(FNQL_AUDIO_LOOPBACK_TESTS)
 	add_test(NAME fnql_audio_loopback COMMAND fnql_audio_loopback_tests)
 	set_tests_properties(fnql_audio_loopback PROPERTIES SKIP_RETURN_CODE 77)
 
+	ADD_EXECUTABLE(fntech3_audio_world_batch_tests
+		tests/audio/audio_world_batch_tests.cpp
+		code/qcommon/jobs.cpp)
+	target_compile_features(fntech3_audio_world_batch_tests PRIVATE cxx_std_17)
+	target_compile_definitions(fntech3_audio_world_batch_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+	target_include_directories(fntech3_audio_world_batch_tests PRIVATE
+		code/client/audio/shared
+		code/qcommon)
+	if(FNQL_OPENAL_INCLUDE_DIRS)
+		target_include_directories(fntech3_audio_world_batch_tests PRIVATE ${FNQL_OPENAL_INCLUDE_DIRS})
+	endif()
+	TARGET_LINK_LIBRARIES(fntech3_audio_world_batch_tests PRIVATE Threads::Threads)
+	IF(UNIX)
+		TARGET_LINK_LIBRARIES(fntech3_audio_world_batch_tests PRIVATE m ${CMAKE_DL_LIBS})
+	ENDIF()
+	add_test(NAME fntech3_audio_world_batch COMMAND fntech3_audio_world_batch_tests)
+
+	ADD_EXECUTABLE(fntech3_audio_world_cm_tests
+		tests/audio/audio_world_cm_tests.cpp
+		code/qcommon/cm_readonly.c
+		code/qcommon/cm_trace.c
+		code/qcommon/cm_patch.c
+		code/qcommon/cm_test.c
+		code/qcommon/cm_polylib.c
+		code/qcommon/cm_mohaa_terrain.c
+		code/qcommon/cm_mohaa_fence.c
+		code/qcommon/jobs.cpp
+		code/qcommon/q_math.c
+		code/qcommon/q_shared.c)
+	target_compile_features(fntech3_audio_world_cm_tests PRIVATE cxx_std_17)
+	target_compile_definitions(fntech3_audio_world_cm_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+	target_include_directories(fntech3_audio_world_cm_tests PRIVATE
+		code/client/audio/shared
+		code/qcommon)
+	TARGET_LINK_LIBRARIES(fntech3_audio_world_cm_tests PRIVATE Threads::Threads)
+	IF(UNIX)
+		TARGET_LINK_LIBRARIES(fntech3_audio_world_cm_tests PRIVATE m)
+	ENDIF()
+	add_test(NAME fntech3_audio_world_cm COMMAND fntech3_audio_world_cm_tests)
+
 	find_package(Python3 COMPONENTS Interpreter)
 	IF(Python3_Interpreter_FOUND)
 		add_test(NAME fnql_retail_sound_compat_source
 			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/retail_sound_compat_source_tests.py")
 		add_test(NAME fnql_audio_init_source
 			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/audio_init_source_tests.py")
+		add_test(NAME fntech3_audio_world_batch_source
+			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/audio_world_batch_source_tests.py")
 		add_test(NAME fnql_audio_zone_sweep_script
 			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/audio_zone_sweep_tests.py")
 		add_test(NAME fnql_audio_zone_material_map

@@ -378,6 +378,15 @@ bool AudioSystem::Init( soundInterface_t *si ) {
 	s_alAutoRecover = Cvar_Get( "s_alAutoRecover", "1", CVAR_ARCHIVE_ND );
 	Cvar_CheckRange( s_alAutoRecover, "0", "1", CV_INTEGER );
 	Cvar_SetDescription( s_alAutoRecover, "Automatically tries to reopen the OpenAL device after the runtime reports that it disconnected." );
+	s_jobAudioTraces = Cvar_Get( "s_jobAudioTraces", "0", CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( s_jobAudioTraces, "0", "1", CV_INTEGER );
+	Cvar_SetDescription( s_jobAudioTraces, "Batches OpenAL spatial audio world occlusion and environment probe rays across the engine job pool when com_jobWorkers is active." );
+	s_jobAudioMinRays = Cvar_Get( "s_jobAudioMinRays", "64", CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( s_jobAudioMinRays, "1", "4096", CV_INTEGER );
+	Cvar_SetDescription( s_jobAudioMinRays, "Minimum estimated spatial audio world rays per update before dispatching a parallel query batch." );
+	s_jobAudioGrain = Cvar_Get( "s_jobAudioGrain", "0", CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( s_jobAudioGrain, "0", "256", CV_INTEGER );
+	Cvar_SetDescription( s_jobAudioGrain, "Items per chunk for batched spatial audio world queries (0 = automatic)." );
 
 	if ( !device_.Init() ) {
 		Com_Printf( S_COLOR_YELLOW "WARNING: OpenAL device initialization did not complete\n" );
@@ -1345,6 +1354,10 @@ void AudioSystem::SoundInfo() {
 	Com_Printf( "Occlusion: %s (strength %.2f)\n",
 		( s_alOcclusion != nullptr && s_alOcclusion->integer ) ? "enabled" : "disabled",
 		( s_alOcclusionStrength != nullptr ) ? s_alOcclusionStrength->value : 1.0f );
+	Com_Printf( "Spatial audio trace batching: %s (min rays %d, grain %d)\n",
+		( s_jobAudioTraces != nullptr && s_jobAudioTraces->integer ) ? "enabled" : "disabled",
+		( s_jobAudioMinRays != nullptr ) ? s_jobAudioMinRays->integer : static_cast<int>( awb::kDefaultMinParallelRays ),
+		( s_jobAudioGrain != nullptr ) ? s_jobAudioGrain->integer : 0 );
 	world_.PrintAudioZoneInfo();
 	Com_Printf( "%5d voice sources (%d free)\n", device_.TotalVoiceCount(), device_.FreeVoiceCount() );
 	Com_Printf( "%5d stream buffers (%d free)\n", device_.BufferPool().TotalCount(), device_.BufferPool().FreeCount() );

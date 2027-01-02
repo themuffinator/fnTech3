@@ -20,6 +20,7 @@ extern "C" {
 #include "../../client.h"
 #include "../codecs/snd_codec.h"
 #include "../../../qcommon/cm_public.h"
+#include "../../../qcommon/cm_readonly.h"
 #include "../../../qcommon/cm_game_contract.h"
 #include "../../../qcommon/profile.h"
 #include "../../../qcommon/jobs.h"
@@ -42,6 +43,7 @@ extern "C" {
 
 #include "../shared/AudioDeviceRecovery.h"
 #include "../shared/AudioOcclusion.h"
+#include "../shared/AudioWorldQueryBatch.h"
 #include "../shared/AudioTonePolicy.h"
 #include "../shared/AudioStreamResampler.h"
 #include "../shared/AudioSourceResampler.h"

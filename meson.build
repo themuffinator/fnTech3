@@ -1416,6 +1416,50 @@ if get_option('audio-tests')
   )
   test('fnql_audio_loopback', audio_loopback_tests, should_fail: false)
 
+  audio_world_batch_deps = client_deps + [openal_header_dep, thread_dep]
+  if libm.found()
+    audio_world_batch_deps += libm
+  endif
+  if not win32
+    audio_world_batch_deps += cpp.find_library('dl', required: false)
+  endif
+  audio_world_batch_tests = executable('fntech3_audio_world_batch_tests',
+    ['tests/audio/audio_world_batch_tests.cpp', 'code/qcommon/jobs.cpp'],
+    include_directories: include_directories('code/client/audio/shared', 'code/qcommon'),
+    dependencies: audio_world_batch_deps,
+    cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  )
+  test('fntech3_audio_world_batch', audio_world_batch_tests, timeout: 120)
+
+  audio_world_cm_deps = [thread_dep]
+  if libm.found()
+    audio_world_cm_deps += libm
+  endif
+  audio_world_cm_tests = executable('fntech3_audio_world_cm_tests',
+    [
+      'tests/audio/audio_world_cm_tests.cpp',
+      'code/qcommon/cm_readonly.c',
+      'code/qcommon/cm_trace.c',
+      'code/qcommon/cm_patch.c',
+      'code/qcommon/cm_test.c',
+      'code/qcommon/cm_polylib.c',
+      'code/qcommon/cm_mohaa_terrain.c',
+      'code/qcommon/cm_mohaa_fence.c',
+      'code/qcommon/jobs.cpp',
+      'code/qcommon/q_math.c',
+      'code/qcommon/q_shared.c',
+    ],
+    include_directories: include_directories('code/client/audio/shared', 'code/qcommon'),
+    c_args: common_c_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+    cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+    dependencies: audio_world_cm_deps,
+  )
+  test('fntech3_audio_world_cm', audio_world_cm_tests, timeout: 90)
+
+  test('fntech3_audio_world_batch_source', python,
+    args: files('tests/audio/audio_world_batch_source_tests.py'),
+  )
+
   test('fnql_audio_zone_sweep_script', python,
     args: files('tests/audio/audio_zone_sweep_tests.py'),
   )
