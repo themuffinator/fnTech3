@@ -24,6 +24,7 @@ extern "C" {
 #include "client.h"
 #include "audio/snd_local.h"
 #include "../qcommon/profile.h"
+#include "cl_capture_jobs.h"
 }
 
 #include "client_cpp.h"
@@ -89,6 +90,7 @@ struct aviFileData_t {
   int           chunkStackTop;
 
   ScopedZoneMemory cBuffer, eBuffer;
+  bool          deferredVideoFramePending;
 };
 
 static aviFileData_t afd;
@@ -378,6 +380,28 @@ static bool CL_ValidatePipeFormat( const char *s )
 }
 
 
+static void CL_WriteAVIVideoFrameImmediate( const byte *imageBuffer, int size );
+static void CL_WriteAVIAudioFrameImmediate( const byte *pcmBuffer, int size );
+
+static int CL_AviSinkWriteVideo( uint64_t, const uint8_t *data, size_t size, void * )
+{
+	if ( !afd.fileOpen || data == nullptr || size == 0u || size > static_cast<size_t>( INT_MAX ) ) {
+		return 0;
+	}
+	CL_WriteAVIVideoFrameImmediate( data, static_cast<int>( size ) );
+	return 0;
+}
+
+static int CL_AviSinkWriteAudio( uint64_t, const uint8_t *pcm, size_t size, void * )
+{
+	if ( !afd.fileOpen || !afd.audio || size > static_cast<size_t>( INT_MAX ) ) {
+		return 0;
+	}
+	CL_WriteAVIAudioFrameImmediate( pcm, static_cast<int>( size ) );
+	return 0;
+}
+
+
 /*
 ===============
 CL_OpenAVIForWriting
@@ -508,6 +532,12 @@ qboolean CL_OpenAVIForWriting( const char *fileName, qboolean pipe, qboolean reo
 	}
 
 	afd.fileOpen = true;
+	afd.deferredVideoFramePending = false;
+
+	if ( !reopen )
+	{
+		CL_CaptureJobs_AviOpen( CL_AviSinkWriteVideo, CL_AviSinkWriteAudio, nullptr );
+	}
 
 	return qtrue;
 }
@@ -553,10 +583,12 @@ static bool CL_CheckFileSize( int bytesToAdd )
 
 /*
 ===============
-CL_WriteAVIVideoFrame
+CL_WriteAVIVideoFrameImmediate
+
+Owner-thread immediate AVI video chunk writer and 2GB split boundary handler.
 ===============
 */
-void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
+static void CL_WriteAVIVideoFrameImmediate( const byte *imageBuffer, int size )
 {
 	unsigned int chunkOffset;
 	int		chunkSize = 8 + size;
@@ -617,6 +649,76 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
 
 /*
 ===============
+CL_AVI_TryEnqueueAsyncMjpeg
+
+Called from CL_SaveJPGToBuffer when encoding an AVI MJPEG frame. Copies the
+finished readback pixels into the bounded engine-owned capture queue and
+dispatches encoding on the background job pool while keeping AVI writes and
+indexing strictly on the owner thread in exact capture order.
+===============
+*/
+qboolean CL_AVI_TryEnqueueAsyncMjpeg( const byte *encodeBuffer, size_t encodeBufSize,
+	int quality, int imageWidth, int imageHeight, const byte *captureBuffer, int padding )
+{
+	(void)encodeBufSize;
+	if ( !afd.fileOpen || !afd.motionJpeg || afd.pipe ) {
+		return qfalse;
+	}
+	if ( encodeBuffer != afd.eBuffer.as<byte>() || !captureBuffer ) {
+		return qfalse;
+	}
+	if ( imageWidth <= 0 || imageHeight <= 0 || padding < 0 ) {
+		return qfalse;
+	}
+	if ( !CL_CaptureJobs_AviAsyncEnabled() ) {
+		return qfalse;
+	}
+
+	const uint32_t stride = static_cast<uint32_t>( imageWidth ) * 3u + static_cast<uint32_t>( padding );
+	const int rc = CL_CaptureJobs_AviSubmitMjpeg(
+		captureBuffer,
+		static_cast<uint32_t>( imageWidth ),
+		static_cast<uint32_t>( imageHeight ),
+		stride,
+		quality );
+
+	if ( rc == CL_CAPTURE_SUBMIT_QUEUED_ASYNC || rc == CL_CAPTURE_SUBMIT_SYNC_OK || rc < 0 ) {
+		afd.deferredVideoFramePending = true;
+		return qtrue;
+	}
+	return qfalse;
+}
+
+
+/*
+===============
+CL_WriteAVIVideoFrame
+===============
+*/
+void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
+{
+	if ( !afd.fileOpen )
+		return;
+
+	if ( afd.deferredVideoFramePending &&
+		imageBuffer == afd.eBuffer.as<byte>() && size == 0 ) {
+		afd.deferredVideoFramePending = false;
+		CL_CaptureJobs_AviPump();
+		return;
+	}
+
+	// Preserve strict frame order if async frames were queued earlier
+	// (e.g. live cvar toggle or synchronous raw frame path).
+	if ( CL_CaptureJobs_AviHasPending() ) {
+		CL_CaptureJobs_AviFlush();
+	}
+
+	CL_WriteAVIVideoFrameImmediate( imageBuffer, size );
+}
+
+
+/*
+===============
 CL_FlushAudioBuffer
 ===============
 */
@@ -661,10 +763,10 @@ static void CL_FlushCaptureBuffer( void )
 
 /*
 ===============
-CL_WriteAVIAudioFrame
+CL_WriteAVIAudioFrameImmediate
 ===============
 */
-void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
+static void CL_WriteAVIAudioFrameImmediate( const byte *pcmBuffer, int size )
 {
 	if ( !afd.audio )
 		return;
@@ -700,6 +802,35 @@ void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
 #ifdef FNTECH3_PROFILE_H
 	Com_ProfileEndFast( &profAviAud, 1u, static_cast<uint64_t>( size > 0 ? size : 0 ), 0, 0, COM_PROF_OUTCOME_OK );
 #endif
+}
+
+
+/*
+===============
+CL_WriteAVIAudioFrame
+===============
+*/
+void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
+{
+	if ( !afd.audio )
+		return;
+
+	if ( !afd.fileOpen )
+		return;
+
+	// If async video frames are pending, enqueue this PCM chunk in the same
+	// ordered commit stream so frame/audio interleaving and 2GB split-file
+	// boundaries remain byte-identical to serial recording.
+	if ( CL_CaptureJobs_AviHasPending() )
+	{
+		if ( size < 0 ) {
+			return;
+		}
+		CL_CaptureJobs_AviSubmitAudio( pcmBuffer, static_cast<size_t>( size ) );
+		return;
+	}
+
+	CL_WriteAVIAudioFrameImmediate( pcmBuffer, size );
 }
 
 
@@ -746,6 +877,16 @@ qboolean CL_CloseAVI( qboolean reopen )
 	if ( !afd.fileOpen )
 	{
 		return qfalse;
+	}
+
+	// Drain and commit all pending async video frames & interleaved audio chunks
+	// in exact order before flushing the trailing PCM buffer and writing idx1.
+	// Note: reopen == qtrue occurs inside CL_CheckFileSize while already
+	// committing the head entry on the owner thread, so do not re-enter flush.
+	if ( !reopen )
+	{
+		CL_CaptureJobs_AviFlush();
+		afd.deferredVideoFramePending = false;
 	}
 
 	CL_FlushCaptureBuffer();

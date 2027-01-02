@@ -717,6 +717,31 @@ IF(UNIX)
 ENDIF()
 add_test(NAME fntech3_cm_readonly_trace COMMAND fntech3_cm_readonly_trace_tests)
 
+ADD_EXECUTABLE(fntech3_capture_jobs_tests
+	tests/capture_jobs_tests.cpp
+	code/client/cl_capture_jobs.cpp
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_capture_jobs_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_capture_jobs_tests PRIVATE
+	FNTECH3_CAPTURE_JOBS_STANDALONE=1
+	FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_capture_jobs_tests PRIVATE
+	code/client
+	code/qcommon
+	code/renderercommon)
+target_link_libraries(fntech3_capture_jobs_tests PRIVATE Threads::Threads)
+IF(USE_SYSTEM_JPEG)
+	target_include_directories(fntech3_capture_jobs_tests PRIVATE ${JPEG_INCLUDE_DIRS})
+	target_link_libraries(fntech3_capture_jobs_tests PRIVATE ${JPEG_LIBRARIES})
+ELSE()
+	add_dependencies(fntech3_capture_jobs_tests fnql_libjpeg_turbo)
+	target_link_libraries(fntech3_capture_jobs_tests PRIVATE fnql_jpeg)
+ENDIF()
+IF(UNIX)
+	target_link_libraries(fntech3_capture_jobs_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_capture_jobs COMMAND fntech3_capture_jobs_tests)
+
 ADD_EXECUTABLE(fntech3_q_shared_text_tests
 	tests/q_shared_text_tests.cpp
 	code/qcommon/q_shared.c)

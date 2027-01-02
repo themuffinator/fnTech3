@@ -33,6 +33,7 @@ qboolean RE_UpdateRuntimeMDRPose( qhandle_t handle, uint64_t ownerNonce,
 #include "../renderercommon/tr_levelshot.h"
 #include "../renderercommon/tr_screenshot_pending.h"
 #include "../renderercommon/tr_stvef_thumbnail.h"
+#include "../renderercommon/tr_capture_rows.h"
 #include "../compat/alice_saveshot.h"
 
 glconfig_t	glConfig;
@@ -1447,6 +1448,39 @@ static qboolean R_ExpandScreenshotPattern( char *out, int outSize, const char *p
 }
 
 
+static int R_CaptureDispatchRowRange(
+	uint32_t rowCount,
+	uint32_t rowGrain,
+	trCaptureRowRangeFn_t callback,
+	void *context,
+	void *dispatchUser )
+{
+	(void)dispatchUser;
+	if ( !ri.Jobs_RunRangeSync ) {
+		return -1;
+	}
+	return ri.Jobs_RunRangeSync( rowCount, rowGrain, REF_JOB_PRIORITY_LOAD,
+		(refJobRangeFn_t)callback, context );
+}
+
+static void R_CaptureRowParallelPolicy( int *outAllowParallel, uint32_t *outMinPixels )
+{
+	*outAllowParallel = 0;
+	*outMinPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+
+	if ( ri.Jobs_RunRangeSync && ri.Jobs_WorkerCount && ri.Jobs_WorkerCount() > 0u &&
+		ri.Cvar_VariableIntegerValue &&
+		ri.Cvar_VariableIntegerValue( "cl_jobCaptureRowParallel" ) != 0 )
+	{
+		int minPx = ri.Cvar_VariableIntegerValue( "cl_jobCaptureRowMinPixels" );
+		*outAllowParallel = 1;
+		if ( minPx >= 0 ) {
+			*outMinPixels = (uint32_t)minPx;
+		}
+	}
+}
+
+
 /*
 ==================
 RB_TakeScreenshotPNG
@@ -1542,25 +1576,44 @@ qboolean RB_TakeScreenshot( int x, int y, int width, int height, const char *fil
 	R_ApplyScreenshotWatermark( allbuf + offset, width, height, padlen );
 
 	// swap rgb to bgr and remove padding from line endings
-	srcptr = destptr = allbuf + offset;
-	endmem = srcptr + (linelen + padlen) * height;
-
-	while(srcptr < endmem)
 	{
-		endline = srcptr + linelen;
+		int allowParallel = 0;
+		uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+		R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
 
-		while(srcptr < endline)
+		if ( padlen == 0 && allowParallel &&
+			R_CaptureConvertRgb24ToBgr24Rows(
+				allbuf + offset, allbuf + offset,
+				(uint32_t)width, (uint32_t)height,
+				(uint32_t)linelen, (uint32_t)linelen,
+				0, allowParallel, minPixels, 0u,
+				R_CaptureDispatchRowRange, NULL, NULL ) == TR_CAPTURE_OK )
 		{
-			temp = srcptr[0];
-			*destptr++ = srcptr[2];
-			*destptr++ = srcptr[1];
-			*destptr++ = temp;
-
-			srcptr += 3;
+			/* Converted in parallel across independent rows. */
 		}
+		else
+		{
+			srcptr = destptr = allbuf + offset;
+			endmem = srcptr + (linelen + padlen) * height;
 
-		// Skip the pad
-		srcptr += padlen;
+			while(srcptr < endmem)
+			{
+				endline = srcptr + linelen;
+
+				while(srcptr < endline)
+				{
+					temp = srcptr[0];
+					*destptr++ = srcptr[2];
+					*destptr++ = srcptr[1];
+					*destptr++ = temp;
+
+					srcptr += 3;
+				}
+
+				// Skip the pad
+				srcptr += padlen;
+			}
+		}
 	}
 
 	memcount = linelen * height;
@@ -1700,15 +1753,29 @@ qboolean RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *
 
 	// swap rgb to bgr and add line padding
 	if ( scanpad == 0 && padlen == 0 ) {
-		// fastest case
-		srcptr = destptr = allbuf + offset;
-		endmem = srcptr + scanlen * height;
-		while ( srcptr < endmem ) {
-			temp[0] = srcptr[0];
-			destptr[0] = srcptr[2];
-			destptr[2] = temp[0];
-			destptr += 3;
-			srcptr += 3;
+		int allowParallel = 0;
+		uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+		R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
+
+		if ( allowParallel &&
+			R_CaptureConvertRgb24ToBgr24Rows(
+				allbuf + offset, allbuf + offset,
+				(uint32_t)width, (uint32_t)height,
+				(uint32_t)scanlen, (uint32_t)scanlen,
+				0, allowParallel, minPixels, 0u,
+				R_CaptureDispatchRowRange, NULL, NULL ) == TR_CAPTURE_OK ) {
+			/* Converted in parallel across independent rows. */
+		} else {
+			// fastest case
+			srcptr = destptr = allbuf + offset;
+			endmem = srcptr + scanlen * height;
+			while ( srcptr < endmem ) {
+				temp[0] = srcptr[0];
+				destptr[0] = srcptr[2];
+				destptr[2] = temp[0];
+				destptr += 3;
+				srcptr += 3;
+			}
 		}
 	} else {
 		// move destination buffer forward if source padding is greater than for BMP
@@ -2568,6 +2635,73 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 		}
 		else
 		{
+			int allowParallel = 0;
+			uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+			R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
+
+			if ( R_CaptureConvertRgb24ToBgr24Rows(
+					cBuf, cmd->encodeBuffer,
+					(uint32_t)cmd->width, (uint32_t)cmd->height,
+					(uint32_t)padwidth, (uint32_t)avipadwidth,
+					0, allowParallel, minPixels, 0u,
+					allowParallel ? R_CaptureDispatchRowRange : NULL,
+					NULL, NULL ) != TR_CAPTURE_OK )
+			{
+				byte *lineend, *memend;
+				byte *srcptr, *destptr;
+
+				srcptr = cBuf;
+				destptr = cmd->encodeBuffer;
+				memend = srcptr + memcount;
+
+				// swap R and B and remove line paddings
+				while(srcptr < memend)
+				{
+					lineend = srcptr + linelen;
+					while(srcptr < lineend)
+					{
+						*destptr++ = srcptr[2];
+						*destptr++ = srcptr[1];
+						*destptr++ = srcptr[0];
+						srcptr += 3;
+					}
+
+					Com_Memset(destptr, '\0', avipadlen);
+					destptr += avipadlen;
+
+					srcptr += padlen;
+				}
+			}
+
+			R_ProfileEnd( &profAviEnc, 1u, (uint64_t)( avipadwidth * cmd->height ), 0, 0, COM_PROF_OUTCOME_OK );
+			ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
+		}
+	}
+#else
+	// gamma correction
+	R_GammaCorrect( cBuf, memcount );
+
+	if ( cmd->motionJpeg )
+	{
+		memcount = ri.CL_SaveJPGToBuffer( cmd->encodeBuffer, linelen * cmd->height,
+			r_aviMotionJpegQuality->integer,
+			cmd->width, cmd->height, cBuf, padlen );
+		ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, memcount);
+	}
+	else
+	{
+		int allowParallel = 0;
+		uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+		R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
+
+		if ( R_CaptureConvertRgb24ToBgr24Rows(
+				cBuf, cmd->encodeBuffer,
+				(uint32_t)cmd->width, (uint32_t)cmd->height,
+				(uint32_t)padwidth, (uint32_t)avipadwidth,
+				0, allowParallel, minPixels, 0u,
+				allowParallel ? R_CaptureDispatchRowRange : NULL,
+				NULL, NULL ) != TR_CAPTURE_OK )
+		{
 			byte *lineend, *memend;
 			byte *srcptr, *destptr;
 
@@ -2592,47 +2726,6 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 
 				srcptr += padlen;
 			}
-
-			R_ProfileEnd( &profAviEnc, 1u, (uint64_t)( avipadwidth * cmd->height ), 0, 0, COM_PROF_OUTCOME_OK );
-			ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
-		}
-	}
-#else
-	// gamma correction
-	R_GammaCorrect( cBuf, memcount );
-
-	if ( cmd->motionJpeg )
-	{
-		memcount = ri.CL_SaveJPGToBuffer( cmd->encodeBuffer, linelen * cmd->height,
-			r_aviMotionJpegQuality->integer,
-			cmd->width, cmd->height, cBuf, padlen );
-		ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, memcount);
-	}
-	else
-	{
-		byte *lineend, *memend;
-		byte *srcptr, *destptr;
-
-		srcptr = cBuf;
-		destptr = cmd->encodeBuffer;
-		memend = srcptr + memcount;
-
-		// swap R and B and remove line paddings
-		while(srcptr < memend)
-		{
-			lineend = srcptr + linelen;
-			while(srcptr < lineend)
-			{
-				*destptr++ = srcptr[2];
-				*destptr++ = srcptr[1];
-				*destptr++ = srcptr[0];
-				srcptr += 3;
-			}
-
-			Com_Memset(destptr, '\0', avipadlen);
-			destptr += avipadlen;
-
-			srcptr += padlen;
 		}
 
 		ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);

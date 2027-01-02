@@ -25,6 +25,7 @@ extern "C" {
 #include "client.h"
 #include "../qcommon/profile.h"
 #include "../qcommon/jobs.h"
+#include "cl_capture_jobs.h"
 }
 
 #include "client_cpp.h"
@@ -54,7 +55,6 @@ extern "C" {
 #include "../compat/rtcw_limbo_chat.hpp"
 #include "../qcommon/alice_tiki.h"
 #include "../qcommon/alice_runtime.h"
-#include "../qcommon/jobs.h"
 #include "../compat/alice_render_abi.h"
 #include "cl_mohaa.h"
 #include "../mohaa/mohaa_tiki.h"
@@ -2903,6 +2903,7 @@ qboolean CL_Disconnect( qboolean showMainMenu ) {
 		SCR_UpdateScreen();
 		CL_CloseAVI( qfalse );
 	}
+	CL_CaptureJobs_FlushAll();
 
 	if ( cgvm ) {
 		// do that right after we rendered last video frame
@@ -6006,6 +6007,8 @@ void CL_Frame( int msec, int realMsec ) {
 	// advance local effects for next frame
 	SCR_RunCinematic();
 
+	CL_CaptureJobs_Pump();
+
 	Con_RunConsole();
 #ifdef FNTECH3_PROFILE_H
 	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
@@ -6085,6 +6088,8 @@ static void CL_ShutdownRef( refShutdownCode_t code ) {
 		code = REF_UNLOAD_DLL;
 	}
 #endif
+
+	CL_CaptureJobs_FlushAll();
 
 	const jobScopeMask_t shutdownScopes = ( code >= REF_DESTROY_WINDOW )
 		? ( JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_SOUND )
@@ -7412,6 +7417,8 @@ void CL_Init( void ) {
 		CVAR_ARCHIVE );
 	Cvar_SetDescription( cl_aviPipeFormat, "Encoder parameters used for \\video-pipe." );
 
+	CL_CaptureJobs_Init();
+
 	rconAddress = Cvar_Get ("rconAddress", "", 0);
 	Cvar_SetDescription( rconAddress, "The IP address of the remote console you wish to connect to." );
 
@@ -7763,6 +7770,8 @@ void CL_Shutdown( const char *finalmsg, qboolean quit ) {
 	CL_STVEFSPAttachCGame( qfalse );
 
 	CL_ShutdownRef( quit ? REF_UNLOAD_DLL : REF_DESTROY_WINDOW );
+
+	CL_CaptureJobs_Shutdown();
 
 	CL_HudShutdown();
 	CL_EntityEditorShutdown();

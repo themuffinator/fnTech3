@@ -347,6 +347,7 @@ client_src = [
   'code/client/cl_alice_screen.cpp',
   'code/client/cl_alice_ui.cpp',
   'code/client/cl_avi.cpp',
+  'code/client/cl_capture_jobs.cpp',
   'code/client/cl_cgame.cpp',
   'code/client/cl_cin.cpp',
   'code/client/cl_console.cpp',
@@ -2438,6 +2439,17 @@ test('fntech3_job_scope_engine_hooks_source', python,
   args: files('tests/job_scope_engine_hooks_source_tests.py'),
   workdir: meson.current_source_dir(),
 )
+
+if jpeg_dep.found()
+  capture_jobs_tests = executable('fntech3_capture_jobs_tests',
+    ['tests/capture_jobs_tests.cpp', 'code/client/cl_capture_jobs.cpp', 'code/qcommon/jobs.cpp'],
+    include_directories: include_directories('code/client', 'code/qcommon', 'code/renderercommon'),
+    dependencies: jobs_test_deps + [jpeg_dep],
+    cpp_args: common_cpp_args + ['-DFNTECH3_CAPTURE_JOBS_STANDALONE=1', '-DFNTECH3_JOB_THREAD_GUARDS=1'],
+    install: false,
+  )
+  test('fntech3_capture_jobs', capture_jobs_tests, timeout: 120)
+endif
 
 netchan_safety_tests = executable('fnql_netchan_safety_tests',
   'tests/netchan_safety_tests.cpp',

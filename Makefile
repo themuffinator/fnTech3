@@ -1236,6 +1236,7 @@ Q3OBJ = \
   $(B)/client/cl_webui.o \
   $(B)/client/awesomium_backend_win32.o \
   $(B)/client/cl_avi.o \
+  $(B)/client/cl_capture_jobs.o \
   $(B)/client/cl_jpeg.o \
   $(B)/client/cl_alice.o \
   $(B)/client/cl_alice_font.o \
