@@ -23,6 +23,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "cm_local.h"
 #include "profile.h"
+#ifndef BSPC
+#include "jobs.h"
+#endif
 #include "cm_patch.h"
 #include "cm_game_contract.h"
 #include "bsp_rbsp.h"
@@ -1625,6 +1628,8 @@ CM_ClearMap
 */
 void CM_ClearMap( void ) {
 #ifndef BSPC
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
 	CM_FreeStreamBuffers();
 #endif
 	Com_Memset( &cm, 0, sizeof( cm ) );

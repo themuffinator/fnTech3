@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/profile_frame_time.h"
 #include "../qcommon/profile.h"
+#include "../qcommon/jobs.h"
 #include "server.h"
 #include "ql_extension_engine.hpp"
 #include "ql_client_packages.hpp"
@@ -488,6 +489,7 @@ static void SV_Startup( void ) {
 #ifdef USE_IPV6
 	NET_JoinMulticast6();
 #endif
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_CONNECTION );
 }
 
 
@@ -595,6 +597,9 @@ SV_ClearServer
 ================
 */
 static void SV_ClearServer( void ) {
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
+
 	for ( int index : SV_Indices( Com_GameConfigstringLimit() ) ) {
 		SV_ZFree( sv.configstrings[index] );
 	}
@@ -810,6 +815,11 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 	int			checksum;
 	bool		isBot;
 	const char	*p;
+
+	// Close and drain map-scoped readers before tearing down game, client,
+	// hunk, or collision state for a map change or savegame load.
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
 
 	// The original engines leave the command that started the map tokenized
 	// while the game module initialises, and Enemy Territory's game reads it
@@ -1305,6 +1315,7 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 	if ( !( Com_ProfileFrameRules( Com_GameProfile()->id ) & FRAME_RETAIL ) ) {
 		Com_FrameInit();
 	}
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_MAP );
 }
 
 
@@ -1834,6 +1845,9 @@ void SV_Shutdown( const char *finalmsg ) {
 	if ( !com_sv_running || !com_sv_running->integer ) {
 		return;
 	}
+
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_CONNECTION );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_CONNECTION );
 
 	Com_Printf( "----- Server Shutdown (%s) -----\n", finalmsg );
 

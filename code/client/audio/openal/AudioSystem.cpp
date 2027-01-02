@@ -22,6 +22,7 @@ extern "C" {
 #include "../../../qcommon/cm_public.h"
 #include "../../../qcommon/cm_game_contract.h"
 #include "../../../qcommon/profile.h"
+#include "../../../qcommon/jobs.h"
 }
 
 #include "../../client_cpp.h"

@@ -475,6 +475,11 @@ bool AudioSystem::Init( soundInterface_t *si ) {
 #include "AudioSystemRTCWStreams.inl"
 
 void AudioSystem::Shutdown() {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "AudioSystem::Shutdown" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_SOUND );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_SOUND );
 	if ( !started_ ) {
 		return;
 	}
@@ -520,14 +525,20 @@ bool AudioSystem::UpdateDeviceState( int msec ) {
 		kOpenALDeviceRecoveryRetryMs );
 	if ( result.printReconnected ) {
 		Com_Printf( "OpenAL playback device reports connected again\n" );
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_SOUND );
 	}
 	if ( result.printDisconnectedWarning ) {
+		Jobs_ScopeClose( JOB_SCOPE_MASK_SOUND );
+		Jobs_ScopeDrain( JOB_SCOPE_MASK_SOUND );
 		Com_Printf( S_COLOR_YELLOW "WARNING: OpenAL playback device disconnected; use s_alRecoverDevice or snd_restart if audio does not return\n" );
 	}
 	if ( result.shouldAttemptRecovery ) {
+		Jobs_ScopeClose( JOB_SCOPE_MASK_SOUND );
+		Jobs_ScopeDrain( JOB_SCOPE_MASK_SOUND );
 		const bool recovered = device_.RecoverDevice( false );
 		adr::FinishRecoveryAttempt( deviceRecovery_, recovered );
 		if ( recovered ) {
+			Jobs_ScopeOpen( JOB_SCOPE_MASK_SOUND );
 			return true;
 		}
 	}
@@ -566,6 +577,9 @@ void AudioSystem::BeginRegistration() {
 }
 
 sfxHandle_t AudioSystem::RegisterSound( const char *sample, qboolean /*compressed*/ ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "AudioSystem::RegisterSound" );
+#endif
 	if ( !started_ || sample == nullptr || sample[0] == '\0' ) {
 		return 0;
 	}
@@ -623,6 +637,9 @@ bool AudioSystem::RefuseAliceStereo( SoundSample &sample ) {
 }
 
 void AudioSystem::StartSound( const float *origin, int entnum, int entchannel, sfxHandle_t sfxHandle, float volume ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "AudioSystem::StartSound" );
+#endif
 	if ( !started_ || hardMuted_ ) {
 		return;
 	}
@@ -1168,6 +1185,9 @@ void AudioSystem::UpdateEntityPosition( int entityNum, const float *origin ) {
 }
 
 void AudioSystem::Update( int msec ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "AudioSystem::Update" );
+#endif
 	if ( !started_ ) {
 		return;
 	}
@@ -1394,14 +1414,22 @@ void AudioSystem::PrintOpenALSoftConfigHints() const {
 }
 
 bool AudioSystem::RecoverDevice( bool force ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "AudioSystem::RecoverDevice" );
+#endif
 	if ( !started_ || !device_.Ready() ) {
 		Com_Printf( "OpenAL device recovery unavailable for backend '%s'\n",
 			( s_backendActive != nullptr ) ? s_backendActive->string : "none" );
 		return false;
 	}
 
+	Jobs_ScopeClose( JOB_SCOPE_MASK_SOUND );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_SOUND );
 	const bool recovered = device_.RecoverDevice( force );
 	deviceRecovery_.warningPrinted = !device_.DeviceConnected();
 	deviceRecovery_.retryMs = recovered ? 0 : kOpenALDeviceRecoveryRetryMs;
+	if ( recovered ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_SOUND );
+	}
 	return recovered;
 }

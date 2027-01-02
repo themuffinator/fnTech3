@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "jobs.h"
 
 // Preserve the historical command-text capacity while reserving additional
 // storage for engine-owned key transitions. A saturated script/console queue
@@ -122,6 +123,10 @@ Adds command text at the end of the buffer, does NOT add a final \n
 */
 void Cbuf_AddText( const char *text ) {
 	size_t length;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Cbuf_AddText" );
+#endif
 
 	if ( !Cbuf_CanAppend( text, MAX_CMD_TEXT, &length, "Cbuf_AddText" ) ) {
 		return;
@@ -948,6 +953,9 @@ Cmd_TokenizeString
 ============
 */
 void Cmd_TokenizeString( const char *text_in ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Cmd_TokenizeString" );
+#endif
 	Cmd_TokenizeString2( text_in, qfalse );
 }
 
@@ -984,6 +992,10 @@ Cmd_AddCommand
 */
 void Cmd_AddCommand( const char *cmd_name, xcommand_t function ) {
 	cmd_function_t *cmd;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Cmd_AddCommand" );
+#endif
 
 	// fail if the command already exists
 	if ( Cmd_FindCommand( cmd_name ) )
@@ -1309,6 +1321,10 @@ A complete command line has been parsed, so try to execute it
 */
 void Cmd_ExecuteString( const char *text ) {
 	cmd_function_t *cmd, **prev;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Cmd_ExecuteString" );
+#endif
 
 	// execute the command line
 	Cmd_TokenizeString( text );

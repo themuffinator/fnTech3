@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "profile.h"
+#include "jobs.h"
 #include "../compat/game_abi_adapter.h"
 #include "../platform/fnql_steam.h"
 #include "../platform/process_relaunch.h"
@@ -118,6 +119,7 @@ cvar_t	*com_timedemo;
 #ifdef USE_AFFINITY_MASK
 cvar_t	*com_affinityMask;
 #endif
+static cvar_t *com_jobWorkers;
 static cvar_t *com_logfile;		// 1 = buffer log, 2 = flush after each print
 static cvar_t *com_showtrace;
 cvar_t	*com_version;
@@ -221,6 +223,10 @@ void FORMAT_PRINTF(1, 2) QDECL Com_Printf( const char *fmt, ... ) {
 	char		msg[MAXPRINTMSG];
 	int			len;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Com_Printf" );
+#endif
+
 	va_start( argptr, fmt );
 	len = Q_vsnprintf( msg, sizeof( msg ), fmt, argptr );
 	va_end( argptr );
@@ -309,6 +315,9 @@ A Com_Printf that only shows up if the "developer" cvar is set
 ================
 */
 void FORMAT_PRINTF(1, 2) QDECL Com_DPrintf( const char *fmt, ... ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Com_DPrintf" );
+#endif
 	va_list		argptr;
 	char		msg[MAXPRINTMSG];
 
@@ -342,6 +351,11 @@ void NORETURN FORMAT_PRINTF(2, 3) QDECL Com_Error( errorParm_t code, const char 
 	// A recoverable error or shutdown failure must not leave a later quit
 	// armed to launch a different mode.
 	Sys_CancelRelaunch();
+
+	// Enforce owner-thread boundary and quiesce all job scopes before Com_Error
+	// begins tearing down VMs, renderer, audio, hunk, or filesystem state.
+	Jobs_AssertOwnerThread( "Com_Error" );
+	Jobs_QuiesceForError( JOB_SCOPE_MASK_ALL );
 
 #if defined(_WIN32) && defined(_DEBUG)
 	if ( code != ERR_DISCONNECT && code != ERR_NEED_CD && code != ERR_ENDGAME ) {
@@ -1593,6 +1607,10 @@ void Z_Free( void *ptr ) {
 	memblock_t	*block, *other;
 	memzone_t *zone;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Z_Free" );
+#endif
+
 	if (!ptr) {
 		Com_Error( ERR_DROP, "Z_Free: NULL pointer" );
 	}
@@ -1679,6 +1697,10 @@ int Z_FreeTags( memtag_t tag ) {
 	memzone_t	*zone;
 	memblock_t	*block, *freed;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Z_FreeTags" );
+#endif
+
 	if ( tag == TAG_STATIC ) {
 		Com_Error( ERR_FATAL, "Z_FreeTags( TAG_STATIC )" );
 		return 0;
@@ -1726,6 +1748,10 @@ void *Z_TagMalloc( int size, memtag_t tag ) {
 #endif
 	memblock_t *base;
 	memzone_t *zone;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Z_TagMalloc" );
+#endif
 
 	if ( tag == TAG_FREE ) {
 		Com_Error( ERR_FATAL, "Z_TagMalloc: tried to use with TAG_FREE" );
@@ -2587,6 +2613,11 @@ The client calls this before starting a vid_restart or snd_restart
 =================
 */
 void Hunk_ClearToMark( void ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_ClearToMark" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
 	hunk_low.permanent = hunk_low.temp = hunk_low.mark;
 	hunk_high.permanent = hunk_high.temp = hunk_high.mark;
 	FS_FreeHeapFileBuffers();
@@ -2617,6 +2648,11 @@ The server calls this before shutting down or loading a new map
 =================
 */
 static void Hunk_ClearInternal( qboolean preserveGame ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_Clear" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
 
 #ifndef DEDICATED
 	CL_ShutdownCGame();
@@ -2689,6 +2725,10 @@ void *Hunk_AllocDebug( int size, ha_pref preference, const char *label, const ch
 void *Hunk_Alloc( int size, ha_pref preference ) {
 #endif
 	void	*buf;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_Alloc" );
+#endif
 
 	if ( s_hunkData == NULL)
 	{
@@ -2777,6 +2817,10 @@ void *Hunk_AllocateTempMemory( int size ) {
 	const size_t overhead = s_hunkData == NULL
 		? sizeof( memblock_t ) + 4u : sizeof( hunkHeader_t );
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_AllocateTempMemory" );
+#endif
+
 	// Include alignment and the selected allocator's header before int math.
 	if ( size < 0 || (size_t) size + overhead + sizeof( intptr_t ) - 1u > INT_MAX ) {
 		Com_Error( ERR_DROP, "Hunk_AllocateTempMemory: invalid size %i", size );
@@ -2830,6 +2874,10 @@ Hunk_FreeTempMemory
 void Hunk_FreeTempMemory( void *buf ) {
 	hunkHeader_t	*hdr;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_FreeTempMemory" );
+#endif
+
 	// free with Z_Free if the hunk has not been initialized
 	// this allows the config and product id files ( journal files too ) to be loaded
 	// by the file system without redundant routines in the file system utilizing different
@@ -2875,6 +2923,9 @@ permanent allocs use this side.
 =================
 */
 void Hunk_ClearTempMemory( void ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_ClearTempMemory" );
+#endif
 	if ( s_hunkData != NULL ) {
 		hunk_temp->temp = hunk_temp->permanent;
 	}
@@ -4609,6 +4660,8 @@ void Com_Init( char *commandLine ) {
 
 	if ( Q_setjmp( abortframe ) ) {
 		Com_RaiseUnwoundError();
+		Jobs_Shutdown();
+		Q_SetVaOwnerThreadGuard( NULL );
 		// A disconnect-class error jumps here without printing, so carry its
 		// message into the report rather than losing it.
 		Sys_Error( "Error during initialization%s%s", com_errorMessage[0] ? ": " : "", com_errorMessage );
@@ -4873,6 +4926,24 @@ void Com_Init( char *commandLine ) {
 		com_affinityMask->modified = qfalse;
 	}
 #endif
+
+	// Initialize the single engine-owned job pool after immutable profile
+	// selection, startup settings, and process affinity are fixed, and before
+	// any subsystem producer starts.
+	com_jobWorkers = Cvar_Get( "com_jobWorkers", "0", CVAR_INIT | CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( com_jobWorkers, "-1", va( "%u", (unsigned)JOB_HARD_MAX_WORKERS ), CV_INTEGER );
+	Cvar_SetDescription( com_jobWorkers,
+		"Startup-only worker count for the engine job pool (0 = inline serial mode, -1 = automatic, >0 = fixed count)." );
+	Q_SetVaOwnerThreadGuard( Jobs_AssertOwnerThread );
+	{
+		jobConfig_t jobCfg;
+		Jobs_DefaultConfig( &jobCfg );
+		jobCfg.requestedWorkers = com_jobWorkers->integer;
+		Jobs_Init( &jobCfg );
+		if ( FS_Initialized() ) {
+			Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+		}
+	}
 
 	// Pick a random port value
 	Com_RandomBytes( (byte*)&qport, sizeof( qport ) );
@@ -5658,6 +5729,11 @@ Com_Shutdown
 =================
 */
 static void Com_Shutdown( void ) {
+	// Wake, cancel, drain, and join all job workers before tearing down
+	// profiler state, shared services, logs, or filesystem state.
+	Jobs_Shutdown();
+	Q_SetVaOwnerThreadGuard( NULL );
+
 #ifdef FNTECH3_PROFILE_H
 	Com_ProfileShutdown();
 #endif

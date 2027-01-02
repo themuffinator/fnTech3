@@ -2307,6 +2307,36 @@ jobs_tests = executable('fntech3_jobs_tests',
 )
 test('fntech3_jobs', jobs_tests, timeout: 60)
 
+job_scope_callback_module = shared_module('fntech3_job_scope_callback_module',
+  'tests/job_scope_callback_module.c',
+  include_directories: include_directories('code/qcommon', 'tests'),
+  c_args: common_c_args,
+  install: false,
+)
+job_scope_lifecycle_deps = [thread_dep]
+if libm.found()
+  job_scope_lifecycle_deps += libm
+endif
+if not win32
+  job_scope_lifecycle_deps += cpp.find_library('dl', required: false)
+endif
+job_scope_lifecycle_tests = executable('fntech3_job_scope_lifecycle_tests',
+  ['tests/job_scope_lifecycle_tests.cpp', 'code/qcommon/jobs.cpp', 'code/qcommon/q_shared.c'],
+  include_directories: include_directories('code/qcommon', 'tests'),
+  dependencies: job_scope_lifecycle_deps,
+  c_args: common_c_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  install: false,
+)
+test('fntech3_job_scope_lifecycle', job_scope_lifecycle_tests,
+  args: [job_scope_callback_module],
+  timeout: 90,
+)
+test('fntech3_job_scope_engine_hooks_source', python,
+  args: files('tests/job_scope_engine_hooks_source_tests.py'),
+  workdir: meson.current_source_dir(),
+)
+
 netchan_safety_tests = executable('fnql_netchan_safety_tests',
   'tests/netchan_safety_tests.cpp',
   include_directories: include_directories('code/qcommon'),

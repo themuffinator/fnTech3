@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 extern "C" {
 #include "client.h"
+#include "../qcommon/jobs.h"
 
 #include "../botlib/botlib.h"
 #include "../qcommon/cm_game_contract.h"
@@ -4267,6 +4268,7 @@ void CL_InitCGame( void ) {
 
 	// do not allow vid_restart for first time
 	cls.lastVidRestart = Sys_Milliseconds();
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_MAP );
 #ifdef FNTECH3_PROFILE_H
 	Com_ProfileEndFast( &profCgameInit, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
 	Com_ProfileEndLoad( ownLoadId, COM_PROF_OUTCOME_OK );

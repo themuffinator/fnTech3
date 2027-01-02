@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 extern "C" {
 #include "client.h"
 #include "../qcommon/profile.h"
+#include "../qcommon/jobs.h"
 }
 
 #include "client_cpp.h"
@@ -860,6 +861,7 @@ static void CL_Ping_f( void );
 static void CL_InitRef( void );
 static void CL_ShutdownRef( refShutdownCode_t code );
 static void CL_InitGLimp_Cvars( void );
+static jobPin_t cl_rendererJobPin = JOB_PIN_INVALID_INIT;
 
 static void CL_NextDemo( void );
 
@@ -2183,6 +2185,10 @@ CL_ShutdownAll
 =====================
 */
 void CL_ShutdownAll( void ) {
+	// Close and drain renderer and map job scopes before tearing down VMs
+	// or calling either direct re.Shutdown(REF_KEEP_CONTEXT) or CL_ShutdownRef.
+	Jobs_ScopeClose( JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_MAP );
 
 #ifdef USE_CURL
 	CL_cURL_Shutdown();
@@ -2332,6 +2338,8 @@ Called before parsing a gamestate
 =====================
 */
 void CL_ClearState( void ) {
+	Jobs_ScopeClose( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
 
 //	S_StopAllSounds();
 	if ( Com_GameIsRitual() ) {
@@ -2781,6 +2789,8 @@ qboolean CL_Disconnect( qboolean showMainMenu ) {
 	}
 
 	cl_disconnecting = true;
+	Jobs_ScopeClose( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
 	CL_STVEFSPFeedbackSuspend();
 	const qboolean publishGameEnd =
 		( cls.state >= CA_CONNECTED || clc.demoplaying || clc.demorecording )
@@ -3574,6 +3584,9 @@ static void CL_UpdateRetailVideoBridgeOwnership( void ) {
 
 
 static void CL_Vid_Restart( refShutdownCode_t shutdownCode ) {
+	Jobs_ScopeClose( JOB_SCOPE_MASK_RENDERER );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_RENDERER );
+
 	const int restartMenu = cl_restartMenu != UIMENU_NONE ? cl_restartMenu : CL_UIMenuForRestart();
 	const int menuPaused = cl_restartMenu != UIMENU_NONE ? cl_restartMenuPaused :
 		( restartMenu != UIMENU_NONE ? Cvar_VariableIntegerValue( "cl_paused" ) : 0 );
@@ -5960,6 +5973,10 @@ static void FORMAT_PRINTF(2, 3) QDECL CL_RefPrintf( printParm_t level, const cha
 	va_list		argptr;
 	std::array<char, MAXPRINTMSG> msg;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_RefPrintf" );
+#endif
+
 	va_start( argptr, fmt );
 	Q_vsnprintf( msg.data(), static_cast<int>( msg.size() ), fmt, argptr );
 	va_end( argptr );
@@ -5999,6 +6016,15 @@ static void CL_ShutdownRef( refShutdownCode_t code ) {
 	}
 #endif
 
+	const jobScopeMask_t shutdownScopes = ( code >= REF_DESTROY_WINDOW )
+		? ( JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_SOUND )
+		: JOB_SCOPE_MASK_RENDERER;
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinMarkClosing( cl_rendererJobPin );
+	}
+	Jobs_ScopeClose( shutdownScopes );
+	Jobs_ScopeDrain( shutdownScopes );
+
 	// clear and mute all sounds until next registration
 	// S_DisableSounds();
 
@@ -6014,6 +6040,11 @@ static void CL_ShutdownRef( refShutdownCode_t code ) {
 		re.Shutdown( code );
 	}
 	CL_ClearAvatarImageHandles();
+
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinRelease( cl_rendererJobPin );
+		cl_rendererJobPin = JOB_PIN_INVALID_INIT;
+	}
 
 #ifdef USE_RENDERER_DLOPEN
 	if ( rendererLib ) {
@@ -6052,6 +6083,7 @@ static void CL_InitRenderer( void ) {
 	// this sets up the renderer and calls R_Init
 	re.BeginRegistration( &cls.glconfig );
 	cl_windowModeChange = qfalse;
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_RENDERER );
 
 	// Publish the renderer/platform state under the retail QL names consumed by
 	// the UI and cgame. These are status updates, so bypass ROM/latched policy.
@@ -6228,6 +6260,9 @@ CL_RefMalloc
 ============
 */
 static void *CL_RefMalloc( int size ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_RefMalloc" );
+#endif
 	return Z_TagMalloc( size, TAG_RENDERER );
 }
 
@@ -6238,11 +6273,17 @@ CL_RefFreeAll
 ============
 */
 static void CL_RefFreeAll( void ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_RefFreeAll" );
+#endif
 	Z_FreeTags( TAG_RENDERER );
 }
 
 #ifdef HUNK_DEBUG
 static void *CL_HunkAllocDebugAdapter( int size, ha_pref preference, char *label, char *file, int line ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_HunkAllocDebugAdapter" );
+#endif
 	return Hunk_AllocDebug( size, preference, label, file, line );
 }
 #endif
@@ -6545,6 +6586,11 @@ static void CL_InitRef( void ) {
 	}
 
 	re = *ret;
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinRelease( cl_rendererJobPin );
+		cl_rendererJobPin = JOB_PIN_INVALID_INIT;
+	}
+	cl_rendererJobPin = Jobs_PinCreate( JOB_SCOPE_MASK_RENDERER, nullptr, nullptr );
 
 	// unpause so the cgame definitely gets a snapshot and renders a frame
 	Cvar_Set( "cl_paused", "0" );
@@ -7611,6 +7657,9 @@ void CL_Shutdown( const char *finalmsg, qboolean quit ) {
 		return;
 	}
 	recursive = true;
+
+	Jobs_ScopeClose( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_SOUND );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_SOUND );
 
 	noGameRestart = quit != qfalse;
 	CL_Disconnect( qfalse );

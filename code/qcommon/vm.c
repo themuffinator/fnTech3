@@ -36,6 +36,7 @@ and one exported function: Perform
 
 #include "vm_local.h"
 #include "fnql_module.h"
+#include "jobs.h"
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -2566,6 +2567,10 @@ vm_t *VM_CreateNative( vmIndex_t index, syscall_t systemCalls, dllSyscall_t dllS
 	vmHeader_t	*header;
 	vm_t		*vm;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "VM_Create" );
+#endif
+
 	if ( !systemCalls ) {
 		Com_Error( ERR_FATAL, "VM_Create: bad parms" );
 	}
@@ -2716,6 +2721,9 @@ VM_Free
 ==============
 */
 void VM_Free( vm_t *vm ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "VM_Free" );
+#endif
 
 	if( !vm ) {
 		return;
@@ -3555,6 +3563,10 @@ intptr_t QDECL VM_Call( vm_t *vm, int nargs, int callnum, ... )
 	//vm_t	*oldVM;
 	intptr_t r;
 	int i;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "VM_Call" );
+#endif
 
 	if ( !vm ) {
 		Com_Error( ERR_FATAL, "VM_Call with NULL vm" );

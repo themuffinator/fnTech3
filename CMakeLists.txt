@@ -591,6 +591,24 @@ IF(UNIX)
 ENDIF()
 add_test(NAME fntech3_jobs COMMAND fntech3_jobs_tests)
 
+ADD_LIBRARY(fntech3_job_scope_callback_module MODULE
+	tests/job_scope_callback_module.c)
+target_include_directories(fntech3_job_scope_callback_module PRIVATE code/qcommon tests)
+
+ADD_EXECUTABLE(fntech3_job_scope_lifecycle_tests
+	tests/job_scope_lifecycle_tests.cpp
+	code/qcommon/jobs.cpp
+	code/qcommon/q_shared.c)
+target_compile_features(fntech3_job_scope_lifecycle_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_job_scope_lifecycle_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_job_scope_lifecycle_tests PRIVATE code/qcommon tests)
+target_link_libraries(fntech3_job_scope_lifecycle_tests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+IF(UNIX)
+	target_link_libraries(fntech3_job_scope_lifecycle_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_job_scope_lifecycle
+	COMMAND fntech3_job_scope_lifecycle_tests $<TARGET_FILE:fntech3_job_scope_callback_module>)
+
 ADD_EXECUTABLE(fntech3_q_shared_text_tests
 	tests/q_shared_text_tests.cpp
 	code/qcommon/q_shared.c)
@@ -762,6 +780,8 @@ find_package(Python3 COMPONENTS Interpreter)
 IF(Python3_Interpreter_FOUND)
 	add_test(NAME fntech3_profile_tracer_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_tracer_source_tests.py")
+	add_test(NAME fntech3_job_scope_engine_hooks_source
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/job_scope_engine_hooks_source_tests.py")
 	add_test(NAME fntech3_server_user_move
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/server_user_move_tests.py")
 	add_test(NAME fntech3_cgame_usercmd_abi

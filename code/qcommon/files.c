@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "profile.h"
+#include "jobs.h"
 #include "filesystem_write_bounds.h"
 #include "filesystem_listing.h"
 #include <limits.h>
@@ -2081,6 +2082,10 @@ on files returned by FS_FOpenFile...
 void FS_FCloseFile( fileHandle_t f ) {
 	fileHandleData_t *fd;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_FCloseFile" );
+#endif
+
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
@@ -2283,6 +2288,10 @@ fileHandle_t FS_FOpenFileWrite( const char *filename ) {
 	char			*ospath;
 	fileHandle_t	f;
 	fileHandleData_t *fd;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_FOpenFileWrite" );
+#endif
 
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
@@ -2536,6 +2545,11 @@ FS_BypassPure
 static int numServerPaks;
 void FS_BypassPure( void )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_BypassPure" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
 	numServerPaks = fs_numServerPaks;
 	fs_numServerPaks = 0;
 }
@@ -2548,7 +2562,13 @@ FS_RestorePure
 */
 void FS_RestorePure( void )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_RestorePure" );
+#endif
 	fs_numServerPaks = numServerPaks;
+	if ( fs_searchpaths ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+	}
 }
 
 
@@ -2715,6 +2735,10 @@ int FS_FOpenFileRead( const char *filename, fileHandle_t *file, qboolean uniqueF
 	FILE			*temp;
 	int				length;
 	fileHandleData_t *f;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_FOpenFileRead" );
+#endif
 
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
@@ -3721,6 +3745,10 @@ static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 	qboolean		isConfig;
 	long			len;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_ReadFile" );
+#endif
+
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
@@ -4294,6 +4322,10 @@ qboolean FS_NativeWritePath( const char *qpath, char *destination, size_t capaci
 /* Write a complete file relative to the active game directory. */
 void FS_WriteFile( const char *qpath, const void *buffer, int size ) {
 	fileHandle_t f;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_WriteFile" );
+#endif
 
 	if ( !qpath || !buffer ) {
 		Com_Error( ERR_FATAL, "FS_WriteFile: NULL parameter" );
@@ -7248,6 +7280,12 @@ void FS_Shutdown( qboolean closemfp )
 	searchpath_t	*p, *next;
 	int i;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_Shutdown" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
+
 	FS_FreeHeapFileBuffers();
 
 	// close opened files
@@ -7325,7 +7363,10 @@ static void FS_ReorderPurePaks( void )
 	int i;
 	searchpath_t **p_insert_index, // for linked list reordering
 		**p_previous; // when doing the scan
-	
+
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
+
 	fs_reordered = qfalse;
 
 	// only relevant when connected to pure server
@@ -8292,6 +8333,14 @@ void FS_PureServerSetLoadedPaks( const char *pakSums, const char *pakNames ) {
 	searchpath_t	*search;
 	int		i, c, d;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_PureServerSetLoadedPaks" );
+#endif
+	// Invalidate and drain FS readers before mutating pure rules, including
+	// when the pure list changes without triggering FS_Restart.
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
+
 	Cmd_TokenizeString( pakSums );
 
 	c = Cmd_Argc();
@@ -8356,6 +8405,10 @@ void FS_PureServerSetLoadedPaks( const char *pakSums, const char *pakNames ) {
 			fs_serverPakNames[i] = FS_CopyString( Cmd_Argv( i ) );
 		}
 	}
+
+	if ( fs_searchpaths ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+	}
 }
 
 
@@ -8370,6 +8423,12 @@ checksums to see if any pk3 files need to be auto-downloaded.
 */
 void FS_PureServerSetReferencedPaks( const char *pakSums, const char *pakNames ) {
 	int		i, c, d = 0;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_PureServerSetReferencedPaks" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
 
 	Cmd_TokenizeString( pakSums );
 
@@ -8411,6 +8470,10 @@ void FS_PureServerSetReferencedPaks( const char *pakSums, const char *pakNames )
 		c = d;
 
 	fs_numServerReferencedPaks = c;	
+
+	if ( fs_searchpaths ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+	}
 }
 
 
@@ -8532,6 +8595,8 @@ void FS_Restart( int checksumFeed ) {
 	 * and map-pool sources (game switches, pure reorder, downloads, or Workshop
 	 * snapshots). The server-side hook is a no-op until its registries exist. */
 	SV_FactoryRefreshMountedContent();
+
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
 }
 
 
@@ -8583,6 +8648,9 @@ qboolean FS_ConditionalRestart( int checksumFeed, qboolean clientRestart )
 		/* The checksum feed can remain unchanged while pure-server ordering
 		 * changes which mounted factory source wins. */
 		SV_FactoryRefreshMountedContent();
+		if ( fs_searchpaths ) {
+			Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+		}
 	}
 	
 	return qfalse;
