@@ -25,8 +25,24 @@ All roadmap work must uphold the twelve architecture invariants in
 | Renderers | Two supported renderer modules (`glx` and `vk`, with Vulkan path tracing built into `vk` behind `-DUSE_VULKAN_RT` and zero-overhead `r_rt_mode 0` default). Features adapt each profile's data into fnTech3's shared systems (invariant 11). |
 | Engine allocators | `Hunk_Alloc`, `Hunk_AllocateTempMemory` (LIFO stack) and `Z_Malloc` ([`code/qcommon/common.c`](../../../code/qcommon/common.c)) are single-threaded. Worker threads must use standard heap or thread-local scratch and commit final engine objects on the main thread. |
 | Filesystem and pak I/O | `FS_ReadFile` ([`code/qcommon/files.c`](../../../code/qcommon/files.c)) mutates shared `pack_t::handle` (`unz_s`), global `fsh[]` and temp hunk memory. Parallel reads require a read-only reader over an immutable searchpath snapshot preserving `FS_PakIsPure`, override precedence and profile-specific lookup rules (such as Ritual's `.ftx`-before-`.tga`). |
-| Loader static scratch | `R_LoadImage` (`static char localName`), `va()` rotating buffers and `cm_patch.c` static arrays are single-threaded and must move to stack or per-worker storage before off-thread execution. |
+| Loader static scratch | `R_LoadImage` returns a pointer to `static char localName`. Give the caller storage for the result. Replace `va()` rotating buffers and `cm_patch.c` static arrays with private scratch before off-thread execution. |
 | GPU context rules | OpenGL uploads remain on the main context thread; Vulkan image creation/binding (`allocate_and_bind_image_memory`) stays serialized or explicitly synchronized while uploads batch through a staging ring. |
+
+## Engine multithreading and jobs
+
+The [jobs track](jobs.md) owns the shared executor. The loading track owns
+the file reader and adoption of assets. Preserve frame order, module and
+device ownership, and deterministic output across worker counts. The
+[source review](jobs.md#what-runs-where-today) records the boundaries at
+`ab81cc79`. Timings and default settings remain open.
+
+| Work | Required predecessor or boundary |
+| --- | --- |
+| Measurement | Pair JOB-01 with LOAD-01. Rank loading, frame and tick bottlenecks separately. |
+| Shared runtime | JOB-01 precedes JOB-02. Design JOB-03 alongside the executor and pass its lifetime tests before production jobs run. |
+| First integrations | JOB-04 and LOAD-05 can proceed independently after JOB-03. Use the JOB-04 renderer interface for renderer jobs in LOAD-06, LOAD-07 and LOAD-09. |
+| Live play and hosting | JOB-05 and JOB-09 follow JOB-04. JOB-06 follows JOB-03 and gates JOB-07. JOB-08 can start after JOB-03 and needs JOB-06 only for traces. |
+| Promotion | Repeat JOB-10 and JOB-11 for each producer and for the combined configuration. No producer inherits another's speedup or qualification. |
 
 ## Quake Live on Linux
 
@@ -50,7 +66,7 @@ installation, service and module choices unchanged.
 | --- | --- | --- |
 | 1. Baseline and measurement | `LOAD-01` | Reproducible load-stage timings recorded for a 4x PBR case and large/complex maps across profiles on isolated `.tmp/` homes. |
 | 2. Low-risk serial wins | `LOAD-02`, `LOAD-03`, `LOAD-04` | Per-texture Vulkan stalls, redundant image re-decodes, missing-file syscall storms, scalar PNG bottlenecks, $O(S^2)$ patch stitching and duplicate local BSP reads/translations are removed with unchanged rendering and demo parity. |
-| 3. Parallel loading infrastructure | `LOAD-05`, `LOAD-06`, `LOAD-07` | Bounded worker pool and thread-safe read-only pak reader land with deterministic single-thread fallback; world/PBR/audio/RT/geometry loading runs in parallel with measured wall-clock wins and zero race/leak findings. |
+| 3. Parallel loading infrastructure | `JOB-02` through `JOB-04`, `LOAD-05` through `LOAD-07` | One bounded worker pool and a read-only pak reader support deterministic serial fallback. Parallel loading shows measured wall-clock wins and zero race or leak findings. |
 | 4. Cross-map persistence, formats and compilation | `LOAD-08`, `LOAD-09` | Cross-map shader/texture reuse, DDS/KTX2 BCn loading, >2048 texture support and parallel cold pipeline/GLSL compilation land without breaking pure-server or profile isolation. |
 | 5. Cross-profile verification | Applicable verification across all closed `LOAD-*` items | Clean Windows x86 and Linux builds (with `vulkan-rt=true` and `false`), full automated suite, malformed-input/pure tests and dated before/after runtime evidence under `docs/fntech3/`. |
 
