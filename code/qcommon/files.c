@@ -31,6 +31,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "profile.h"
+#include "jobs.h"
 #include "filesystem_write_bounds.h"
 #include "filesystem_listing.h"
 #include <limits.h>
@@ -2080,6 +2082,10 @@ on files returned by FS_FOpenFile...
 void FS_FCloseFile( fileHandle_t f ) {
 	fileHandleData_t *fd;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_FCloseFile" );
+#endif
+
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
 	}
@@ -2282,6 +2288,10 @@ fileHandle_t FS_FOpenFileWrite( const char *filename ) {
 	char			*ospath;
 	fileHandle_t	f;
 	fileHandleData_t *fd;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_FOpenFileWrite" );
+#endif
 
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
@@ -2535,6 +2545,11 @@ FS_BypassPure
 static int numServerPaks;
 void FS_BypassPure( void )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_BypassPure" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
 	numServerPaks = fs_numServerPaks;
 	fs_numServerPaks = 0;
 }
@@ -2547,7 +2562,13 @@ FS_RestorePure
 */
 void FS_RestorePure( void )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_RestorePure" );
+#endif
 	fs_numServerPaks = numServerPaks;
+	if ( fs_searchpaths ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+	}
 }
 
 
@@ -2714,6 +2735,10 @@ int FS_FOpenFileRead( const char *filename, fileHandle_t *file, qboolean uniqueF
 	FILE			*temp;
 	int				length;
 	fileHandleData_t *f;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_FOpenFileRead" );
+#endif
 
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
@@ -2980,6 +3005,13 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 	fs_readCount += len;
 
 	if ( !fsh[f].zipFile ) {
+#ifdef FNTECH3_PROFILE_H
+		comProfileToken_t profRead;
+		const char *readKind = ( fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) ? "pak" : "loose";
+		Com_ProfileBeginFast( &profRead, COM_PROF_CAT_FILESYSTEM,
+			( fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) ? "fs.read_pak" : "fs.read_loose",
+			readKind, 0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
 		remaining = len;
 		tries = 0;
 		while (remaining) {
@@ -2991,20 +3023,40 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 				if (!tries) {
 					tries = 1;
 				} else {
+#ifdef FNTECH3_PROFILE_H
+					Com_ProfileEndFast( &profRead, 1u, (uint64_t)( len - remaining ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 					return len-remaining;	//Com_Error (ERR_FATAL, "FS_Read: 0 bytes read");
 				}
 			}
 
 			if (read == -1) {
+#ifdef FNTECH3_PROFILE_H
+				Com_ProfileEndFast( &profRead, 0u, (uint64_t)( len - remaining ), 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 				Com_Error (ERR_FATAL, "FS_Read: -1 bytes read");
 			}
 
 			remaining -= read;
 			buf += read;
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profRead, 1u, (uint64_t)len, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 		return len;
 	} else {
+#ifdef FNTECH3_PROFILE_H
+		comProfileToken_t profZip;
+		int zipBytes;
+		Com_ProfileBeginFast( &profZip, COM_PROF_CAT_FILESYSTEM, "fs.read_pak", "pk3",
+			0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+		zipBytes = unzReadCurrentFile( fsh[f].handleFiles.file.z, buffer, len );
+		Com_ProfileEndFast( &profZip, 1u, (uint64_t)( zipBytes > 0 ? zipBytes : 0 ), 0, 0,
+			zipBytes >= 0 ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+		return zipBytes;
+#else
 		return unzReadCurrentFile( fsh[f].handleFiles.file.z, buffer, len );
+#endif
 	}
 }
 
@@ -3692,6 +3744,16 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 	byte*			buf;
 	qboolean		isConfig;
 	long			len;
+	int				result;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profReadFile;
+	Com_ProfileBeginFast( &profReadFile, COM_PROF_CAT_FILESYSTEM, "fs.read_file",
+		qpath ? COM_SkipPath( (char *)qpath ) : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_ReadFile" );
+#endif
 
 	if ( !fs_searchpaths ) {
 		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
@@ -3703,6 +3765,7 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 
 	buf = NULL;	// quiet compiler warning
 	isConfig = qfalse;
+	result = -1;
 
 	// if this is a .cfg file and we are playing back a journal, read
 	// it from the journal file
@@ -3714,22 +3777,27 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 			r = FS_Read( &len, sizeof( len ), com_journalDataFile );
 			if ( r != sizeof( len ) ) {
 				if (buffer != NULL) *buffer = NULL;
-				return -1;
+				result = -1;
+				goto fs_readfile_done;
 			}
 			// if the file didn't exist when the journal was created
 			if (!len) {
 				if (buffer == NULL) {
-					return 1;			// hack for old journal files
+					result = 1;			// hack for old journal files
+					goto fs_readfile_done;
 				}
 				*buffer = NULL;
-				return -1;
+				result = -1;
+				goto fs_readfile_done;
 			}
 			if ( len < 0 || len >= INT_MAX ) {
 				if ( buffer ) *buffer = NULL;
-				return -1;
+				result = -1;
+				goto fs_readfile_done;
 			}
 			if (buffer == NULL) {
-				return len;
+				result = (int)len;
+				goto fs_readfile_done;
 			}
 
 			buf = Hunk_AllocateTempMemory(len+1);
@@ -3746,7 +3814,8 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 			// guarantee that it will have a trailing 0 for string operations
 			buf[len] = '\0';
 
-			return len;
+			result = (int)len;
+			goto fs_readfile_done;
 		} else if ( com_journal->integer == 1 ) {
 			isConfig = qtrue;
 		}
@@ -3756,7 +3825,8 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 	// normal game data while staying limited to the fixed allowlist above.
 	len = FS_ReadFileFromRootArchive( qpath, buffer );
 	if ( len >= 0 ) {
-		return len;
+		result = (int)len;
+		goto fs_readfile_done;
 	}
 
 	// look for it in the filesystem or pack files
@@ -3777,7 +3847,8 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 			FS_Write( &len, sizeof( len ), com_journalDataFile );
 			FS_Flush( com_journalDataFile );
 		}
-		return -1;
+		result = -1;
+		goto fs_readfile_done;
 	}
 
 	if ( !buffer ) {
@@ -3787,7 +3858,8 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 			FS_Flush( com_journalDataFile );
 		}
 		FS_FCloseFile( h );
-		return len;
+		result = (int)len;
+		goto fs_readfile_done;
 	}
 
 	buf = FS_AllocFileBuffer( len + 1, qpath );
@@ -3808,7 +3880,8 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 				FS_Write( &len, sizeof( len ), com_journalDataFile );
 				FS_Flush( com_journalDataFile );
 			}
-			return -1;
+			result = -1;
+			goto fs_readfile_done;
 		}
 	}
 
@@ -3826,7 +3899,15 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 		FS_Write( buf, len, com_journalDataFile );
 		FS_Flush( com_journalDataFile );
 	}
-	return len;
+	result = (int)len;
+
+fs_readfile_done:
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profReadFile, result >= 0 ? 1u : 0u,
+		(uint64_t)( result > 0 && buffer != NULL ? result : 0 ), 0, 0,
+		result >= 0 ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_SKIPPED );
+#endif
+	return result;
 }
 
 
@@ -4177,18 +4258,32 @@ qboolean FS_ReadTempStreamAt( void *handle, int offset, void *dst, int length ) 
 	if ( !dst ) {
 		return qfalse;
 	}
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profStream;
+	Com_ProfileBeginFast( &profStream, COM_PROF_CAT_FILESYSTEM, "fs.read_temp_stream", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
 	if ( stream->cursor != offset ) {
 		if ( !FS_SeekTempStream( stream->file, offset ) ) {
 			stream->cursor = -1;
+#ifdef FNTECH3_PROFILE_H
+			Com_ProfileEndFast( &profStream, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 			return qfalse;
 		}
 		stream->cursor = offset;
 	}
 	if ( fread( dst, 1, (size_t)length, stream->file ) != (size_t)length ) {
 		stream->cursor = -1;
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profStream, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		return qfalse;
 	}
 	stream->cursor = offset + length;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStream, 1u, (uint64_t)length, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return qtrue;
 }
 
@@ -4236,6 +4331,10 @@ qboolean FS_NativeWritePath( const char *qpath, char *destination, size_t capaci
 /* Write a complete file relative to the active game directory. */
 void FS_WriteFile( const char *qpath, const void *buffer, int size ) {
 	fileHandle_t f;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_WriteFile" );
+#endif
 
 	if ( !qpath || !buffer ) {
 		Com_Error( ERR_FATAL, "FS_WriteFile: NULL parameter" );
@@ -7190,6 +7289,12 @@ void FS_Shutdown( qboolean closemfp )
 	searchpath_t	*p, *next;
 	int i;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_Shutdown" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
+
 	FS_FreeHeapFileBuffers();
 
 	// close opened files
@@ -7267,7 +7372,10 @@ static void FS_ReorderPurePaks( void )
 	int i;
 	searchpath_t **p_insert_index, // for linked list reordering
 		**p_previous; // when doing the scan
-	
+
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
+
 	fs_reordered = qfalse;
 
 	// only relevant when connected to pure server
@@ -8234,6 +8342,14 @@ void FS_PureServerSetLoadedPaks( const char *pakSums, const char *pakNames ) {
 	searchpath_t	*search;
 	int		i, c, d;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_PureServerSetLoadedPaks" );
+#endif
+	// Invalidate and drain FS readers before mutating pure rules, including
+	// when the pure list changes without triggering FS_Restart.
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
+
 	Cmd_TokenizeString( pakSums );
 
 	c = Cmd_Argc();
@@ -8298,6 +8414,10 @@ void FS_PureServerSetLoadedPaks( const char *pakSums, const char *pakNames ) {
 			fs_serverPakNames[i] = FS_CopyString( Cmd_Argv( i ) );
 		}
 	}
+
+	if ( fs_searchpaths ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+	}
 }
 
 
@@ -8312,6 +8432,12 @@ checksums to see if any pk3 files need to be auto-downloaded.
 */
 void FS_PureServerSetReferencedPaks( const char *pakSums, const char *pakNames ) {
 	int		i, c, d = 0;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "FS_PureServerSetReferencedPaks" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_FS );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_FS );
 
 	Cmd_TokenizeString( pakSums );
 
@@ -8353,6 +8479,10 @@ void FS_PureServerSetReferencedPaks( const char *pakSums, const char *pakNames )
 		c = d;
 
 	fs_numServerReferencedPaks = c;	
+
+	if ( fs_searchpaths ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+	}
 }
 
 
@@ -8474,6 +8604,8 @@ void FS_Restart( int checksumFeed ) {
 	 * and map-pool sources (game switches, pure reorder, downloads, or Workshop
 	 * snapshots). The server-side hook is a no-op until its registries exist. */
 	SV_FactoryRefreshMountedContent();
+
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
 }
 
 
@@ -8525,6 +8657,9 @@ qboolean FS_ConditionalRestart( int checksumFeed, qboolean clientRestart )
 		/* The checksum feed can remain unchanged while pure-server ordering
 		 * changes which mounted factory source wins. */
 		SV_FactoryRefreshMountedContent();
+		if ( fs_searchpaths ) {
+			Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+		}
 	}
 	
 	return qfalse;

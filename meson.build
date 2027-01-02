@@ -271,6 +271,7 @@ qcommon_src = [
   'code/qcommon/mohaa_msg.cpp',
   'code/qcommon/cm_patch.c',
   'code/qcommon/cm_polylib.c',
+  'code/qcommon/cm_readonly.c',
   'code/qcommon/cm_test.c',
   'code/qcommon/cm_trace.c',
   'code/qcommon/cmd.c',
@@ -281,6 +282,7 @@ qcommon_src = [
 	'code/qcommon/history.c',
   'code/qcommon/huffman_static.c',
   'code/qcommon/huffman.c',
+  'code/qcommon/jobs.cpp',
   'code/qcommon/keys.c',
   'code/qcommon/md4.c',
   'code/qcommon/md5.c',
@@ -288,6 +290,7 @@ qcommon_src = [
   'code/qcommon/native_seh.c',
   'code/qcommon/net_chan.cpp',
   'code/qcommon/net_ip.c',
+  'code/qcommon/profile.cpp',
   'code/qcommon/puff.c',
   'code/qcommon/q_math.c',
   'code/qcommon/q_shared.c',
@@ -330,6 +333,7 @@ server_src = [
   'code/server/sv_platform.cpp',
 	'code/server/sv_factory.cpp',
   'code/server/sv_snapshot.cpp',
+  'code/server/sv_vis_batch.cpp',
   'code/server/sv_world.cpp',
   'code/server/sv_zmq.cpp',
 ]
@@ -343,6 +347,7 @@ client_src = [
   'code/client/cl_alice_screen.cpp',
   'code/client/cl_alice_ui.cpp',
   'code/client/cl_avi.cpp',
+  'code/client/cl_capture_jobs.cpp',
   'code/client/cl_cgame.cpp',
   'code/client/cl_cin.cpp',
   'code/client/cl_console.cpp',
@@ -417,6 +422,7 @@ botlib_src = [
 ]
 
 renderer_common_src = [
+  'code/renderercommon/tr_drawsort.c',
   'code/renderercommon/tr_font.c',
   'code/renderercommon/tr_font_stash.c',
   'code/renderercommon/tr_image_bmp.c',
@@ -424,6 +430,7 @@ renderer_common_src = [
   'code/renderercommon/tr_image_jpg.c',
   'code/renderercommon/tr_image_pcx.c',
   'code/renderercommon/tr_image_png.c',
+  'code/renderercommon/tr_image_resample.c',
   'code/renderercommon/tr_image_tga.c',
   'code/renderercommon/tr_image_wal.c',
   'code/renderercommon/tr_noise.c',
@@ -1411,6 +1418,50 @@ if get_option('audio-tests')
   )
   test('fnql_audio_loopback', audio_loopback_tests, should_fail: false)
 
+  audio_world_batch_deps = client_deps + [openal_header_dep, thread_dep]
+  if libm.found()
+    audio_world_batch_deps += libm
+  endif
+  if not win32
+    audio_world_batch_deps += cpp.find_library('dl', required: false)
+  endif
+  audio_world_batch_tests = executable('fntech3_audio_world_batch_tests',
+    ['tests/audio/audio_world_batch_tests.cpp', 'code/qcommon/jobs.cpp'],
+    include_directories: include_directories('code/client/audio/shared', 'code/qcommon'),
+    dependencies: audio_world_batch_deps,
+    cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  )
+  test('fntech3_audio_world_batch', audio_world_batch_tests, timeout: 120)
+
+  audio_world_cm_deps = [thread_dep]
+  if libm.found()
+    audio_world_cm_deps += libm
+  endif
+  audio_world_cm_tests = executable('fntech3_audio_world_cm_tests',
+    [
+      'tests/audio/audio_world_cm_tests.cpp',
+      'code/qcommon/cm_readonly.c',
+      'code/qcommon/cm_trace.c',
+      'code/qcommon/cm_patch.c',
+      'code/qcommon/cm_test.c',
+      'code/qcommon/cm_polylib.c',
+      'code/qcommon/cm_mohaa_terrain.c',
+      'code/qcommon/cm_mohaa_fence.c',
+      'code/qcommon/jobs.cpp',
+      'code/qcommon/q_math.c',
+      'code/qcommon/q_shared.c',
+    ],
+    include_directories: include_directories('code/client/audio/shared', 'code/qcommon'),
+    c_args: common_c_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+    cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+    dependencies: audio_world_cm_deps,
+  )
+  test('fntech3_audio_world_cm', audio_world_cm_tests, timeout: 90)
+
+  test('fntech3_audio_world_batch_source', python,
+    args: files('tests/audio/audio_world_batch_source_tests.py'),
+  )
+
   test('fnql_audio_zone_sweep_script', python,
     args: files('tests/audio/audio_zone_sweep_tests.py'),
   )
@@ -2193,6 +2244,52 @@ bmp_loader_tests = executable('fnql_bmp_loader_tests',
 )
 test('fnql_bmp_loader', bmp_loader_tests)
 
+resample_texture_tests = executable('fntech3_resample_texture_tests',
+  [
+    'tests/resample_texture_tests.c',
+    'code/renderercommon/tr_image_resample.c',
+    'code/qcommon/jobs.cpp',
+  ],
+  include_directories: include_directories('code/qcommon', 'code/renderercommon'),
+  dependencies: libm.found() ? [thread_dep, libm] : [thread_dep],
+  c_args: common_c_args + ['-DFNTECH3_HAVE_JOBS'],
+  cpp_args: common_cpp_args,
+)
+test('fntech3_resample_texture', resample_texture_tests, timeout: 120)
+
+drawsort_tests = executable('fntech3_drawsort_tests',
+  [
+    'tests/drawsort_tests.cpp',
+    'code/renderercommon/tr_drawsort.c',
+    'code/qcommon/jobs.cpp',
+  ],
+  include_directories: include_directories('code/qcommon', 'code/renderercommon'),
+  dependencies: libm.found() ? [thread_dep, libm] : [thread_dep],
+  c_args: common_c_args,
+  cpp_args: common_cpp_args + ['-DFNTECH3_HAVE_JOBS'],
+)
+test('fntech3_drawsort', drawsort_tests, timeout: 180)
+test('fntech3_renderer_api_version', python,
+  args: files('tests/renderer_api_version_tests.py'),
+  timeout: 120,
+)
+if build_client and renderer_dlopen and renderer_targets.length() > 0
+  renderer_module_abi_tests = executable('fntech3_renderer_module_abi_tests',
+    'tests/renderer_module_abi_tests.cpp',
+    include_directories: include_dirs,
+    cpp_args: common_cpp_args,
+    dependencies: not win32 ? [cpp.find_library('dl', required: false)] : [],
+  )
+  renderer_module_args = []
+  foreach rt : renderer_targets
+    renderer_module_args += rt.full_path()
+  endforeach
+  test('fntech3_renderer_module_abi', renderer_module_abi_tests,
+    args: renderer_module_args,
+    depends: renderer_targets,
+  )
+endif
+
 tga_pcx_loader_tests = executable('fnql_tga_pcx_loader_tests',
   [
     'tests/tga_pcx_loader_tests.c',
@@ -2281,6 +2378,78 @@ native_seh_tests = executable('fntech3_native_seh_tests',
   c_args: common_c_args,
 )
 test('fntech3_native_seh', native_seh_tests)
+
+jobs_test_deps = [thread_dep]
+if libm.found()
+  jobs_test_deps += libm
+endif
+
+jobs_c_tests = executable('fntech3_jobs_c_tests',
+  ['tests/jobs_c_tests.c', 'code/qcommon/jobs.cpp'],
+  include_directories: include_directories('code/qcommon'),
+  dependencies: jobs_test_deps,
+  c_args: common_c_args,
+  cpp_args: common_cpp_args,
+)
+test('fntech3_jobs_c', jobs_c_tests, timeout: 60)
+
+jobs_tests = executable('fntech3_jobs_tests',
+  ['tests/jobs_tests.cpp', 'tests/jobs_alloc_counter.cpp', 'tests/jobs_c_caller.c', 'code/qcommon/jobs.cpp'],
+  include_directories: include_directories('code/qcommon'),
+  dependencies: jobs_test_deps,
+  c_args: common_c_args,
+  cpp_args: common_cpp_args,
+)
+test('fntech3_jobs', jobs_tests, timeout: 60)
+
+sv_vis_batch_tests = executable('fntech3_sv_vis_batch_tests',
+  ['tests/sv_vis_batch_tests.cpp', 'code/server/sv_vis_batch.cpp', 'code/qcommon/jobs.cpp'],
+  include_directories: include_directories('code/qcommon', 'code/server'),
+  dependencies: jobs_test_deps,
+  cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+)
+test('fntech3_sv_vis_batch', sv_vis_batch_tests, timeout: 120)
+
+job_scope_callback_module = shared_module('fntech3_job_scope_callback_module',
+  'tests/job_scope_callback_module.c',
+  include_directories: include_directories('code/qcommon', 'tests'),
+  c_args: common_c_args,
+  install: false,
+)
+job_scope_lifecycle_deps = [thread_dep]
+if libm.found()
+  job_scope_lifecycle_deps += libm
+endif
+if not win32
+  job_scope_lifecycle_deps += cpp.find_library('dl', required: false)
+endif
+job_scope_lifecycle_tests = executable('fntech3_job_scope_lifecycle_tests',
+  ['tests/job_scope_lifecycle_tests.cpp', 'code/qcommon/jobs.cpp', 'code/qcommon/q_shared.c'],
+  include_directories: include_directories('code/qcommon', 'tests'),
+  dependencies: job_scope_lifecycle_deps,
+  c_args: common_c_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  install: false,
+)
+test('fntech3_job_scope_lifecycle', job_scope_lifecycle_tests,
+  args: [job_scope_callback_module],
+  timeout: 90,
+)
+test('fntech3_job_scope_engine_hooks_source', python,
+  args: files('tests/job_scope_engine_hooks_source_tests.py'),
+  workdir: meson.current_source_dir(),
+)
+
+if jpeg_dep.found()
+  capture_jobs_tests = executable('fntech3_capture_jobs_tests',
+    ['tests/capture_jobs_tests.cpp', 'code/client/cl_capture_jobs.cpp', 'code/qcommon/jobs.cpp'],
+    include_directories: include_directories('code/client', 'code/qcommon', 'code/renderercommon'),
+    dependencies: jobs_test_deps + [jpeg_dep],
+    cpp_args: common_cpp_args + ['-DFNTECH3_CAPTURE_JOBS_STANDALONE=1', '-DFNTECH3_JOB_THREAD_GUARDS=1'],
+    install: false,
+  )
+  test('fntech3_capture_jobs', capture_jobs_tests, timeout: 120)
+endif
 
 netchan_safety_tests = executable('fnql_netchan_safety_tests',
   'tests/netchan_safety_tests.cpp',
@@ -2607,6 +2776,32 @@ collision_capsule_trace_tests = executable('fnql_collision_capsule_trace_tests',
 )
 test('fnql_collision_capsule_trace', collision_capsule_trace_tests)
 
+cm_readonly_trace_deps = [thread_dep]
+if libm.found()
+  cm_readonly_trace_deps += libm
+endif
+cm_readonly_trace_tests = executable('fntech3_cm_readonly_trace_tests',
+  [
+    'tests/cm_readonly_trace_tests.cpp',
+    'tests/cm_readonly_c_caller.c',
+    'code/qcommon/cm_readonly.c',
+    'code/qcommon/cm_trace.c',
+    'code/qcommon/cm_patch.c',
+    'code/qcommon/cm_test.c',
+    'code/qcommon/cm_polylib.c',
+    'code/qcommon/cm_mohaa_terrain.c',
+    'code/qcommon/cm_mohaa_fence.c',
+    'code/qcommon/jobs.cpp',
+    'code/qcommon/q_math.c',
+    'code/qcommon/q_shared.c',
+  ],
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  dependencies: cm_readonly_trace_deps,
+)
+test('fntech3_cm_readonly_trace', cm_readonly_trace_tests, timeout: 90)
+
 stvef_server_policy_tests = executable('fntech3_stvef_server_policy_tests',
   [
     'tests/stvef_server_policy_tests.cpp',
@@ -2801,6 +2996,23 @@ zmq_endpoint_tests = executable('fnql_zmq_endpoint_tests',
   cpp_args: common_cpp_args,
 )
 test('fnql_zmq_endpoint', zmq_endpoint_tests)
+
+profile_tracer_tests = executable('fntech3_profile_tracer_tests',
+  [
+    'tests/profile_tracer_tests.cpp',
+    'tests/profile_tracer_c_caller.c',
+    'code/qcommon/profile.cpp',
+  ],
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args + ['-DCOM_PROFILE_STANDALONE=1'],
+  cpp_args: common_cpp_args + ['-DCOM_PROFILE_STANDALONE=1'],
+  dependencies: [dependency('threads')],
+)
+test('fntech3_profile_tracer', profile_tracer_tests)
+test('fntech3_profile_tracer_source', python,
+  args: files('tests/profile_tracer_source_tests.py'),
+  workdir: meson.current_source_dir(),
+)
 
 if get_option('glx-tests')
   glx_logic_tests = executable('fnql_glx_logic_tests',

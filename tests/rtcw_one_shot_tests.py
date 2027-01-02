@@ -204,6 +204,7 @@ struct Q3SoundWorld {
  Device device;Device *device_=&device;std::array<SoundVoice,96> oneShots_;OneShots rtcwOneShots_;int listenerNumber_=0,plays=0,slot=-1,age=0;
  void StartRTCWSound(int,int,int,SoundSample *,const float *,int);
  void CleanupFinishedVoices();
+ void BumpOneShotGeneration(const SoundVoice *){}
  void PlayOneShot(SoundVoice *voice,int,int,int,SoundSample *,const float *,float,int now){++plays;slot=int(voice-oneShots_.data());age=now;voice->active=true;}
 };
 ''' + function(world, 'void Q3SoundWorld::StartRTCWSound(') + function(world, 'void Q3SoundWorld::CleanupFinishedVoices(') + r'''

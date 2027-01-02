@@ -33,6 +33,7 @@ qboolean RE_UpdateRuntimeMDRPose( qhandle_t handle, uint64_t ownerNonce,
 #include "../renderercommon/tr_levelshot.h"
 #include "../renderercommon/tr_screenshot_pending.h"
 #include "../renderercommon/tr_stvef_thumbnail.h"
+#include "../renderercommon/tr_capture_rows.h"
 #include "../compat/alice_saveshot.h"
 
 glconfig_t	glConfig;
@@ -276,6 +277,13 @@ cvar_t	*r_flares;
 cvar_t	*r_nobind;
 cvar_t	*r_singleShader;
 cvar_t	*r_roundImagesDown;
+cvar_t	*r_jobResample;
+cvar_t	*r_jobResampleMinPixels;
+cvar_t	*r_jobResampleGrain;
+cvar_t	*r_resampleLog;
+cvar_t	*r_jobSortDrawSurfs;
+cvar_t	*r_jobSortMinSurfs;
+cvar_t	*r_jobSortGrain;
 cvar_t	*r_colorMipLevels;
 cvar_t	*r_picmip;
 cvar_t *r_picmip2;
@@ -1440,6 +1448,39 @@ static qboolean R_ExpandScreenshotPattern( char *out, int outSize, const char *p
 }
 
 
+static int R_CaptureDispatchRowRange(
+	uint32_t rowCount,
+	uint32_t rowGrain,
+	trCaptureRowRangeFn_t callback,
+	void *context,
+	void *dispatchUser )
+{
+	(void)dispatchUser;
+	if ( !ri.Jobs_RunRangeSync ) {
+		return -1;
+	}
+	return ri.Jobs_RunRangeSync( rowCount, rowGrain, REF_JOB_PRIORITY_LOAD,
+		(refJobRangeFn_t)callback, context );
+}
+
+static void R_CaptureRowParallelPolicy( int *outAllowParallel, uint32_t *outMinPixels )
+{
+	*outAllowParallel = 0;
+	*outMinPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+
+	if ( ri.Jobs_RunRangeSync && ri.Jobs_WorkerCount && ri.Jobs_WorkerCount() > 0u &&
+		ri.Cvar_VariableIntegerValue &&
+		ri.Cvar_VariableIntegerValue( "cl_jobCaptureRowParallel" ) != 0 )
+	{
+		int minPx = ri.Cvar_VariableIntegerValue( "cl_jobCaptureRowMinPixels" );
+		*outAllowParallel = 1;
+		if ( minPx >= 0 ) {
+			*outMinPixels = (uint32_t)minPx;
+		}
+	}
+}
+
+
 /*
 ==================
 RB_TakeScreenshotPNG
@@ -1450,13 +1491,26 @@ qboolean RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *
 	byte *buffer;
 	size_t offset = 0, memcount;
 	int padlen;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profCap;
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.readback", "png",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 
 	buffer = RB_ReadPixels( x, y, width, height, &offset, &padlen, 0 );
 	if ( !buffer ) {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profCap, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		ri.Printf( PRINT_WARNING, "WARNING: %s was not written: the frame could not be read back.\n", fileName );
 		return qfalse;
 	}
 	memcount = ( width * 3 + padlen ) * height;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.encode", "png",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	R_GammaCorrect( buffer + offset, memcount );
 	R_ApplyScreenshotWatermark( buffer + offset, width, height, padlen );
@@ -1464,6 +1518,9 @@ qboolean RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *
 	R_SavePNG( fileName, width, height, buffer + offset, padlen );
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 	ri.Hunk_FreeTempMemory( buffer );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return qtrue;
 }
 
@@ -1484,12 +1541,25 @@ qboolean RB_TakeScreenshot( int x, int y, int width, int height, const char *fil
 	size_t offset, memcount;
 
 	offset = header_size;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profCap;
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.readback", "tga",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 	allbuf = RB_ReadPixels( x, y, width, height, &offset, &padlen, 0 );
 	if ( !allbuf ) {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profCap, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		ri.Printf( PRINT_WARNING, "WARNING: %s was not written: the frame could not be read back.\n", fileName );
 		return qfalse;
 	}
 	buffer = allbuf + offset - header_size;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)( ( width * 3 + padlen ) * height ), 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.encode", "tga",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	Com_Memset( buffer, 0, header_size );
 	buffer[2] = 2;		// uncompressed type
@@ -1506,25 +1576,44 @@ qboolean RB_TakeScreenshot( int x, int y, int width, int height, const char *fil
 	R_ApplyScreenshotWatermark( allbuf + offset, width, height, padlen );
 
 	// swap rgb to bgr and remove padding from line endings
-	srcptr = destptr = allbuf + offset;
-	endmem = srcptr + (linelen + padlen) * height;
-
-	while(srcptr < endmem)
 	{
-		endline = srcptr + linelen;
+		int allowParallel = 0;
+		uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+		R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
 
-		while(srcptr < endline)
+		if ( padlen == 0 && allowParallel &&
+			R_CaptureConvertRgb24ToBgr24Rows(
+				allbuf + offset, allbuf + offset,
+				(uint32_t)width, (uint32_t)height,
+				(uint32_t)linelen, (uint32_t)linelen,
+				0, allowParallel, minPixels, 0u,
+				R_CaptureDispatchRowRange, NULL, NULL ) == TR_CAPTURE_OK )
 		{
-			temp = srcptr[0];
-			*destptr++ = srcptr[2];
-			*destptr++ = srcptr[1];
-			*destptr++ = temp;
-
-			srcptr += 3;
+			/* Converted in parallel across independent rows. */
 		}
+		else
+		{
+			srcptr = destptr = allbuf + offset;
+			endmem = srcptr + (linelen + padlen) * height;
 
-		// Skip the pad
-		srcptr += padlen;
+			while(srcptr < endmem)
+			{
+				endline = srcptr + linelen;
+
+				while(srcptr < endline)
+				{
+					temp = srcptr[0];
+					*destptr++ = srcptr[2];
+					*destptr++ = srcptr[1];
+					*destptr++ = temp;
+
+					srcptr += 3;
+				}
+
+				// Skip the pad
+				srcptr += padlen;
+			}
+		}
 	}
 
 	memcount = linelen * height;
@@ -1533,6 +1622,9 @@ qboolean RB_TakeScreenshot( int x, int y, int width, int height, const char *fil
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 
 	ri.Hunk_FreeTempMemory( allbuf );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)( memcount + header_size ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return qtrue;
 }
 
@@ -1547,13 +1639,26 @@ qboolean RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char 
 	byte *buffer;
 	size_t offset = 0, memcount;
 	int padlen;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profCap;
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.readback", "jpeg",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 
 	buffer = RB_ReadPixels(x, y, width, height, &offset, &padlen, 0);
 	if ( !buffer ) {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profCap, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		ri.Printf( PRINT_WARNING, "WARNING: %s was not written: the frame could not be read back.\n", fileName );
 		return qfalse;
 	}
 	memcount = (width * 3 + padlen) * height;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.encode", "jpeg",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	// gamma correction
 	R_GammaCorrect( buffer + offset, memcount );
@@ -1562,6 +1667,9 @@ qboolean RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char 
 	ri.CL_SaveJPG( fileName, r_screenshotJpegQuality->integer, width, height, buffer + offset, padlen );
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 	ri.Hunk_FreeTempMemory( buffer );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return qtrue;
 }
 
@@ -1645,15 +1753,29 @@ qboolean RB_TakeScreenshotBMP( int x, int y, int width, int height, const char *
 
 	// swap rgb to bgr and add line padding
 	if ( scanpad == 0 && padlen == 0 ) {
-		// fastest case
-		srcptr = destptr = allbuf + offset;
-		endmem = srcptr + scanlen * height;
-		while ( srcptr < endmem ) {
-			temp[0] = srcptr[0];
-			destptr[0] = srcptr[2];
-			destptr[2] = temp[0];
-			destptr += 3;
-			srcptr += 3;
+		int allowParallel = 0;
+		uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+		R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
+
+		if ( allowParallel &&
+			R_CaptureConvertRgb24ToBgr24Rows(
+				allbuf + offset, allbuf + offset,
+				(uint32_t)width, (uint32_t)height,
+				(uint32_t)scanlen, (uint32_t)scanlen,
+				0, allowParallel, minPixels, 0u,
+				R_CaptureDispatchRowRange, NULL, NULL ) == TR_CAPTURE_OK ) {
+			/* Converted in parallel across independent rows. */
+		} else {
+			// fastest case
+			srcptr = destptr = allbuf + offset;
+			endmem = srcptr + scanlen * height;
+			while ( srcptr < endmem ) {
+				temp[0] = srcptr[0];
+				destptr[0] = srcptr[2];
+				destptr[2] = temp[0];
+				destptr += 3;
+				srcptr += 3;
+			}
 		}
 	} else {
 		// move destination buffer forward if source padding is greater than for BMP
@@ -2468,6 +2590,22 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 
 	cBuf = PADP(cmd->captureBuffer, packAlign);
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profAviRead;
+		R_ProfileBegin( &profAviRead, COM_PROF_CAT_CAPTURE, "capture.avi.readback", "vk",
+			0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#ifdef USE_VULKAN
+		if ( !vk_read_pixels( cBuf, 0, 0, cmd->width, cmd->height ) ) {
+			R_ProfileEnd( &profAviRead, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+			return (const void *)( cmd + 1 );
+		}
+#else
+		qglReadPixels(0, 0, cmd->width, cmd->height, GL_RGB, GL_UNSIGNED_BYTE, cBuf);
+#endif
+		R_ProfileEnd( &profAviRead, 1u, (uint64_t)( padwidth * cmd->height ), 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 #ifdef USE_VULKAN
 	if ( !vk_read_pixels( cBuf, 0, 0, cmd->width, cmd->height ) ) {
 		return (const void *)( cmd + 1 );
@@ -2475,9 +2613,71 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 #else
 	qglReadPixels(0, 0, cmd->width, cmd->height, GL_RGB, GL_UNSIGNED_BYTE, cBuf);
 #endif
+#endif
 
 	memcount = padwidth * cmd->height;
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profAviEnc;
+		R_ProfileBegin( &profAviEnc, COM_PROF_CAT_CAPTURE, "capture.avi.encode",
+			cmd->motionJpeg ? "mjpeg" : "raw", 0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		// gamma correction
+		R_GammaCorrect( cBuf, memcount );
+
+		if ( cmd->motionJpeg )
+		{
+			memcount = ri.CL_SaveJPGToBuffer( cmd->encodeBuffer, linelen * cmd->height,
+				r_aviMotionJpegQuality->integer,
+				cmd->width, cmd->height, cBuf, padlen );
+			R_ProfileEnd( &profAviEnc, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+			ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, memcount);
+		}
+		else
+		{
+			int allowParallel = 0;
+			uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+			R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
+
+			if ( R_CaptureConvertRgb24ToBgr24Rows(
+					cBuf, cmd->encodeBuffer,
+					(uint32_t)cmd->width, (uint32_t)cmd->height,
+					(uint32_t)padwidth, (uint32_t)avipadwidth,
+					0, allowParallel, minPixels, 0u,
+					allowParallel ? R_CaptureDispatchRowRange : NULL,
+					NULL, NULL ) != TR_CAPTURE_OK )
+			{
+				byte *lineend, *memend;
+				byte *srcptr, *destptr;
+
+				srcptr = cBuf;
+				destptr = cmd->encodeBuffer;
+				memend = srcptr + memcount;
+
+				// swap R and B and remove line paddings
+				while(srcptr < memend)
+				{
+					lineend = srcptr + linelen;
+					while(srcptr < lineend)
+					{
+						*destptr++ = srcptr[2];
+						*destptr++ = srcptr[1];
+						*destptr++ = srcptr[0];
+						srcptr += 3;
+					}
+
+					Com_Memset(destptr, '\0', avipadlen);
+					destptr += avipadlen;
+
+					srcptr += padlen;
+				}
+			}
+
+			R_ProfileEnd( &profAviEnc, 1u, (uint64_t)( avipadwidth * cmd->height ), 0, 0, COM_PROF_OUTCOME_OK );
+			ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
+		}
+	}
+#else
 	// gamma correction
 	R_GammaCorrect( cBuf, memcount );
 
@@ -2490,33 +2690,47 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 	}
 	else
 	{
-		byte *lineend, *memend;
-		byte *srcptr, *destptr;
+		int allowParallel = 0;
+		uint32_t minPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
+		R_CaptureRowParallelPolicy( &allowParallel, &minPixels );
 
-		srcptr = cBuf;
-		destptr = cmd->encodeBuffer;
-		memend = srcptr + memcount;
-
-		// swap R and B and remove line paddings
-		while(srcptr < memend)
+		if ( R_CaptureConvertRgb24ToBgr24Rows(
+				cBuf, cmd->encodeBuffer,
+				(uint32_t)cmd->width, (uint32_t)cmd->height,
+				(uint32_t)padwidth, (uint32_t)avipadwidth,
+				0, allowParallel, minPixels, 0u,
+				allowParallel ? R_CaptureDispatchRowRange : NULL,
+				NULL, NULL ) != TR_CAPTURE_OK )
 		{
-			lineend = srcptr + linelen;
-			while(srcptr < lineend)
+			byte *lineend, *memend;
+			byte *srcptr, *destptr;
+
+			srcptr = cBuf;
+			destptr = cmd->encodeBuffer;
+			memend = srcptr + memcount;
+
+			// swap R and B and remove line paddings
+			while(srcptr < memend)
 			{
-				*destptr++ = srcptr[2];
-				*destptr++ = srcptr[1];
-				*destptr++ = srcptr[0];
-				srcptr += 3;
+				lineend = srcptr + linelen;
+				while(srcptr < lineend)
+				{
+					*destptr++ = srcptr[2];
+					*destptr++ = srcptr[1];
+					*destptr++ = srcptr[0];
+					srcptr += 3;
+				}
+
+				Com_Memset(destptr, '\0', avipadlen);
+				destptr += avipadlen;
+
+				srcptr += padlen;
 			}
-
-			Com_Memset(destptr, '\0', avipadlen);
-			destptr += avipadlen;
-
-			srcptr += padlen;
 		}
 
 		ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
 	}
+#endif
 
 	return (const void *)(cmd + 1);
 }
@@ -2953,6 +3167,8 @@ static void R_Register( void )
 
 	// make sure all the commands added here are also removed in R_Shutdown
 	ri.Cmd_AddCommand( "imagelist", R_ImageList_f );
+	ri.Cmd_AddCommand( "r_resampleStats", R_ResampleStats_f );
+	ri.Cmd_AddCommand( "r_drawSortStats", R_DrawSortStats_f );
 	ri.Cmd_AddCommand( "shaderlist", R_ShaderList_f );
 	ri.Cmd_AddCommand( "skinlist", R_SkinList_f );
 	ri.Cmd_AddCommand( "modellist", R_Modellist_f );
@@ -3039,6 +3255,27 @@ static void R_Register( void )
 	ri.Cvar_SetDescription( r_neatsky, "Disables texture mipping for skies." );
 	r_roundImagesDown = ri.Cvar_Get ("r_roundImagesDown", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );
 	ri.Cvar_SetDescription( r_roundImagesDown, "When images are scaled, round images down instead of up." );
+	r_jobResample = ri.Cvar_Get( "r_jobResample", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobResample, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobResample, "Parallelize ResampleTexture rows through the shared engine job pool when workers are enabled." );
+	r_jobResampleMinPixels = ri.Cvar_Get( "r_jobResampleMinPixels", "65536", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobResampleMinPixels, "0", "1073741824", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobResampleMinPixels, "Minimum output pixel count before ResampleTexture dispatches parallel row chunks." );
+	r_jobResampleGrain = ri.Cvar_Get( "r_jobResampleGrain", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobResampleGrain, "0", "32768", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobResampleGrain, "Rows per chunk for parallel ResampleTexture dispatch (0 = automatic)." );
+	r_resampleLog = ri.Cvar_Get( "r_resampleLog", "0", 0 );
+	ri.Cvar_CheckRange( r_resampleLog, "0", "2", CV_INTEGER );
+	ri.Cvar_SetDescription( r_resampleLog, "Diagnostic ResampleTexture logging (0 = off, 1 = registration summary, 2 = per-texture + summary)." );
+	r_jobSortDrawSurfs = ri.Cvar_Get( "r_jobSortDrawSurfs", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobSortDrawSurfs, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobSortDrawSurfs, "Parallelize draw-surface radix sorting through the shared engine job pool when workers are enabled." );
+	r_jobSortMinSurfs = ri.Cvar_Get( "r_jobSortMinSurfs", "32768", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobSortMinSurfs, "0", "131072", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobSortMinSurfs, "Minimum view draw-surface count before parallel draw sorting is dispatched." );
+	r_jobSortGrain = ri.Cvar_Get( "r_jobSortGrain", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobSortGrain, "0", "131072", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobSortGrain, "Draw surfaces per chunk for parallel draw sorting (0 = automatic)." );
 	r_colorMipLevels = ri.Cvar_Get ("r_colorMipLevels", "0", CVAR_LATCH );
 	ri.Cvar_SetDescription( r_colorMipLevels, "Debugging tool to artificially color different mipmap levels so that they are more apparent." );
 	// Alice ships detail stages off and switches them while drawing, from its
@@ -4165,6 +4402,7 @@ void R_Init( void ) {
 	InitOpenGL();
 
 	R_InitImages();
+	R_DrawSortResetStats();
 
 	VarInfo();
 
@@ -4232,6 +4470,8 @@ static void RE_Shutdown( refShutdownCode_t code ) {
 	ri.Cmd_RemoveCommand( "screenshotPNG" );
 	ri.Cmd_RemoveCommand( "screenshot" );
 	ri.Cmd_RemoveCommand( "imagelist" );
+	ri.Cmd_RemoveCommand( "r_resampleStats" );
+	ri.Cmd_RemoveCommand( "r_drawSortStats" );
 	ri.Cmd_RemoveCommand( "shaderlist" );
 	ri.Cmd_RemoveCommand( "skinlist" );
 	ri.Cmd_RemoveCommand( "gfxinfo" );
@@ -4313,6 +4553,7 @@ Touch all images to make sure they are resident
 =============
 */
 static void RE_EndRegistration( void ) {
+	R_ResampleStatsLogRegistration();
 #ifdef USE_VULKAN
 	vk_wait_idle();
 	// command buffer is not in recording state at this stage

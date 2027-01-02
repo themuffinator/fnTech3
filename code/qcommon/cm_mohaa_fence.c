@@ -610,17 +610,18 @@ void CMod_LoadMOHAAFence( const mohaa_translation_t *translation ) {
 	cm.mohaaFence = fence;
 }
 
-qboolean CM_MOHAA_TraceThroughFence( const vec3_t start, const vec3_t end,
+qboolean CM_MOHAA_TraceThroughFenceReadOnly( const cmMOHAAFence_t *fence,
+	const void *brushSidesBase, const vec3_t start, const vec3_t end,
 	const void *brushSide, float traceFraction ) {
 	const cbrushside_t *side = (const cbrushside_t *)brushSide;
-	const cmMOHAAFence_t *fence = cm.mohaaFence;
+	const cbrushside_t *base = (const cbrushside_t *)brushSidesBase;
 	const cmMOHAAFenceMask_t *mask;
 	const dsideEquationMOHAA_t *eq = NULL;
 	ptrdiff_t sideIndex;
 	vec3_t hitPos;
 	int i;
 
-	if ( !fence || !side || !side->plane ) {
+	if ( !fence || !base || !side || !side->plane ) {
 		return qtrue;
 	}
 	if ( side->shaderNum < 0 || side->shaderNum >= fence->numShaders ) {
@@ -634,7 +635,7 @@ qboolean CM_MOHAA_TraceThroughFence( const vec3_t start, const vec3_t end,
 		return qfalse;
 	}
 
-	sideIndex = side - cm.brushsides;
+	sideIndex = side - base;
 	if ( sideIndex < 0 || sideIndex >= fence->numBrushSides ) {
 		return qtrue;
 	}
@@ -649,6 +650,12 @@ qboolean CM_MOHAA_TraceThroughFence( const vec3_t start, const vec3_t end,
 			- (float)SURFACE_CLIP_EPSILON * side->plane->normal[i];
 	}
 	return CM_MOHAA_SampleFenceMask( mask, eq, hitPos );
+}
+
+qboolean CM_MOHAA_TraceThroughFence( const vec3_t start, const vec3_t end,
+	const void *brushSide, float traceFraction ) {
+	return CM_MOHAA_TraceThroughFenceReadOnly( cm.mohaaFence, cm.brushsides,
+		start, end, brushSide, traceFraction );
 }
 
 #endif /* !CM_MOHAA_FENCE_STANDALONE */

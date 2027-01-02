@@ -24,11 +24,13 @@ def function(source, signature):
 
 HARNESS = r'''
 #include <assert.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "code/qcommon/game_profile.h"
+#include "code/renderercommon/tr_image_resample.h"
 #undef assert
 #define assert(test) do { if (!(test)) { fprintf(stderr,"check failed at line %d: %s\n",__LINE__,#test); exit(1); } } while(0)
 typedef unsigned char byte;
@@ -44,9 +46,16 @@ enum { ERR_DROP, MAX_TEXTURE_SIZE=16384 };
 #define Com_Memcpy memcpy
 #define Com_Memset memset
 typedef struct { int integer; } cvar_t;
+typedef enum { REF_JOB_PRIORITY_FOREGROUND = 0, REF_JOB_PRIORITY_LOAD = 1, REF_JOB_PRIORITY_BACKGROUND = 2 } refJobPriority_t;
+typedef int (*refJobRangeFn_t)( uint32_t begin, uint32_t end, void *context );
+enum { PRINT_ALL = 0 };
 static cvar_t simple={1}, picmip={0}, picmip2={0}, roundDown={0}, noMip={0}, colorMip={0};
+static cvar_t jobResample={0}, jobResampleMinPixels={65536}, jobResampleGrain={0}, resampleLog={0};
 static cvar_t *r_simpleMipMaps=&simple, *r_picmip=&picmip, *r_picmip2=&picmip2;
 static cvar_t *r_roundImagesDown=&roundDown, *r_nomip=&noMip, *r_colorMipLevels=&colorMip;
+static cvar_t *r_jobResample=&jobResample, *r_jobResampleMinPixels=&jobResampleMinPixels;
+static cvar_t *r_jobResampleGrain=&jobResampleGrain, *r_resampleLog=&resampleLog;
+static trResampleStats_t s_resampleStats;
 static struct { int maxTextureSize; } glConfig;
 static struct { int mapLoading; } tr;
 typedef struct { int width,height,flags,internalFormat,uploadWidth,uploadHeight,srgbDecode; } image_t;
@@ -68,9 +77,13 @@ static void Release(void *pointer) {
     for(n=0;n<16;++n) assert(entry->base[n]==0xa5 && entry->base[16+entry->size+n]==0xa5);
     free(entry->base); --allocationCount;
 }
-static void Error(int code,const char *text) { (void)code; fprintf(stderr,"%s\n",text); exit(1); }
+static void Error(int code,const char *fmt,...) { va_list ap; (void)code; va_start(ap,fmt); vfprintf(stderr,fmt,ap); va_end(ap); fprintf(stderr,"\n"); exit(1); }
+static void Print(int level,const char *fmt,...) { (void)level; (void)fmt; }
 static struct { void *(*Hunk_AllocateTempMemory)(int); void (*Hunk_FreeTempMemory)(void *);
-    void (*Error)(int,const char *); comGameId_t gameId; } ri={Allocate,Release,Error,COM_GAME_QUAKE3};
+    void (*Error)(int,const char *,...); void (*Printf)(int,const char *,...);
+    int64_t (*Microseconds)(void); uint32_t (*Jobs_WorkerCount)(void);
+    int (*Jobs_RunRangeSync)(uint32_t,uint32_t,refJobPriority_t,refJobRangeFn_t,void *);
+    comGameId_t gameId; } ri={Allocate,Release,Error,Print,NULL,NULL,NULL,COM_GAME_QUAKE3};
 static void R_LightScaleTexture(byte *p,int w,int h,int gamma) { (void)p;(void)w;(void)h;(void)gamma; }
 static void R_ColorShiftLightingBytes(byte *in,byte *out,int hdr) { (void)in;(void)out;(void)hdr; }
 static void R_BlendOverTexture(byte *p,int n,int level) { (void)p;(void)n;(void)level; assert(0); }
@@ -191,6 +204,7 @@ class ImageMipmapTests(unittest.TestCase):
             with self.subTest(renderer=renderer), tempfile.TemporaryDirectory(prefix='image-mips-') as folder:
                 production = (ROOT / f'code/{renderer}/tr_image.c').read_text()
                 functions = '\n'.join(function(production, signature) for signature in (
+                    'static int R_ResampleDispatchAdapter(',
                     'static void ResampleTexture(', 'static void R_MipMap2(', 'static void R_MipMap(',
                     'static void Upload32(' if renderer == 'renderer' else 'static void generate_image_upload_data('))
                 source = HARNESS.replace('PRODUCTION', functions)
@@ -207,7 +221,8 @@ class ImageMipmapTests(unittest.TestCase):
                 cpp.write_text(source)
                 sanitizer = [] if os.name == 'nt' else ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
                 built = subprocess.run([compiler, *compiler_target_args(compiler), '-std=c11', '-O1',
-                    '-D_CRT_SECURE_NO_WARNINGS', *sanitizer, '-I', str(ROOT), str(cpp), '-o', str(exe)],
+                    '-D_CRT_SECURE_NO_WARNINGS', *sanitizer, '-I', str(ROOT), str(cpp),
+                    str(ROOT / 'code/renderercommon/tr_image_resample.c'), '-o', str(exe)],
                     cwd=ROOT, capture_output=True, text=True, timeout=120)
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
                 options = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}

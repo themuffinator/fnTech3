@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "jobs.h"
 #include "../compat/game_abi_adapter.h"
 #include "cvar_integer.h"
 #include "cvar_retail_bounds.h"
@@ -175,6 +176,10 @@ Cvar_FindVar
 static cvar_t *Cvar_FindVar( const char *var_name ) {
 	cvar_t	*var;
 	long hash;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Cvar_FindVar" );
+#endif
 
 	if ( !var_name )
 		return NULL;
@@ -487,6 +492,10 @@ cvar_t *Cvar_Get( const char *var_name, const char *var_value, int flags ) {
 	long	hash;
 	int	index;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Cvar_Get" );
+#endif
+
 	if ( !var_name || !var_value ) {
 		Com_Error( ERR_FATAL, "Cvar_Get: NULL parameter" );
 	}
@@ -770,6 +779,10 @@ Cvar_Set2
 */
 cvar_t *Cvar_Set2( const char *var_name, const char *value, qboolean force ) {
 	cvar_t	*var;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Cvar_Set2" );
+#endif
 
 //	Com_DPrintf( "Cvar_Set2: %s %s\n", var_name, value );
 

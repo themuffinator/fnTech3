@@ -1690,7 +1690,10 @@ class WebUiWiringTests(unittest.TestCase):
                 self.assertIn('ri.Cmd_AddCommand( "advertlist", R_AdvertisementList_f );', tr_init)
                 self.assertIn('ri.Cmd_RemoveCommand( "advertlist" );', tr_init)
 
-                self.assertIn("R_AddWorldSurfaces ();\n\n\tR_UpdateAdvertisements();", tr_main)
+                self.assertRegex(
+                    tr_main,
+                    r"R_AddWorldSurfaces\s*\(\s*\);\s*(?:#endif\s*)?R_UpdateAdvertisements\(\);",
+                )
 
                 if renderer in ("renderervk",):
                     self.assertNotIn("R_QueueAdvertisementQueryCmd();", tr_main)

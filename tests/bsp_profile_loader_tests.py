@@ -206,6 +206,7 @@ static qboolean Q3TestBSP_TranslateToV46(const void *data, int length,
     out->data = header; out->length = sizeof(*header); return qtrue;
 }
 static void CM_Q3TestCurveRules() { ++q3testCurveRules; }
+static void CM_ReadOnlyMapLoaded(void) {}
 /* The renderers rebuild a world with terrain, static models or decals into
    a new buffer, which replaces the translation; one with none keeps it. The
    map's own name finds its decal file. */

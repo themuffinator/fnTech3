@@ -27,6 +27,7 @@ extern "C" {
 #include "snd_local.h"
 #include "snd_public.h"
 #include "../../qcommon/cm_public.h"
+#include "../../qcommon/jobs.h"
 }
 
 #include "../client_cpp.h"
@@ -218,6 +219,9 @@ S_StartSoundVolume
 */
 extern "C" void S_StartSoundVolume( vec3_t origin, int entnum, int entchannel, sfxHandle_t sfx, float volume )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "S_StartSoundVolume" );
+#endif
 	if ( Com_GameIsRitual() ) {
 		// Alice's 32 voices are the engine's own; nothing else may take one.
 		S_AliceStartSound( origin, entnum, entchannel, sfx, volume, -1.0f );
@@ -822,6 +826,9 @@ S_Update
 */
 extern "C" void S_Update( int msec )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "S_Update" );
+#endif
 	// Alice's pause, fade, s_volume and loop reaping come before the mix.
 	S_AliceSoundUpdate();
 	if ( si.Update ) {
@@ -845,6 +852,8 @@ S_DisableSounds
 */
 extern "C" void S_DisableSounds( void )
 {
+	Jobs_ScopeClose( JOB_SCOPE_MASK_SOUND );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_SOUND );
 	S_AliceSoundStopAll();
 	if( si.DisableSounds ) {
 		si.DisableSounds();
@@ -862,6 +871,9 @@ extern "C" void S_BeginRegistration( void )
 	if ( si.BeginRegistration ) {
 		si.BeginRegistration();
 	}
+	if ( si.Shutdown ) {
+		Jobs_ScopeOpen( JOB_SCOPE_MASK_SOUND );
+	}
 }
 
 
@@ -872,6 +884,9 @@ S_RegisterSound
 */
 extern "C" sfxHandle_t	S_RegisterSound( const char *sample, qboolean compressed )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "S_RegisterSound" );
+#endif
 	if ( !sample || !*sample ) {
 		Com_Printf( "NULL sound\n" );
 		return 0;
@@ -1395,6 +1410,7 @@ extern "C" void S_Init( void )
 				Com_Printf( S_COLOR_YELLOW "WARNING: audio is currently muted by the window focus/minimize settings.\n" );
 			}
 			Com_Printf( "Sound initialization successful.\n" );
+			Jobs_ScopeOpen( JOB_SCOPE_MASK_SOUND );
 		} else {
 			si = {};
 			Cvar_Set( "s_backendActive", "none" );
@@ -1416,6 +1432,11 @@ S_Shutdown
 */
 extern "C" void S_Shutdown( void )
 {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "S_Shutdown" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_SOUND );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_SOUND );
 	jkaQuietSoundRegistration = false;
 	Cmd_RemoveCommand( "streamingsound" );
 	Cmd_RemoveCommand( "queuemusic" );

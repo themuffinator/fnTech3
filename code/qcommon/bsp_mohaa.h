@@ -286,7 +286,7 @@ typedef struct {
 	int							numSphereLightVis;
 } mohaa_translation_t;
 
-static void MOHAA_SetError( char *error, const size_t errorSize, const char *message )
+static ID_INLINE void MOHAA_SetError( char *error, const size_t errorSize, const char *message )
 {
 	if ( !error || !errorSize ) {
 		return;
@@ -294,7 +294,7 @@ static void MOHAA_SetError( char *error, const size_t errorSize, const char *mes
 	Q_strncpyz( error, message, (int)errorSize );
 }
 
-static qboolean MOHAA_LumpValid( const lump_t *lump, const int inputLength )
+static ID_INLINE qboolean MOHAA_LumpValid( const lump_t *lump, const int inputLength )
 {
 	const int32_t offset = LittleLong( lump->fileofs );
 	const int32_t length = LittleLong( lump->filelen );
@@ -308,7 +308,7 @@ static qboolean MOHAA_LumpValid( const lump_t *lump, const int inputLength )
 	return qtrue;
 }
 
-static qboolean MOHAA_LumpCount( const lump_t *lump, const int recordSize, int *count )
+static ID_INLINE qboolean MOHAA_LumpCount( const lump_t *lump, const int recordSize, int *count )
 {
 	const int32_t length = LittleLong( lump->filelen );
 
@@ -319,7 +319,7 @@ static qboolean MOHAA_LumpCount( const lump_t *lump, const int recordSize, int *
 	return qtrue;
 }
 
-static qboolean MOHAA_AppendLump( int *length, const int bytes, int *offset )
+static ID_INLINE qboolean MOHAA_AppendLump( int *length, const int bytes, int *offset )
 {
 	int aligned;
 
@@ -346,7 +346,7 @@ directory; no index inside a record is followed here, because the loaders
 validate those themselves.
 ==================
 */
-static qboolean MOHAA_TranslateToV46(
+static ID_INLINE qboolean MOHAA_TranslateToV46(
 	const void *inputData,
 	const int inputLength,
 	void *( *allocFn )( int ),

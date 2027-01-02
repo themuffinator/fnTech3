@@ -65,6 +65,10 @@ static bool ContentsHoldLiquid( int contents ) {
 	return CM_LiquidContentsForGame( AudioGame(), contents ) != 0;
 }
 
+static int LiquidMask() {
+	return CM_LiquidMaskForGame( AudioGame() );
+}
+
 cvar_t *s_alReverb = nullptr;
 cvar_t *s_alOcclusion = nullptr;
 cvar_t *s_alReverbGain = nullptr;
@@ -78,6 +82,9 @@ cvar_t *s_alAudioZones = nullptr;
 cvar_t *s_alSourceClassDebug = nullptr;
 cvar_t *s_alSoundStartDebug = nullptr;
 cvar_t *s_alAutoRecover = nullptr;
+cvar_t *s_jobAudioTraces = nullptr;
+cvar_t *s_jobAudioMinRays = nullptr;
+cvar_t *s_jobAudioGrain = nullptr;
 
 struct Vec3f {
 	float v[3];
@@ -1382,6 +1389,12 @@ static EnvironmentState EvaluateListenerEnvironment( const float *listenerOrigin
 		return state;
 	}
 
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profEnv{};
+	Com_ProfileBeginFast( &profEnv, COM_PROF_CAT_AUDIO, "audio.trace.environment", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
+
 	const vec3_t probes[6] = {
 		{ 1.0f, 0.0f, 0.0f },
 		{ -1.0f, 0.0f, 0.0f },
@@ -1441,6 +1454,9 @@ static EnvironmentState EvaluateListenerEnvironment( const float *listenerOrigin
 
 	SetEnvironmentPreset( state, presetIndex );
 	state.outdoors = outdoors ? qtrue : qfalse;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profEnv, 11u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return state;
 }
 
@@ -1552,6 +1568,11 @@ static float ComputeOcclusionFactor( const float *listenerOrigin, const float *s
 	}
 
 	vec3_t samplePoint;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profOcc{};
+	Com_ProfileBeginFast( &profOcc, COM_PROF_CAT_AUDIO, "audio.trace.occlusion", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	ResolveOcclusionSamplePoint( sourceOrigin, toSource, samplePoint );
 
 	const bool centerBlocked = TraceBlocked( listenerOrigin, samplePoint ) != qfalse;
@@ -1571,6 +1592,9 @@ static float ComputeOcclusionFactor( const float *listenerOrigin, const float *s
 		VectorMA( samplePoint, -spread, vertical, shifted );
 		AddOcclusionProbe( listenerOrigin, shifted, blocked, total );
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profOcc, static_cast<uint32_t>( total ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	const float strength = ( s_alOcclusionStrength != nullptr ) ? s_alOcclusionStrength->value : 1.0f;
 	return occ::ApplyStrength( occ::OcclusionFromProbeHits( blocked, total, centerBlocked ), strength );
@@ -1627,4 +1651,105 @@ static void UpdateSmoothedListenerVelocity( Vec3f &smoothed, const float *rawVel
 	smoothed.v[0] = LerpFloat( smoothed.v[0], velocity[0], blend );
 	smoothed.v[1] = LerpFloat( smoothed.v[1], velocity[1], blend );
 	smoothed.v[2] = LerpFloat( smoothed.v[2], velocity[2], blend );
+}
+
+namespace awb = fnql_audio_world_batch;
+
+struct ReadOnlyWorldQueryAdapter {
+	const cmWorldReadOnly_t *world = nullptr;
+	cmTraceScratchPool_t *scratchPool = nullptr;
+};
+
+static awb::QueryStatus AudioReadOnlyTraceRay(
+	const void * /*worldPtr*/,
+	uint32_t workerIndex,
+	const float start[3],
+	const float end[3],
+	int brushmask,
+	awb::RayHit *outHit,
+	void *opsUser ) {
+	const ReadOnlyWorldQueryAdapter *adapter = static_cast<const ReadOnlyWorldQueryAdapter *>( opsUser );
+	if ( adapter == nullptr || adapter->world == nullptr || adapter->scratchPool == nullptr || outHit == nullptr ) {
+		return awb::QueryStatus::FallbackOwner;
+	}
+	cmTraceScratch_t *scratch = CM_WorldTracePoolGetScratch( adapter->scratchPool, workerIndex );
+	if ( scratch == nullptr ) {
+		return awb::QueryStatus::FallbackOwner;
+	}
+
+	trace_t trace;
+	const vec3_t zero = { 0.0f, 0.0f, 0.0f };
+	const cmReadOnlyStatus_t status = CM_WorldBoxTraceReadOnly(
+		adapter->world, scratch, &trace, start, end, zero, zero, 0, brushmask, qfalse );
+	if ( status != CM_RO_OK ) {
+		return ( status == CM_RO_FALLBACK_OWNER )
+			? awb::QueryStatus::FallbackOwner
+			: awb::QueryStatus::Error;
+	}
+
+	outHit->fraction = trace.fraction;
+	outHit->surfaceFlags = trace.surfaceFlags;
+	outHit->allsolid = trace.allsolid ? 1u : 0u;
+	outHit->startsolid = trace.startsolid ? 1u : 0u;
+	return awb::QueryStatus::Ok;
+}
+
+static awb::QueryStatus AudioReadOnlyPointContents(
+	const void * /*worldPtr*/,
+	uint32_t /*workerIndex*/,
+	const float point[3],
+	int *outContents,
+	void *opsUser ) {
+	const ReadOnlyWorldQueryAdapter *adapter = static_cast<const ReadOnlyWorldQueryAdapter *>( opsUser );
+	if ( adapter == nullptr || adapter->world == nullptr || outContents == nullptr ) {
+		return awb::QueryStatus::FallbackOwner;
+	}
+
+	int contents = 0;
+	const cmReadOnlyStatus_t status = CM_WorldPointContentsReadOnly( adapter->world, point, 0, &contents );
+	if ( status != CM_RO_OK ) {
+		return ( status == CM_RO_FALLBACK_OWNER )
+			? awb::QueryStatus::FallbackOwner
+			: awb::QueryStatus::Error;
+	}
+
+	*outContents = contents;
+	return awb::QueryStatus::Ok;
+}
+
+static awb::BatchConfig BuildAudioTraceBatchConfig() {
+	awb::BatchConfig cfg;
+	cfg.enabled = ( s_jobAudioTraces != nullptr && s_jobAudioTraces->integer != 0 );
+	const int minRays = ( s_jobAudioMinRays != nullptr )
+		? ClampInt( s_jobAudioMinRays->integer, 1, static_cast<int>( awb::kMaxMinParallelRays ) )
+		: static_cast<int>( awb::kDefaultMinParallelRays );
+	cfg.minParallelRays = static_cast<uint32_t>( minRays );
+	const int grain = ( s_jobAudioGrain != nullptr )
+		? ClampInt( s_jobAudioGrain->integer, 0, static_cast<int>( awb::kMaxGrain ) )
+		: 0;
+	cfg.grain = static_cast<uint32_t>( grain );
+	cfg.scopeMask = JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_SOUND;
+	cfg.priority = JOB_PRIORITY_FOREGROUND;
+	return cfg;
+}
+
+static EnvironmentState EnvironmentStateFromProbeResults(
+	const float *listenerOrigin,
+	awb::EnvProbeResult probes[awb::kEnvironmentProbeTotal] ) {
+	const auto &dirs = awb::EnvironmentProbeDirections();
+	for ( uint32_t i = 0; i < awb::kEnvironmentProbeTotal; ++i ) {
+		if ( probes[i].needsOwnerFallback != 0 ) {
+			const ProbeResult fallback = ProbeEnvironment( listenerOrigin, dirs[i].data(), kEnvironmentProbeDistance );
+			probes[i].distance = fallback.distance;
+			probes[i].blocked = fallback.blocked ? 1u : 0u;
+			probes[i].hitSky = fallback.hitSky ? 1u : 0u;
+			probes[i].needsOwnerFallback = 0u;
+		}
+	}
+
+	const awb::EnvClassification classification = awb::ClassifyEnvironmentProbes( probes );
+	EnvironmentState state;
+	SetEnvironmentPreset( state, classification.presetIndex );
+	state.outdoors = classification.outdoors ? qtrue : qfalse;
+	return state;
 }

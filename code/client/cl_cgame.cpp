@@ -23,9 +23,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 extern "C" {
 #include "client.h"
+#include "../qcommon/jobs.h"
 
 #include "../botlib/botlib.h"
 #include "../qcommon/cm_game_contract.h"
+#include "../qcommon/profile.h"
 }
 
 #include "client_cpp.h"
@@ -4146,6 +4148,15 @@ void CL_InitCGame( void ) {
 	info = cl.gameState.stringData + cl.gameState.stringOffsets[ CS_SERVERINFO ];
 	mapname = Info_ValueForKey( info, "mapname" );
 	Com_sprintf( cl.mapname, sizeof( cl.mapname ), "maps/%s.bsp", mapname );
+#ifdef FNTECH3_PROFILE_H
+	uint64_t ownLoadId = 0u;
+	if ( Com_ProfileGetLoadId() == 0u ) {
+		ownLoadId = Com_ProfileBeginLoad( mapname );
+	}
+	comProfileToken_t profCgameInit{};
+	Com_ProfileBeginFast( &profCgameInit, COM_PROF_CAT_LOAD, "load.client.cgame_init", mapname,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	// The local server's .ent override, when it runs this map with one.
 	CL_EntityOverrideCGameInit();
 
@@ -4257,6 +4268,11 @@ void CL_InitCGame( void ) {
 
 	// do not allow vid_restart for first time
 	cls.lastVidRestart = Sys_Milliseconds();
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_MAP );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profCgameInit, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	Com_ProfileEndLoad( ownLoadId, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 

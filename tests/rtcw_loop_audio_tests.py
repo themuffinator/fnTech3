@@ -196,6 +196,16 @@ using ALuint=unsigned;
 static void Com_Error(int,const char *,...){throw 1;}
 static struct {int state=CA_ACTIVE;} cls;
 static struct {int integer=1;} doppler;static auto *s_doppler=&doppler;
+static struct {int integer=0;} jobAudioTraces;static auto *s_jobAudioTraces=&jobAudioTraces;
+static unsigned Jobs_WorkerCount(){return 0u;}
+static int Sys_Milliseconds(){return 100;}
+#define VectorCopy(a,b) do{(b)[0]=(a)[0];(b)[1]=(a)[1];(b)[2]=(a)[2];}while(0)
+namespace awb {
+ struct VoiceQueryInput { unsigned voiceIndex=0, voiceGeneration=0, isLoop=0, estimatedRays=0; float sourceOrigin[3]{}; };
+ static unsigned EstimateVoiceRays(const float *, const float *){return 1u;}
+}
+struct EnvironmentState{};
+static EnvironmentState EvaluateListenerEnvironment(const float *){return {};}
 static float VectorLengthSquared(const float *v){return v[0]*v[0]+v[1]*v[1]+v[2]*v[2];}
 static std::int64_t micros=250000;
 static auto Sys_Microseconds(){return micros;}
@@ -229,8 +239,11 @@ struct SoundVoice{
  void ReleaseSource(Device &){source=0;}
  void Release(Device &){*this=SoundVoice{};}
 };
-struct Q3SoundWorld{
+ struct Q3SoundWorld{
  Device device;Device *device_=&device;std::array<SoundVoice,1024> loopVoices_;std::array<SoundVoice,2> oneShots_;
+ std::vector<unsigned> activeLoopIndices_;std::vector<awb::VoiceQueryInput> batchVoiceInputs_;
+ std::array<unsigned,2> oneShotGenerations_{};std::array<unsigned,1024> loopGenerations_{};
+ unsigned long long activeBatchUpdateId_=0;
  LoopFrame rtcwLoops_;fntech3::audio::stvef::AmbientLoopFrame stvefAmbientLoops_;
  fntech3::audio::jka::AmbientLoops jkaAmbientLoops_;
  bool loopFrameClearPending_=false;std::array<Vec,1024> entityOrigins_;
@@ -242,6 +255,11 @@ struct Q3SoundWorld{
  void ClearLoopingSoundsFrame();
  void Update(qboolean);
  void CleanupFinishedVoices(){}void RefreshEnvironment(){}
+ bool PrepareEnvironmentRefresh(int,bool &out){out=false;return false;}
+ void FinishEnvironmentRefresh(int,const EnvironmentState &){}
+ void BumpLoopGeneration(size_t){}
+ bool ResolveDueVoiceQueryOrigin(const SoundVoice &,int,float[3])const{return false;}
+ void ExecuteBatchedWorldQueries(int,bool &){}
  void MeasureJKAMouths(){assert(false);}
  void ApplyVoice(SoundVoice &voice,qboolean){assert(voice.source&&voice.rtcwLoop);++applied;}
  unsigned AllocateVoiceSourceForLoop(){return nextSource++;}

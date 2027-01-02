@@ -4945,7 +4945,21 @@ static const void *RB_SwapBuffers( const void *data ) {
 		}
 	}
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profPresent;
+		int64_t presentStart = R_ProfileEnabled() ? R_ProfileNowNs() : 0;
+		R_ProfileBegin( &profPresent, COM_PROF_CAT_RENDER_BACK, "render.glx.present", "glx",
+			0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+		ri.GLimp_EndFrame();
+		if ( profPresent.active ) {
+			const int64_t waitNs = R_ProfileNowNs() - presentStart;
+			R_ProfileEnd( &profPresent, 1u, 0u, waitNs > 0 ? waitNs : 0, 0, COM_PROF_OUTCOME_OK );
+		}
+	}
+#else
 	ri.GLimp_EndFrame();
+#endif
 
 #ifdef USE_FBO
 	FBO_BindMain();
@@ -5113,6 +5127,11 @@ RB_ExecuteRenderCommands
 ====================
 */
 void RB_ExecuteRenderCommands( const void *data ) {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profBack;
+	R_ProfileBegin( &profBack, COM_PROF_CAT_RENDER_BACK, "render.backend_cmds", "glx",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	backEnd.pc.msec = R_ProfileMilliseconds();
 
@@ -5173,6 +5192,9 @@ void RB_ExecuteRenderCommands( const void *data ) {
 		case RC_END_OF_LIST:
 		default:
 			// stop rendering
+#ifdef FNTECH3_RENDERER_PROFILE_H
+			R_ProfileEnd( &profBack, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 			return;
 		}
 	}

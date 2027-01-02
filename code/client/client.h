@@ -1100,6 +1100,8 @@ qboolean CL_OpenAVIForWriting( const char *filename, qboolean pipe, qboolean reo
 void CL_TakeVideoFrame( void );
 void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size );
 void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size );
+qboolean CL_AVI_TryEnqueueAsyncMjpeg( const byte *encodeBuffer, size_t encodeBufSize,
+	int quality, int imageWidth, int imageHeight, const byte *captureBuffer, int padding );
 qboolean CL_CloseAVI( qboolean reopen );
 qboolean CL_VideoRecording( void );
 

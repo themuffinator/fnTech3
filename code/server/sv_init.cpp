@@ -21,6 +21,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "../qcommon/profile_frame_time.h"
+#include "../qcommon/profile.h"
+#include "../qcommon/jobs.h"
 #include "server.h"
 #include "ql_extension_engine.hpp"
 #include "ql_client_packages.hpp"
@@ -487,6 +489,7 @@ static void SV_Startup( void ) {
 #ifdef USE_IPV6
 	NET_JoinMulticast6();
 #endif
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_CONNECTION );
 }
 
 
@@ -594,6 +597,9 @@ SV_ClearServer
 ================
 */
 static void SV_ClearServer( void ) {
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
+
 	for ( int index : SV_Indices( Com_GameConfigstringLimit() ) ) {
 		SV_ZFree( sv.configstrings[index] );
 	}
@@ -810,6 +816,11 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 	bool		isBot;
 	const char	*p;
 
+	// Close and drain map-scoped readers before tearing down game, client,
+	// hunk, or collision state for a map change or savegame load.
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
+
 	// The original engines leave the command that started the map tokenized
 	// while the game module initialises, and Enemy Territory's game reads it
 	// back there: a map that opens no campaign is loaded again by that same
@@ -838,6 +849,12 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 
 	Com_Printf( "------ Server Initialization ------\n" );
 	Com_Printf( "Server: %s\n", mapname );
+#ifdef FNTECH3_PROFILE_H
+	const uint64_t profLoadId = Com_ProfileBeginLoad( mapname );
+	comProfileToken_t profSvSpawn{};
+	Com_ProfileBeginFast( &profSvSpawn, COM_PROF_CAT_LOAD, "load.server.spawn", mapname,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 
 	Sys_SetStatus( "Initializing server..." );
 
@@ -1281,6 +1298,19 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 		SV_SetPurePaks();
 		SV_UpdateSysteminfoConfigstring();
 	}
+
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profSvSpawn, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#ifdef DEDICATED
+	Com_ProfileEndLoad( profLoadId, COM_PROF_OUTCOME_OK );
+#else
+	if ( com_dedicated && com_dedicated->integer ) {
+		Com_ProfileEndLoad( profLoadId, COM_PROF_OUTCOME_OK );
+	}
+#endif
+#endif
+
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_MAP );
 
 	// Retail frame baselines are written only in Com_Frame: a level load
 	// contributes to the next frame, up to that profile's cap.
@@ -1816,6 +1846,9 @@ void SV_Shutdown( const char *finalmsg ) {
 	if ( !com_sv_running || !com_sv_running->integer ) {
 		return;
 	}
+
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_CONNECTION );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_CONNECTION );
 
 	Com_Printf( "----- Server Shutdown (%s) -----\n", finalmsg );
 

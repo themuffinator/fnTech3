@@ -22,6 +22,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // cmodel.c -- model loading
 
 #include "cm_local.h"
+#include "profile.h"
+#ifndef BSPC
+#include "jobs.h"
+#endif
 #include "cm_patch.h"
 #include "cm_game_contract.h"
 #include "bsp_rbsp.h"
@@ -1261,6 +1265,7 @@ static qboolean CM_LoadMapStreamed( const char *name, qboolean clientload, int *
 	if ( !clientload ) {
 		Q_strncpyz( cm.name, name, sizeof( cm.name ) );
 	}
+	CM_ReadOnlyMapLoaded();
 	return qtrue;
 }
 #endif
@@ -1286,10 +1291,20 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	fakk_translation_t fakkTranslated = { 0 };
 	mohaa_translation_t mohaaTranslated = { 0 };
 	q3tBspTranslation_t q3testTranslated = { 0 };
+#if !defined(BSPC) && defined(FNTECH3_PROFILE_H)
+	comProfileToken_t profCmMap;
+	comProfileToken_t profCmPatches;
+	profCmMap.active = 0u;
+	profCmPatches.active = 0u;
+#endif
 
 	if ( !name || !name[0] ) {
 		Com_Error( ERR_DROP, "%s: NULL name", __func__ );
 	}
+#if !defined(BSPC) && defined(FNTECH3_PROFILE_H)
+	Com_ProfileBeginFast( &profCmMap, COM_PROF_CAT_LOAD, "load.cm.map", name,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 
 #ifndef BSPC
 	cm_noAreas = Cvar_Get( "cm_noAreas", "0", CVAR_CHEAT );
@@ -1310,6 +1325,9 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 
 	if ( !strcmp( cm.name, name ) && clientload ) {
 		*checksum = cm.checksum;
+#if !defined(BSPC) && defined(FNTECH3_PROFILE_H)
+		Com_ProfileEndFast( &profCmMap, 0u, 0u, 0, 0, COM_PROF_OUTCOME_SKIPPED );
+#endif
 		return;
 	}
 
@@ -1319,6 +1337,9 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 
 #ifndef BSPC
 	if ( CM_LoadMapStreamed( name, clientload, checksum ) ) {
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profCmMap, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 		return;
 	}
 #endif
@@ -1510,6 +1531,10 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	CMod_LoadNodes (&header.lumps[LUMP_NODES]);
 	CMod_LoadEntityString (&header.lumps[LUMP_ENTITIES]);
 	CMod_LoadVisibility( &header.lumps[LUMP_VISIBILITY] );
+#if !defined(BSPC) && defined(FNTECH3_PROFILE_H)
+	Com_ProfileBeginFast( &profCmPatches, COM_PROF_CAT_LOAD, "load.cm.patches", name,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	if ( bspFormat == COM_GAME_BSP_FAKK ) {
 		CMod_LoadPatches( &header.lumps[LUMP_SURFACES], &header.lumps[LUMP_DRAWVERTS],
 			fakkTranslated.shaderSubdivisions, fakkTranslated.numShaderSubdivisions );
@@ -1522,6 +1547,9 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	} else {
 		CMod_LoadPatches( &header.lumps[LUMP_SURFACES], &header.lumps[LUMP_DRAWVERTS], NULL, 0 );
 	}
+#if !defined(BSPC) && defined(FNTECH3_PROFILE_H)
+	Com_ProfileEndFast( &profCmPatches, (uint32_t)cm.numSurfaces, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 #ifndef BSPC
 	if ( bspFormat == COM_GAME_BSP_Q3TEST ) {
 		CM_Q3TestCurveRules();
@@ -1583,6 +1611,13 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 		Q_strncpyz( cm.name, name, sizeof( cm.name ) );
 	}
 #ifndef BSPC
+	CM_ReadOnlyMapLoaded();
+#endif
+#if !defined(BSPC) && defined(FNTECH3_PROFILE_H)
+	Com_ProfileEndFast( &profCmMap, (uint32_t)cm.numSurfaces, (uint64_t)( length > 0 ? length : 0 ),
+		0, 0, COM_PROF_OUTCOME_OK );
+#endif
+#ifndef BSPC
 	if ( Com_GameIsAlice() ) {
 		Com_AliceLoadingStage( 1 );
 	}
@@ -1597,6 +1632,10 @@ CM_ClearMap
 */
 void CM_ClearMap( void ) {
 #ifndef BSPC
+	CM_ReadOnlyMapClearing();
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
+	CM_ReadOnlyMapCleared();
 	CM_FreeStreamBuffers();
 #endif
 	Com_Memset( &cm, 0, sizeof( cm ) );

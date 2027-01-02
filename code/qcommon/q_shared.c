@@ -1798,12 +1798,25 @@ varargs versions of all text functions.
 FIXME: make this buffer size safe someday
 ============
 */
+static void (*q_vaOwnerThreadGuard)( const char *iface ) = NULL;
+
+void Q_SetVaOwnerThreadGuard( void (*guard)( const char *iface ) )
+{
+	q_vaOwnerThreadGuard = guard;
+}
+
 const char *QDECL va( const char *format, ... )
 {
 	char	*buf;
 	va_list		argptr;
 	static int	index = 0;
 	static char	string[2][32000];	// in case va is called by nested functions
+
+#if defined( _DEBUG ) || !defined( NDEBUG ) || defined( FNTECH3_JOB_THREAD_GUARDS )
+	if ( q_vaOwnerThreadGuard ) {
+		q_vaOwnerThreadGuard( "va" );
+	}
+#endif
 
 	buf = string[ index ];
 	index ^= 1;

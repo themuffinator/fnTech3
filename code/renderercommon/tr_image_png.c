@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "../qcommon/q_shared.h"
 #include "../renderercommon/tr_public.h"
+#include "../renderercommon/tr_capture_rows.h"
 #include <zlib.h>
 
 // we could limit the png size to a lower value here
@@ -2627,6 +2628,21 @@ static uint8_t *R_PNG_WriteChunk( uint8_t *out, uint32_t type, const uint8_t *da
 	return out;
 }
 
+static int R_PNG_DispatchRowRange(
+	uint32_t rowCount,
+	uint32_t rowGrain,
+	trCaptureRowRangeFn_t callback,
+	void *context,
+	void *dispatchUser )
+{
+	(void)dispatchUser;
+	if ( !ri.Jobs_RunRangeSync ) {
+		return -1;
+	}
+	return ri.Jobs_RunRangeSync( rowCount, rowGrain, REF_JOB_PRIORITY_LOAD,
+		(refJobRangeFn_t)callback, context );
+}
+
 void R_SavePNG( const char *name, int width, int height, const byte *pic, int padlen )
 {
 	const size_t rowBytes = (size_t)width * 3;
@@ -2643,12 +2659,12 @@ void R_SavePNG( const char *name, int width, int height, const byte *pic, int pa
 	uint8_t *png;
 	uint8_t *out;
 	size_t srcStride;
-	size_t y;
-	size_t rawPos = 0;
 	size_t idatPos = 0;
 	size_t remaining;
 	size_t copied = 0;
 	uint32_t adler;
+	int allowParallel = 0;
+	uint32_t minParallelPixels = TR_CAPTURE_DEFAULT_MIN_PIXELS;
 
 	if ( !name || !name[0] || !pic || width <= 0 || height <= 0 )
 	{
@@ -2664,15 +2680,34 @@ void R_SavePNG( const char *name, int width, int height, const byte *pic, int pa
 	raw = ri.Hunk_AllocateTempMemory( rawBytes );
 	idat = ri.Hunk_AllocateTempMemory( idatBytes );
 	png = ri.Hunk_AllocateTempMemory( pngBytes );
-	srcStride = rowBytes + padlen;
+	srcStride = rowBytes + (size_t)padlen;
 
-	for ( y = 0; y < (size_t)height; y++ )
+	if ( ri.Jobs_RunRangeSync && ri.Jobs_WorkerCount && ri.Jobs_WorkerCount() > 0u &&
+		ri.Cvar_VariableIntegerValue &&
+		ri.Cvar_VariableIntegerValue( "cl_jobCaptureRowParallel" ) != 0 )
 	{
-		const uint8_t *src = pic + ( (size_t)height - 1 - y ) * srcStride;
+		int configuredMin = ri.Cvar_VariableIntegerValue( "cl_jobCaptureRowMinPixels" );
+		allowParallel = 1;
+		if ( configuredMin >= 0 ) {
+			minParallelPixels = (uint32_t)configuredMin;
+		}
+	}
 
-		raw[ rawPos++ ] = PNG_FilterType_None;
-		memcpy( raw + rawPos, src, rowBytes );
-		rawPos += rowBytes;
+	if ( R_CapturePrepPngRgb24Scanlines(
+			pic, raw, (uint32_t)width, (uint32_t)height, (uint32_t)srcStride,
+			allowParallel, minParallelPixels, 0u,
+			allowParallel ? R_PNG_DispatchRowRange : NULL, NULL, NULL ) != TR_CAPTURE_OK )
+	{
+		size_t y;
+		size_t rawPos = 0;
+		for ( y = 0; y < (size_t)height; y++ )
+		{
+			const uint8_t *src = pic + ( (size_t)height - 1 - y ) * srcStride;
+
+			raw[ rawPos++ ] = PNG_FilterType_None;
+			memcpy( raw + rawPos, src, rowBytes );
+			rawPos += rowBytes;
+		}
 	}
 
 	idat[ idatPos++ ] = 0x78;

@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "../qcommon/jobs.h"
 #include "arena_script.hpp"
 #include "../qcommon/netchan_safety.hpp"
 
@@ -631,6 +632,8 @@ static void SV_MapRestart_f( void ) {
 	// reset all the vm data in place without changing memory allocation
 	// note that we do NOT set sv.state = SS_LOADING, so configstrings that
 	// had been changed from their default values will generate broadcast updates
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
 	sv.state = SS_LOADING;
 	sv.restarting = qtrue;
 
@@ -755,6 +758,7 @@ static void SV_MapRestart_f( void ) {
 	if ( Com_GameIsQuakeLive() ) {
 		SV_MapPoolRefreshCvars();
 	}
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_MAP );
 }
 
 

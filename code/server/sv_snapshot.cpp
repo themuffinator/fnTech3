@@ -21,6 +21,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "../qcommon/jobs.h"
+#include "../qcommon/profile.h"
+#include "sv_vis_batch.h"
 #include "server_world_bounds.hpp"
 #include "server_alice_snapshot.hpp"
 #include "server_jedi_sp_snapshot.hpp"
@@ -30,6 +33,24 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <algorithm>
 #include <array>
+
+cvar_t *sv_jobVisibility = nullptr;
+cvar_t *sv_jobVisMinClients = nullptr;
+cvar_t *sv_jobVisGrain = nullptr;
+
+static_assert( SV_VIS_MAX_CLIENTS == MAX_CLIENTS, "SV_VIS_MAX_CLIENTS mismatch" );
+static_assert( SV_VIS_MAX_ENTITIES == MAX_GENTITIES, "SV_VIS_MAX_ENTITIES mismatch" );
+static_assert( SV_VIS_MAX_ENT_CLUSTERS == MAX_ENT_CLUSTERS, "SV_VIS_MAX_ENT_CLUSTERS mismatch" );
+static_assert( SV_VIS_MAX_AREA_BYTES == MAX_MAP_AREA_BYTES, "SV_VIS_MAX_AREA_BYTES mismatch" );
+static_assert( SV_VIS_SVF_NOCLIENT == SVF_NOCLIENT, "SVF_NOCLIENT mismatch" );
+static_assert( SV_VIS_SVF_CLIENTMASK == SVF_CLIENTMASK, "SVF_CLIENTMASK mismatch" );
+static_assert( SV_VIS_SVF_BROADCAST == SVF_BROADCAST, "SVF_BROADCAST mismatch" );
+static_assert( SV_VIS_SVF_PORTAL == SVF_PORTAL, "SVF_PORTAL mismatch" );
+static_assert( SV_VIS_SVF_SINGLECLIENT == SVF_SINGLECLIENT, "SVF_SINGLECLIENT mismatch" );
+static_assert( SV_VIS_SVF_NOTSINGLECLIENT == SVF_NOTSINGLECLIENT, "SVF_NOTSINGLECLIENT mismatch" );
+static_assert( SV_VIS_SVF_RTCW_VISDUMMY == SVF_RTCW_VISDUMMY, "SVF_RTCW_VISDUMMY mismatch" );
+static_assert( SV_VIS_SVF_RTCW_VISDUMMY_MULT == SVF_RTCW_VISDUMMY_MULTIPLE, "SVF_RTCW_VISDUMMY_MULTIPLE mismatch" );
+static_assert( SV_VIS_SVF_WOLFET_ORIGIN_ONLY == SVF_WOLFET_ORIGIN_ONLY, "SVF_WOLFET_ORIGIN_ONLY mismatch" );
 
 
 /*
@@ -791,6 +812,14 @@ entity not in use, and Academy's a permanent one, which SV_BuildCommonSnapshot
 does for every pass.
 ===============
 */
+#ifdef FNTECH3_SV_VIS_BATCH_H
+static bool SV_AddEntitiesVisibleFromPointBatched(
+	const vec3_t origin,
+	clientSnapshot_t *frame,
+	SnapshotEntityNumbers &eNums,
+	int viewerClientNum );
+#endif
+
 static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_t *frame,
 									SnapshotEntityNumbers &eNums, bool portal, int viewerClientNum ) {
 	int		e, i;
@@ -823,6 +852,11 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 		Com_Error( ERR_DROP, "Invalid ET snapshot viewpoint" );
 		return;
 	}
+#ifdef FNTECH3_SV_VIS_BATCH_H
+	if ( !portal && SV_AddEntitiesVisibleFromPointBatched( origin, frame, eNums, viewerClientNum ) ) {
+		return;
+	}
+#endif
 
 	leafnum = CM_PointLeafnum (origin);
 	clientarea = CM_LeafArea (leafnum);
@@ -1006,6 +1040,11 @@ static void SV_AddEntitiesVisibleFromPoint( const vec3_t origin, clientSnapshot_
 }
 
 
+#ifdef FNTECH3_SV_VIS_BATCH_H
+static void SV_VisBatchInitCvars( void );
+static void SV_VisBatchInvalidateTick( void );
+#endif
+
 /*
 ===============
 SV_InitSnapshotStorage
@@ -1013,6 +1052,10 @@ SV_InitSnapshotStorage
 */
 void SV_InitSnapshotStorage( void ) 
 {
+#ifdef FNTECH3_SV_VIS_BATCH_H
+	SV_VisBatchInitCvars();
+	SV_VisBatchInvalidateTick();
+#endif
 	// initialize snapshot storage
 	for ( auto &frame : svs.snapFrames ) {
 		frame = {};
@@ -1037,6 +1080,9 @@ This should be called before any new client snaphot built
 */
 void SV_IssueNewSnapshot( void ) 
 {
+#ifdef FNTECH3_SV_VIS_BATCH_H
+	SV_VisBatchInvalidateTick();
+#endif
 	svs.currFrame = nullptr;
 	
 	// value that clients can use even for their empty frames
@@ -1054,6 +1100,11 @@ This always allocates new common snapshot frame
 */
 static void SV_BuildCommonSnapshot( void ) 
 {
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profCommon{};
+	Com_ProfileBeginFast( &profCommon, COM_PROF_CAT_SERVER, "server.snapshot.common", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	std::array<int, MAX_GENTITIES> list{};
 	
 	snapshotFrame_t	*tmp;
@@ -1168,6 +1219,9 @@ static void SV_BuildCommonSnapshot( void )
 		sf->ents[ i ] = &svs.snapshotEntities[ index ];
 		index = (index+1) % svs.numSnapshotEntities;
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profCommon, static_cast<uint32_t>( count ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1499,6 +1553,11 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 
 	// add all the entities directly visible to the eye, which
 	// may include portal entities that merge other viewpoints
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profVis{};
+	Com_ProfileBeginFast( &profVis, COM_PROF_CAT_SERVER, "server.snapshot.visibility", nullptr,
+		0u, static_cast<uint32_t>( cl ), 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	SV_AddEntitiesVisibleFromPoint( org, frame, entityNumbers, false, cl );
 	SV_AddAudioReachableEntities( org, clientArea, frame, entityNumbers, cl );
 
@@ -1522,6 +1581,9 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 	for ( int index : SV_Indices( entityNumbers.count ) )	{
 		frame->ents[ index ] = svs.currFrame->ents[ entityNumbers.indices[ index ] ];
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profVis, static_cast<uint32_t>( frame->num_entities ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1570,6 +1632,11 @@ Called by SV_SendClientSnapshot and SV_SendClientGameState
 */
 void SV_SendMessageToClient( msg_t *msg, client_t *client )
 {
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profTx{};
+	Com_ProfileBeginFast( &profTx, COM_PROF_CAT_SERVER, "server.snapshot.transmit", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	// record information about the message
 	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSize = msg->cursize;
 	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSent = svs.msgTime;
@@ -1583,6 +1650,10 @@ void SV_SendMessageToClient( msg_t *msg, client_t *client )
 	if ( Com_GameIsSTVEFMP() ) {
 		SV_HolomatchSnapshotDelay( client, msg->cursize );
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profTx, 1u, static_cast<uint64_t>( msg->cursize > 0 ? msg->cursize : 0 ),
+		0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1633,7 +1704,22 @@ void SV_SendClientSnapshot( client_t *client ) {
 
 	// send over all the relevant entityState_t
 	// and the playerState_t
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profSer{};
+	const int serStartBytes = msg.cursize;
+	Com_ProfileBeginFast( &profSer, COM_PROF_CAT_SERVER, "server.snapshot.serialize", nullptr,
+		0u, static_cast<uint32_t>( SV_ClientIndex( client ) ), 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	SV_WriteSnapshotToClient( client, &msg );
+#ifdef FNTECH3_PROFILE_H
+	{
+		const clientSnapshot_t *snapFrame = &client->frames[ client->netchan.outgoingSequence & PACKET_MASK ];
+		const int serBytes = msg.cursize > serStartBytes ? ( msg.cursize - serStartBytes ) : 0;
+		Com_ProfileEndFast( &profSer, static_cast<uint32_t>( snapFrame->num_entities ),
+			static_cast<uint64_t>( serBytes ), 0, 0,
+			msg.overflowed ? COM_PROF_OUTCOME_ERROR : COM_PROF_OUTCOME_OK );
+	}
+#endif
 	if ( Com_GameIsSTVEFSP() ) {
 		client->stvefSpDroppedCommands = qfalse;
 	}
@@ -1654,6 +1740,580 @@ void SV_SendClientSnapshot( client_t *client ) {
 }
 
 
+#ifdef FNTECH3_SV_VIS_BATCH_H
+namespace {
+
+struct SV_TickVisBatchState {
+	bool active = false;
+	int frameNum = -1;
+	uint32_t entityCount = 0u;
+	uint32_t clientCount = 0u;
+	svVisProfileMode_t profileMode = SV_VIS_PROFILE_STANDARD;
+	bool hasQLGameQueries = false;
+	bool needsOwnerJediBroadcast = false;
+	bool isWolfET = false;
+	bool hasSelfPortal2 = false;
+	int8_t slotToBatchIndex[SV_VIS_MAX_CLIENTS];
+	bool consumed[SV_VIS_MAX_CLIENTS];
+	vec3_t clientOrigins[SV_VIS_MAX_CLIENTS];
+	svVisClientInput_t clients[SV_VIS_MAX_CLIENTS];
+	svVisEntityInput_t entities[SV_VIS_MAX_ENTITIES];
+	alignas( 64 ) svVisClientOutput_t outputs[SV_VIS_MAX_CLIENTS];
+};
+
+static SV_TickVisBatchState s_svVisTickBatch;
+
+static bool SV_VisBatchResolveProfile( svVisProfileMode_t *outMode )
+{
+	/* Strictly exclude all SP profiles and dedicated snapshot walkers:
+	 * RTCW SP, STVEF SP, JKA SP, JK2 SP, Alice, F.A.K.K.2, MOHAA, Q3Test, Q3 IHV. */
+	if ( Com_GameIsQuake3() || Com_GameIsSTVEFMP() ) {
+		*outMode = SV_VIS_PROFILE_STANDARD;
+		return true;
+	}
+	if ( Com_GameIsQuakeLive() ) {
+		*outMode = SV_VIS_PROFILE_QL;
+		return true;
+	}
+	if ( Com_GameIsRTCWMP() ) {
+		*outMode = SV_VIS_PROFILE_RTCW_MP;
+		return true;
+	}
+	if ( Com_GameIsWolfET() ) {
+		*outMode = SV_VIS_PROFILE_WOLFET;
+		return true;
+	}
+	if ( Com_GameIsJKAMP() ) {
+		*outMode = SV_VIS_PROFILE_JKA_MP;
+		return true;
+	}
+	if ( Com_GameIsJK2MP() ) {
+		*outMode = SV_VIS_PROFILE_JK2_MP;
+		return true;
+	}
+	return false;
+}
+
+static bool SV_VisBatchTryComputeViewOrigin(
+	const client_t *client,
+	const playerState_t &state,
+	vec3_t outOrigin )
+{
+	VectorCopy( state.origin, outOrigin );
+	if ( Com_GameIsWolfET() ) {
+		sharedEntity_t camera;
+		if ( !SV_ReadGameEntity( client->gentity, &camera ) ) {
+			return false;
+		}
+		if ( camera.r.svFlags & SVF_WOLFET_SELF_PORTAL_EXCLUSIVE ) {
+			VectorCopy( camera.s.origin2, outOrigin );
+		}
+	}
+	outOrigin[2] += state.viewheight;
+	if ( !Com_GameIsWolfET() ) {
+		return true;
+	}
+	if ( state.rtcw.leanf != 0.0f ) {
+		vec3_t angles, right;
+		VectorCopy( state.viewangles, angles );
+		angles[ROLL] += state.rtcw.leanf * 0.5f;
+		if ( !SV_FiniteWorldVector( angles ) ) {
+			return false;
+		}
+		AngleVectors( angles, nullptr, right, nullptr );
+		for ( int axis = 0; axis < 3; ++axis ) {
+			outOrigin[axis] += state.rtcw.leanf * right[axis];
+		}
+	}
+	return SV_FiniteWorldVector( outOrigin );
+}
+
+} // namespace
+
+static void SV_VisBatchInitCvars( void )
+{
+	if ( sv_jobVisibility != nullptr ) {
+		return;
+	}
+	sv_jobVisibility = Cvar_Get( "sv_jobVisibility", "0", CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( sv_jobVisibility, "0", "1", CV_INTEGER );
+	Cvar_SetDescription( sv_jobVisibility,
+		"Evaluate frozen-tick per-client server visibility batches through the shared engine job pool when workers are enabled." );
+	sv_jobVisMinClients = Cvar_Get( "sv_jobVisMinClients", "4", CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( sv_jobVisMinClients, "1", "64", CV_INTEGER );
+	Cvar_SetDescription( sv_jobVisMinClients,
+		"Minimum due multiplayer clients in a tick before server snapshot visibility dispatches a parallel batch." );
+	sv_jobVisGrain = Cvar_Get( "sv_jobVisGrain", "0", CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( sv_jobVisGrain, "0", "64", CV_INTEGER );
+	Cvar_SetDescription( sv_jobVisGrain,
+		"Clients per chunk for parallel server snapshot visibility dispatch (0 = automatic)." );
+	Cvar_SetGroup( sv_jobVisibility, CVG_SERVER );
+	Cvar_SetGroup( sv_jobVisMinClients, CVG_SERVER );
+	Cvar_SetGroup( sv_jobVisGrain, CVG_SERVER );
+}
+
+static void SV_VisBatchInvalidateTick( void )
+{
+	s_svVisTickBatch.active = false;
+	s_svVisTickBatch.frameNum = -1;
+	s_svVisTickBatch.clientCount = 0u;
+	s_svVisTickBatch.entityCount = 0u;
+}
+
+static void SV_VisBatchBeginTick( void )
+{
+	SV_VisBatchInvalidateTick();
+
+	if ( !sv_jobVisibility ) {
+		SV_VisBatchInitCvars();
+	}
+	if ( !sv_jobVisibility || sv_jobVisibility->integer == 0 ) {
+		return;
+	}
+	if ( !Jobs_IsInitialized() || Jobs_WorkerCount() == 0u ) {
+		return;
+	}
+	if ( !Jobs_ScopeMaskOpen( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_CONNECTION ) ) {
+		return;
+	}
+	if ( sv.state == SS_DEAD || !svs.clients || sv.maxclients <= 0 ) {
+		return;
+	}
+
+	svVisProfileMode_t profileMode = SV_VIS_PROFILE_STANDARD;
+	if ( !SV_VisBatchResolveProfile( &profileMode ) ) {
+		return;
+	}
+
+	const int numAreas = CM_NumAreas();
+	const int numClusters = CM_NumClusters();
+	const int clusterBytes = CM_ClusterBytes();
+	if ( numAreas < 0 || static_cast<uint32_t>( numAreas ) > SV_VIS_MAX_AREAS
+		|| numClusters < 0 || clusterBytes < 0 ) {
+		return;
+	}
+
+	int minClients = sv_jobVisMinClients
+		? sv_jobVisMinClients->integer
+		: static_cast<int>( SV_VIS_DEFAULT_MIN_CLIENTS );
+	if ( minClients < 1 ) {
+		minClients = 1;
+	} else if ( static_cast<uint32_t>( minClients ) > SV_VIS_MAX_CLIENTS ) {
+		minClients = static_cast<int>( SV_VIS_MAX_CLIENTS );
+	}
+
+	/* Read-only pre-scan matching SV_SendClientMessages eligibility without
+	 * mutating any client rateDelayed or snapshot timestamps. */
+	const bool holomatch = Com_GameIsSTVEFMP() != 0;
+	int dueSlots[SV_VIS_MAX_CLIENTS];
+	int dueCount = 0;
+	const int maxScan = sv.maxclients < static_cast<int>( SV_VIS_MAX_CLIENTS )
+		? sv.maxclients : static_cast<int>( SV_VIS_MAX_CLIENTS );
+	for ( int cl = 0; cl < maxScan; ++cl ) {
+		const client_t &client = svs.clients[cl];
+		if ( client.state == CS_FREE || client.state == CS_CONNECTED || client.state == CS_ZOMBIE ) {
+			continue;
+		}
+		if ( holomatch ) {
+			if ( svs.time - client.lastSnapshotTime < client.snapshotDelayMsec ) {
+				continue;
+			}
+		} else if ( svs.time - client.lastSnapshotTime < client.snapshotMsec ) {
+			continue;
+		}
+		if ( client.netchan.unsentFragments || client.netchan_start_queue ) {
+			continue;
+		}
+		if ( !holomatch && SV_RateMsec( &client ) > 0 ) {
+			continue;
+		}
+		if ( !client.gentity ) {
+			continue;
+		}
+		dueSlots[dueCount++] = cl;
+	}
+
+	if ( dueCount < minClients ) {
+		return;
+	}
+
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profCopy{};
+	Com_ProfileBeginFast( &profCopy, COM_PROF_CAT_SERVER, "server.snapshot.vis_batch.copy", nullptr,
+		0u, static_cast<uint32_t>( dueCount ), 0u, 0, COM_PROF_FLAG_NONE );
+#endif
+
+	std::memset( s_svVisTickBatch.slotToBatchIndex, -1, sizeof( s_svVisTickBatch.slotToBatchIndex ) );
+	uint32_t batchClients = 0u;
+	bool firstEligibleValid = false;
+	const bool qlQueryExports = SV_GameQueryExportsAvailable() != qfalse;
+
+	for ( int idx = 0; idx < dueCount; ++idx ) {
+		const int cl = dueSlots[idx];
+		const client_t &client = svs.clients[cl];
+		playerState_t ps{};
+		if ( !SV_ReadGameClient( cl, &ps ) ) {
+			if ( idx == 0 ) {
+#ifdef FNTECH3_PROFILE_H
+				Com_ProfileEndFast( &profCopy, 0u, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
+				return;
+			}
+			continue;
+		}
+		if ( Com_GameIsJKAMP() && ps.raven.m_iVehicleNum ) {
+			playerState_t vehiclePs{};
+			const int vehicleNum = ps.raven.m_iVehicleNum;
+			if ( vehicleNum < 0 || vehicleNum >= sv.num_entities
+				|| !SV_ReadJKAVehicleState( vehicleNum, &vehiclePs ) ) {
+				if ( idx == 0 ) {
+#ifdef FNTECH3_PROFILE_H
+					Com_ProfileEndFast( &profCopy, 0u, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
+					return;
+				}
+				continue;
+			}
+		}
+		if ( ps.clientNum < 0 || ps.clientNum >= MAX_GENTITIES ) {
+			if ( idx == 0 ) {
+#ifdef FNTECH3_PROFILE_H
+				Com_ProfileEndFast( &profCopy, 0u, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
+				return;
+			}
+			continue;
+		}
+		if ( idx == 0 ) {
+			firstEligibleValid = true;
+		}
+
+		/* RTCW MP viewers watching a scripted camera only scan SVF_PORTAL; keep them serial. */
+		if ( profileMode == SV_VIS_PROFILE_RTCW_MP ) {
+			sharedEntity_t viewerEnt;
+			if ( !SV_ReadGameEntityByNum( ps.clientNum, &viewerEnt )
+				|| ( viewerEnt.s.eFlags & FNTECH3_RTCW_EF_VIEWING_CAMERA ) != 0 ) {
+				continue;
+			}
+		}
+
+		vec3_t org;
+		if ( !SV_VisBatchTryComputeViewOrigin( &client, ps, org ) ) {
+			continue;
+		}
+
+		const int leafnum = CM_PointLeafnum( org );
+		const int clientArea = CM_LeafArea( leafnum );
+		const int clientCluster = CM_LeafCluster( leafnum );
+
+		svVisClientInput_t &dst = s_svVisTickBatch.clients[batchClients];
+		dst.viewerClientNum = cl;
+		dst.psClientNum = ps.clientNum;
+		dst.singleClientNum = ( qlQueryExports && ( ps.eFlags & QL_EF_SPECTATOR ) ) ? cl : ps.clientNum;
+		dst.clientArea = clientArea;
+		dst.clientCluster = clientCluster;
+		std::memset( dst.areaBits, 0, sizeof( dst.areaBits ) );
+		dst.areaBytes = CM_WriteAreaBits( dst.areaBits, clientArea );
+		dst.pvs = CM_ClusterPVS( clientCluster );
+
+		VectorCopy( org, s_svVisTickBatch.clientOrigins[batchClients] );
+		s_svVisTickBatch.consumed[batchClients] = false;
+		s_svVisTickBatch.slotToBatchIndex[cl] = static_cast<int8_t>( batchClients );
+		batchClients++;
+	}
+
+	if ( !firstEligibleValid || batchClients < static_cast<uint32_t>( minClients ) ) {
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profCopy, batchClients, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
+		return;
+	}
+
+	if ( svs.currFrame == nullptr ) {
+		SV_BuildCommonSnapshot();
+	}
+	if ( !svs.currFrame || svs.currFrame->count <= 0
+		|| static_cast<uint32_t>( svs.currFrame->count ) > SV_VIS_MAX_ENTITIES ) {
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profCopy, batchClients, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
+		return;
+	}
+
+	const uint32_t entityCount = static_cast<uint32_t>( svs.currFrame->count );
+	for ( uint32_t e = 0u; e < entityCount; ++e ) {
+		const entityState_t *es = svs.currFrame->ents[e];
+		sharedEntity_t entity;
+		if ( !es || !SV_ReadGameEntityByNum( es->number, &entity ) ) {
+#ifdef FNTECH3_PROFILE_H
+			Com_ProfileEndFast( &profCopy, e, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
+			return;
+		}
+		const svEntity_t &svEnt = sv.svEntities[es->number];
+		svVisEntityInput_t &dst = s_svVisTickBatch.entities[e];
+		dst.entityNum = es->number;
+		dst.svFlags = static_cast<uint32_t>( entity.r.svFlags );
+		dst.singleClient = entity.r.singleClient;
+		dst.areanum = svEnt.areanum;
+		dst.areanum2 = svEnt.areanum2;
+		dst.numClusters = svEnt.numClusters;
+		dst.lastCluster = svEnt.lastCluster;
+		dst.wolfetOriginCluster = svEnt.wolfetOriginCluster;
+		const int copyClusters = svEnt.numClusters > 0
+			? ( svEnt.numClusters < MAX_ENT_CLUSTERS ? svEnt.numClusters : MAX_ENT_CLUSTERS )
+			: 0;
+		for ( int c = 0; c < copyClusters; ++c ) {
+			dst.clusternums[c] = svEnt.clusternums[c];
+		}
+		dst.jediBroadcastClients[0] = 0u;
+		dst.jediBroadcastClients[1] = 0u;
+		dst.jediFlags = 0u;
+	}
+
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profCopy, entityCount,
+		static_cast<uint64_t>( batchClients ) * sizeof( svVisClientInput_t )
+			+ static_cast<uint64_t>( entityCount ) * sizeof( svVisEntityInput_t ),
+		0, 0, COM_PROF_OUTCOME_OK );
+#endif
+
+	svVisBatchInput_t batchIn{};
+	batchIn.profileMode = profileMode;
+	batchIn.flags = SV_VIS_BATCH_NONE;
+	if ( CM_AreasConnected( -1, -1 ) ) {
+		batchIn.flags |= SV_VIS_BATCH_NO_AREAS;
+	}
+	if ( qlQueryExports ) {
+		batchIn.flags |= SV_VIS_BATCH_HAS_QL_GAME_QUERIES;
+	}
+	batchIn.clientCount = batchClients;
+	batchIn.entityCount = entityCount;
+	batchIn.numAreas = numAreas;
+	batchIn.numClusters = numClusters;
+	batchIn.pvsClusterBytes = static_cast<size_t>( clusterBytes );
+	batchIn.clients = s_svVisTickBatch.clients;
+	batchIn.entities = s_svVisTickBatch.entities;
+
+	svVisBatchOptions_t batchOpts{};
+	SV_VisBatchDefaultOptions( &batchOpts );
+	batchOpts.allowParallel = 1;
+	batchOpts.minParallelClients = static_cast<uint32_t>( minClients );
+	batchOpts.grain = ( sv_jobVisGrain && sv_jobVisGrain->integer > 0 )
+		? static_cast<uint32_t>( sv_jobVisGrain->integer ) : 0u;
+
+	svVisBatchStats_t batchStats{};
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profEval{};
+	Com_ProfileBeginFast( &profEval, COM_PROF_CAT_SERVER, "server.snapshot.vis_batch.eval", nullptr,
+		0u, batchClients, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
+	const svVisBatchStatus_t status = SV_VisBatchExecute(
+		&batchIn,
+		s_svVisTickBatch.outputs,
+		SV_VIS_MAX_CLIENTS,
+		&batchOpts,
+		&batchStats );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profEval, batchClients,
+		static_cast<uint64_t>( batchClients ) * static_cast<uint64_t>( entityCount ),
+		0, 0,
+		status == SV_VIS_STATUS_OK ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_CANCELLED );
+#endif
+
+	if ( status != SV_VIS_STATUS_OK ) {
+		return;
+	}
+
+	s_svVisTickBatch.active = true;
+	s_svVisTickBatch.frameNum = svs.currFrame->frameNum;
+	s_svVisTickBatch.clientCount = batchClients;
+	s_svVisTickBatch.entityCount = entityCount;
+	s_svVisTickBatch.profileMode = profileMode;
+	s_svVisTickBatch.hasQLGameQueries = qlQueryExports;
+	s_svVisTickBatch.needsOwnerJediBroadcast =
+		( profileMode == SV_VIS_PROFILE_JKA_MP || profileMode == SV_VIS_PROFILE_JK2_MP );
+	s_svVisTickBatch.isWolfET = ( profileMode == SV_VIS_PROFILE_WOLFET );
+	s_svVisTickBatch.hasSelfPortal2 = ( Com_GameIsQuake3() || Com_GameIsQuakeLive() );
+}
+
+static bool SV_AddEntitiesVisibleFromPointBatched(
+	const vec3_t origin,
+	clientSnapshot_t *frame,
+	SnapshotEntityNumbers &eNums,
+	int viewerClientNum )
+{
+	if ( !s_svVisTickBatch.active || !svs.currFrame
+		|| svs.currFrame->frameNum != s_svVisTickBatch.frameNum
+		|| static_cast<uint32_t>( svs.currFrame->count ) != s_svVisTickBatch.entityCount ) {
+		return false;
+	}
+	if ( viewerClientNum < 0 || static_cast<uint32_t>( viewerClientNum ) >= SV_VIS_MAX_CLIENTS ) {
+		return false;
+	}
+	const int batchIdx = s_svVisTickBatch.slotToBatchIndex[viewerClientNum];
+	if ( batchIdx < 0 || s_svVisTickBatch.consumed[batchIdx] ) {
+		return false;
+	}
+
+	const svVisClientInput_t &clIn = s_svVisTickBatch.clients[batchIdx];
+	const int singleClientNum = SV_SnapshotSingleClientNum( frame, viewerClientNum );
+	if ( clIn.psClientNum != frame->ps.clientNum || clIn.singleClientNum != singleClientNum ) {
+		return false;
+	}
+	if ( s_svVisTickBatch.clientOrigins[batchIdx][0] != origin[0]
+		|| s_svVisTickBatch.clientOrigins[batchIdx][1] != origin[1]
+		|| s_svVisTickBatch.clientOrigins[batchIdx][2] != origin[2] ) {
+		return false;
+	}
+
+	/* Consume immediately before any WolfET self-portal or SVF_PORTAL recursion
+	 * so every nested portal pass executes serially on the owner. */
+	s_svVisTickBatch.consumed[batchIdx] = true;
+
+	/* Mirror CM_WriteAreaBits(frame->areabits, clientarea) from frozen areaBits. */
+	frame->areabytes = clIn.areaBytes;
+	const int copyBytes = clIn.areaBytes < MAX_MAP_AREA_BYTES ? clIn.areaBytes : MAX_MAP_AREA_BYTES;
+	for ( int b = 0; b < copyBytes; ++b ) {
+		frame->areabits[b] |= clIn.areaBits[b];
+	}
+
+	sharedEntity_t &entity = eNums.entity;
+	vec3_t view;
+
+	/* WolfET self-portal expands before the primary entity loop (serial on owner). */
+	if ( s_svVisTickBatch.isWolfET && !eNums.wolfetSelfPortalAdded ) {
+		eNums.wolfetSelfPortalAdded = true;
+		if ( !SV_ReadGameEntityByNum( frame->ps.clientNum, &entity ) ) {
+			Com_Error( ERR_DROP, "Invalid ET snapshot viewer %i", frame->ps.clientNum );
+			return true;
+		}
+		if ( entity.r.svFlags & SVF_WOLFET_SELF_PORTAL ) {
+			eNums.MarkUnordered();
+			VectorCopy( entity.s.origin2, view );
+			SV_AddEntitiesVisibleFromPoint( view, frame, eNums, false, viewerClientNum );
+		}
+	}
+
+	const svVisClientOutput_t &clOut = s_svVisTickBatch.outputs[batchIdx];
+	const uint32_t numWords = ( s_svVisTickBatch.entityCount + 63u ) / 64u;
+	const bool useOwnerPredicateMask =
+		s_svVisTickBatch.hasQLGameQueries || s_svVisTickBatch.needsOwnerJediBroadcast;
+
+	for ( uint32_t w = 0u; w < numWords; ++w ) {
+		uint64_t walkBits = useOwnerPredicateMask
+			? clOut.flagsPassMask[w]
+			: clOut.candidateMask[w];
+		if ( walkBits == 0u ) {
+			continue;
+		}
+		const uint64_t bcastWord = clOut.broadcastMask[w];
+		const uint64_t pvsWord = clOut.pvsVisibleMask[w];
+		const uint64_t cmErrWord = clOut.clientMaskErrorMask[w];
+		const uint64_t areaErrWord = clOut.areaErrorMask[w];
+
+		while ( walkBits != 0u ) {
+			const uint32_t bitIdx = SV_VisBatchCtz64( walkBits );
+			const uint64_t bit = static_cast<uint64_t>( 1u ) << bitIdx;
+			walkBits &= walkBits - 1u;
+
+			const int e = static_cast<int>( w * 64u + bitIdx );
+			const entityState_t *es = svs.currFrame->ents[e];
+			svEntity_t *svEnt = &sv.svEntities[es->number];
+			const svVisEntityInput_t &entIn = s_svVisTickBatch.entities[e];
+
+			/* Exact serial order: client-mask error precedes snapshotCounter check. */
+			if ( ( cmErrWord & bit ) != 0u ) {
+				Com_Error( ERR_DROP, "SVF_CLIENTMASK: clientNum >= 32" );
+				return true;
+			}
+
+			/* Raven MP broadcast/admission query runs on owner before snapshotCounter. */
+			qboolean jediBroadcast = qfalse;
+			if ( s_svVisTickBatch.needsOwnerJediBroadcast
+				&& !SV_JediSnapshotBroadcast( es->number, frame->ps.clientNum, &jediBroadcast ) ) {
+				continue;
+			}
+
+			if ( svEnt->snapshotCounter == sv.snapshotCounter ) {
+				continue;
+			}
+
+			if ( ( ( bcastWord & bit ) != 0u ) || jediBroadcast ) {
+				eNums.Add( *svEnt, e );
+				continue;
+			}
+
+			/* Quake Live native visibility queries run on owner in exact serial order
+			 * for every non-broadcast passing candidate (never skipped). */
+			if ( s_svVisTickBatch.hasQLGameQueries ) {
+				switch ( SV_GameSnapshotVisibility( viewerClientNum, es->number ) ) {
+				case SnapshotGameVisibility::Suppressed:
+					continue;
+				case SnapshotGameVisibility::Forced:
+					eNums.Add( *svEnt, e );
+					continue;
+				case SnapshotGameVisibility::Normal:
+					break;
+				}
+			}
+
+			if ( ( pvsWord & bit ) == 0u ) {
+				continue;
+			}
+
+			if ( ( areaErrWord & bit ) != 0u ) {
+				if ( !SV_AreasVisibleForSnapshot( clIn.clientArea, svEnt ) ) {
+					continue;
+				}
+			}
+
+			if ( s_svVisTickBatch.isWolfET && ( ( entIn.svFlags & SVF_WOLFET_ORIGIN_ONLY ) != 0u ) ) {
+				eNums.Add( *svEnt, e );
+				continue;
+			}
+
+			if ( s_svVisTickBatch.isWolfET
+				&& ( ( entIn.svFlags & ( SVF_RTCW_VISDUMMY | SVF_RTCW_VISDUMMY_MULTIPLE ) ) != 0u ) ) {
+				if ( !SV_ReadGameEntityByNum( es->number, &entity ) ) {
+					Com_Error( ERR_DROP, "%s: invalid entity %i", __func__, es->number );
+					return true;
+				}
+				if ( SV_AddWolfETVisibilityTargets( entity, eNums ) ) {
+					continue;
+				}
+			}
+
+			eNums.Add( *svEnt, e );
+
+			if ( ( entIn.svFlags & SVF_PORTAL ) != 0u ) {
+				if ( es->generic1 ) {
+					vec3_t dir;
+					VectorSubtract( es->origin, origin, dir );
+					if ( VectorLengthSquared( dir ) > static_cast<float>( es->generic1 ) * es->generic1 ) {
+						continue;
+					}
+				}
+				eNums.MarkUnordered();
+				VectorCopy( es->origin2, view );
+				SV_AddEntitiesVisibleFromPoint( view, frame, eNums, false, viewerClientNum );
+			}
+		}
+	}
+
+	if ( !SV_ReadGameEntityByNum( frame->ps.clientNum, &entity ) ) {
+		Com_Error( ERR_DROP, "%s: invalid client entity %i", __func__, frame->ps.clientNum );
+		return true;
+	}
+	if ( s_svVisTickBatch.hasSelfPortal2 && ( entity.r.svFlags & SVF_SELF_PORTAL2 ) ) {
+		VectorCopy( entity.r.s.origin2, view );
+		SV_AddEntitiesVisibleFromPoint( view, frame, eNums, true, viewerClientNum );
+		eNums.MarkUnordered();
+	}
+	return true;
+}
+#endif
+
 /*
 =======================
 SV_SendClientMessages
@@ -1671,6 +2331,10 @@ void SV_SendClientMessages( void )
 		SV_IHVNetSendClientMessages();
 		return;
 	}
+
+#ifdef FNTECH3_SV_VIS_BATCH_H
+	SV_VisBatchBeginTick();
+#endif
 
 	// send a message to each connected client
 	for ( client_t &client : SV_Clients() )
@@ -1727,4 +2391,8 @@ void SV_SendClientMessages( void )
 			client.rateDelayed = qfalse;
 		}
 	}
+
+#ifdef FNTECH3_SV_VIS_BATCH_H
+	SV_VisBatchInvalidateTick();
+#endif
 }

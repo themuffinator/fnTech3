@@ -23,6 +23,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 extern "C" {
 #include "client.h"
+#include "../qcommon/profile.h"
+#include "../qcommon/jobs.h"
+#include "cl_capture_jobs.h"
 }
 
 #include "client_cpp.h"
@@ -809,6 +812,76 @@ refexport_t	re;
 #ifdef USE_RENDERER_DLOPEN
 static void	*rendererLib;
 #endif
+static jobPin_t cl_rendererJobPin = JOB_PIN_INVALID_INIT;
+
+typedef struct clRefRangeAdapter_s {
+	refJobRangeFn_t fn;
+	void           *context;
+} clRefRangeAdapter_t;
+
+static jobStatus_t CL_RefJobsRangeTrampoline( jobRangeContext_t *ctx ) {
+	const clRefRangeAdapter_t *adapter = static_cast<const clRefRangeAdapter_t *>( ctx->userContext );
+	if ( !adapter || !adapter->fn ) {
+		ctx->failedIndex = ctx->begin;
+		return JOB_STATUS_INVALID_ARGUMENT;
+	}
+	const int rc = adapter->fn( ctx->begin, ctx->end, adapter->context );
+	if ( rc != 0 ) {
+		ctx->errorCode = rc;
+		ctx->failedIndex = ctx->begin;
+		return JOB_STATUS_FAILED;
+	}
+	return JOB_STATUS_OK;
+}
+
+static uint32_t CL_RefJobsWorkerCount( void ) {
+	return Jobs_WorkerCount();
+}
+
+static int CL_RefJobsRunRangeSync( uint32_t count, uint32_t grain, refJobPriority_t priority,
+	refJobRangeFn_t fn, void *context )
+{
+	if ( count == 0u ) {
+		return 0;
+	}
+	if ( !fn ) {
+		return -1;
+	}
+	JOBS_ASSERT_OWNER_THREAD( "ri.Jobs_RunRangeSync" );
+
+	clRefRangeAdapter_t adapter;
+	adapter.fn = fn;
+	adapter.context = context;
+
+	jobRangeDesc_t desc;
+	Jobs_DefaultRangeDesc( &desc );
+	desc.scopeMask = JOB_SCOPE_MASK_RENDERER;
+	switch ( priority ) {
+	case REF_JOB_PRIORITY_FOREGROUND:
+		desc.priority = JOB_PRIORITY_FOREGROUND;
+		break;
+	case REF_JOB_PRIORITY_BACKGROUND:
+		desc.priority = JOB_PRIORITY_BACKGROUND;
+		break;
+	case REF_JOB_PRIORITY_LOAD:
+	default:
+		desc.priority = JOB_PRIORITY_LOAD;
+		break;
+	}
+	desc.count = count;
+	desc.grain = grain;
+	desc.fn = CL_RefJobsRangeTrampoline;
+	desc.userContext = &adapter;
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		desc.pins[0] = cl_rendererJobPin;
+		desc.pinCount = 1u;
+	}
+
+	jobGroupResult_t result{};
+	jobRejectReason_t reject = JOB_REJECT_NONE;
+	const jobStatus_t status = Jobs_RunRangeSync( &desc, &result, &reject );
+	return ( status == JOB_STATUS_OK && result.scopesValid ) ? 0 : -1;
+}
 
 static std::array<ping_t, MAX_PINGREQUESTS> cl_pinglist;
 
@@ -2182,6 +2255,10 @@ CL_ShutdownAll
 =====================
 */
 void CL_ShutdownAll( void ) {
+	// Close and drain renderer and map job scopes before tearing down VMs
+	// or calling either direct re.Shutdown(REF_KEEP_CONTEXT) or CL_ShutdownRef.
+	Jobs_ScopeClose( JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_MAP );
 
 #ifdef USE_CURL
 	CL_cURL_Shutdown();
@@ -2331,6 +2408,8 @@ Called before parsing a gamestate
 =====================
 */
 void CL_ClearState( void ) {
+	Jobs_ScopeClose( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
 
 //	S_StopAllSounds();
 	if ( Com_GameIsRitual() ) {
@@ -2780,6 +2859,8 @@ qboolean CL_Disconnect( qboolean showMainMenu ) {
 	}
 
 	cl_disconnecting = true;
+	Jobs_ScopeClose( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP );
 	CL_STVEFSPFeedbackSuspend();
 	const qboolean publishGameEnd =
 		( cls.state >= CA_CONNECTED || clc.demoplaying || clc.demorecording )
@@ -2822,6 +2903,7 @@ qboolean CL_Disconnect( qboolean showMainMenu ) {
 		SCR_UpdateScreen();
 		CL_CloseAVI( qfalse );
 	}
+	CL_CaptureJobs_FlushAll();
 
 	if ( cgvm ) {
 		// do that right after we rendered last video frame
@@ -3573,6 +3655,9 @@ static void CL_UpdateRetailVideoBridgeOwnership( void ) {
 
 
 static void CL_Vid_Restart( refShutdownCode_t shutdownCode ) {
+	Jobs_ScopeClose( JOB_SCOPE_MASK_RENDERER );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_RENDERER );
+
 	const int restartMenu = cl_restartMenu != UIMENU_NONE ? cl_restartMenu : CL_UIMenuForRestart();
 	const int menuPaused = cl_restartMenu != UIMENU_NONE ? cl_restartMenuPaused :
 		( restartMenu != UIMENU_NONE ? Cvar_VariableIntegerValue( "cl_paused" ) : 0 );
@@ -5644,7 +5729,17 @@ void CL_RendererSimulation( qboolean begin ) {
 
 void CL_Frame( int msec, int realMsec ) {
 	const bool traceFrameStages = com_speeds && com_speeds->integer >= 4;
+#ifdef FNTECH3_PROFILE_H
+	const int64_t frameStartedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+	comProfileToken_t profClFrame{};
+	comProfileToken_t profClStage{};
+	Com_ProfileBeginFast( &profClFrame, COM_PROF_CAT_ENGINE, "client.frame", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_ENGINE, "client.frame.pre", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int frameStarted = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 	int gameMsec = msec;
 	int audioMsec = realMsec;
 	float oldViewYaw;
@@ -5657,6 +5752,10 @@ void CL_Frame( int msec, int realMsec ) {
 #endif
 
 	if ( !com_cl_running->integer ) {
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_SKIPPED );
+		Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_SKIPPED );
+#endif
 		return;
 	}
 
@@ -5686,6 +5785,10 @@ void CL_Frame( int msec, int realMsec ) {
 			SCR_UpdateScreen();
 			S_Update( realMsec );
 			Con_RunConsole();
+#ifdef FNTECH3_PROFILE_H
+			Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+			Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 			return;
 		}
 	}
@@ -5737,6 +5840,10 @@ void CL_Frame( int msec, int realMsec ) {
 			Cvar_Set( "cl_avidemo_latch", "0" );
 		}
 		if ( avidemoPlan.disconnect ) {
+#ifdef FNTECH3_PROFILE_H
+			Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+			Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
 			CL_Disconnect_f();
 			return;
 		}
@@ -5862,27 +5969,69 @@ void CL_Frame( int msec, int realMsec ) {
 
 	// update the screen
 	cls.framecount++;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t screenStartedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_RENDER_FRONT, "client.frame.screen", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int screenStarted = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 	SCR_UpdateScreen();
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t screenEndedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+#else
 	const int screenEnded = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 
 	if ( oldViewYaw != cl.viewangles[YAW] || oldViewPitch != cl.viewangles[PITCH] ) {
 		CL_SetRetailClientMessageViewangleDeltaFlag();
 	}
 
 	// update audio
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_AUDIO, "client.frame.audio", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	S_Update( audioMsec );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t audioEndedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_ENGINE, "client.frame.tail", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int audioEnded = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 
 	// advance local effects for next frame
 	SCR_RunCinematic();
 
+	CL_CaptureJobs_Pump();
+
 	Con_RunConsole();
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	if ( traceFrameStages ) {
+		const int64_t frameEndedNs = Com_ProfileNowNs();
+		const int64_t preUs = ( screenStartedNs - frameStartedNs ) / 1000;
+		const int64_t screenUs = ( screenEndedNs - screenStartedNs ) / 1000;
+		const int64_t audioUs = ( audioEndedNs - screenEndedNs ) / 1000;
+		const int64_t tailUs = ( frameEndedNs - audioEndedNs ) / 1000;
+		Com_Printf( "client_timing frame=%d pre_ms=%d screen_ms=%d audio_ms=%d tail_ms=%d pre_us=%lld screen_us=%lld audio_us=%lld tail_us=%lld\n",
+			cls.framecount, static_cast<int>( preUs / 1000 ), static_cast<int>( screenUs / 1000 ),
+			static_cast<int>( audioUs / 1000 ), static_cast<int>( tailUs / 1000 ),
+			static_cast<long long>( preUs ), static_cast<long long>( screenUs ),
+			static_cast<long long>( audioUs ), static_cast<long long>( tailUs ) );
+	}
+#else
 	if ( traceFrameStages ) {
 		Com_Printf( "client_timing frame=%d pre_ms=%d screen_ms=%d audio_ms=%d tail_ms=%d\n",
 			cls.framecount, screenStarted - frameStarted, screenEnded - screenStarted,
 			audioEnded - screenEnded, Sys_Milliseconds() - audioEnded );
 	}
+#endif
 }
 
 
@@ -5896,6 +6045,10 @@ CL_RefPrintf
 static void FORMAT_PRINTF(2, 3) QDECL CL_RefPrintf( printParm_t level, const char *fmt, ... ) {
 	va_list		argptr;
 	std::array<char, MAXPRINTMSG> msg;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_RefPrintf" );
+#endif
 
 	va_start( argptr, fmt );
 	Q_vsnprintf( msg.data(), static_cast<int>( msg.size() ), fmt, argptr );
@@ -5936,6 +6089,17 @@ static void CL_ShutdownRef( refShutdownCode_t code ) {
 	}
 #endif
 
+	CL_CaptureJobs_FlushAll();
+
+	const jobScopeMask_t shutdownScopes = ( code >= REF_DESTROY_WINDOW )
+		? ( JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_SOUND )
+		: JOB_SCOPE_MASK_RENDERER;
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinMarkClosing( cl_rendererJobPin );
+	}
+	Jobs_ScopeClose( shutdownScopes );
+	Jobs_ScopeDrain( shutdownScopes );
+
 	// clear and mute all sounds until next registration
 	// S_DisableSounds();
 
@@ -5951,6 +6115,12 @@ static void CL_ShutdownRef( refShutdownCode_t code ) {
 		re.Shutdown( code );
 	}
 	CL_ClearAvatarImageHandles();
+
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinMarkClosing( cl_rendererJobPin );
+		Jobs_PinRelease( cl_rendererJobPin );
+		cl_rendererJobPin = JOB_PIN_INVALID_INIT;
+	}
 
 #ifdef USE_RENDERER_DLOPEN
 	if ( rendererLib ) {
@@ -5989,6 +6159,7 @@ static void CL_InitRenderer( void ) {
 	// this sets up the renderer and calls R_Init
 	re.BeginRegistration( &cls.glconfig );
 	cl_windowModeChange = qfalse;
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_RENDERER );
 
 	// Publish the renderer/platform state under the retail QL names consumed by
 	// the UI and cgame. These are status updates, so bypass ROM/latched policy.
@@ -6165,6 +6336,9 @@ CL_RefMalloc
 ============
 */
 static void *CL_RefMalloc( int size ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_RefMalloc" );
+#endif
 	return Z_TagMalloc( size, TAG_RENDERER );
 }
 
@@ -6175,11 +6349,17 @@ CL_RefFreeAll
 ============
 */
 static void CL_RefFreeAll( void ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_RefFreeAll" );
+#endif
 	Z_FreeTags( TAG_RENDERER );
 }
 
 #ifdef HUNK_DEBUG
 static void *CL_HunkAllocDebugAdapter( int size, ha_pref preference, char *label, char *file, int line ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "CL_HunkAllocDebugAdapter" );
+#endif
 	return Hunk_AllocDebug( size, preference, label, file, line );
 }
 #endif
@@ -6472,15 +6652,35 @@ static void CL_InitRef( void ) {
 	rimp.FS_OpenLargeFileStream = FS_OpenLargeFileStream;
 	rimp.FS_ReadTempStreamAt = FS_ReadTempStreamAt;
 	rimp.FS_CloseTempStream = FS_CloseTempStream;
+	rimp.Profile = Com_ProfileGetImportTable();
+	rimp.Jobs_WorkerCount = CL_RefJobsWorkerCount;
+	rimp.Jobs_RunRangeSync = CL_RefJobsRunRangeSync;
 	ret = GetRefAPI( REF_API_VERSION, &rimp );
 
 	Com_Printf( "-------------------------------\n");
 
 	if ( !ret ) {
-		Com_Error (ERR_FATAL, "Couldn't initialize refresh" );
+#ifdef USE_RENDERER_DLOPEN
+		if ( rendererLib ) {
+			Sys_UnloadLibrary( rendererLib );
+			rendererLib = nullptr;
+		}
+		Com_Error( ERR_FATAL, "Couldn't initialize refresh (%s; engine REF_API_VERSION %i)",
+			dllName.data(), REF_API_VERSION );
+#else
+		Com_Error( ERR_FATAL, "Couldn't initialize refresh (engine REF_API_VERSION %i)",
+			REF_API_VERSION );
+#endif
 	}
 
 	re = *ret;
+	if ( Jobs_PinIsValid( cl_rendererJobPin ) ) {
+		Jobs_PinMarkClosing( cl_rendererJobPin );
+		Jobs_PinRelease( cl_rendererJobPin );
+		cl_rendererJobPin = JOB_PIN_INVALID_INIT;
+	}
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_RENDERER );
+	cl_rendererJobPin = Jobs_PinCreate( JOB_SCOPE_MASK_RENDERER, nullptr, nullptr );
 
 	// unpause so the cgame definitely gets a snapshot and renders a frame
 	Cvar_Set( "cl_paused", "0" );
@@ -7217,6 +7417,8 @@ void CL_Init( void ) {
 		CVAR_ARCHIVE );
 	Cvar_SetDescription( cl_aviPipeFormat, "Encoder parameters used for \\video-pipe." );
 
+	CL_CaptureJobs_Init();
+
 	rconAddress = Cvar_Get ("rconAddress", "", 0);
 	Cvar_SetDescription( rconAddress, "The IP address of the remote console you wish to connect to." );
 
@@ -7548,6 +7750,9 @@ void CL_Shutdown( const char *finalmsg, qboolean quit ) {
 	}
 	recursive = true;
 
+	Jobs_ScopeClose( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_SOUND );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_CONNECTION | JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER | JOB_SCOPE_MASK_SOUND );
+
 	noGameRestart = quit != qfalse;
 	CL_Disconnect( qfalse );
 	if ( Com_GameIsQuakeLive() ) {
@@ -7565,6 +7770,8 @@ void CL_Shutdown( const char *finalmsg, qboolean quit ) {
 	CL_STVEFSPAttachCGame( qfalse );
 
 	CL_ShutdownRef( quit ? REF_UNLOAD_DLL : REF_DESTROY_WINDOW );
+
+	CL_CaptureJobs_Shutdown();
 
 	CL_HudShutdown();
 	CL_EntityEditorShutdown();

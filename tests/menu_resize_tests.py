@@ -62,6 +62,9 @@ void CL_StopRecord_f(){}
 void S_DisableSounds(){}
 void CL_WebHost_NotifySoundsStopped(){}
 void CL_ShutdownVMs(){uivm=nullptr;catcher&=~KEYCATCH_UI;events.push_back("shutdown");}
+enum { JOB_SCOPE_MASK_RENDERER = 4u };
+void Jobs_ScopeClose(unsigned int){}
+void Jobs_ScopeDrain(unsigned int){}
 void CL_ShutdownRef(int){++generation;events.push_back("renderer shutdown");}
 void CL_ResetPureClientAtServer(){}
 void FS_ClearPakReferences(int){}

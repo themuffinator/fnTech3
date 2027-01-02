@@ -227,6 +227,7 @@ SET(SERVER_SRCS
 	code/server/sv_platform.cpp
 	code/server/sv_factory.cpp
 	code/server/sv_snapshot.cpp
+	code/server/sv_vis_batch.cpp
 	code/server/sv_world.cpp
 	code/server/sv_zmq.cpp
 )
@@ -498,12 +499,54 @@ IF(FNQL_AUDIO_LOOPBACK_TESTS)
 	add_test(NAME fnql_audio_loopback COMMAND fnql_audio_loopback_tests)
 	set_tests_properties(fnql_audio_loopback PROPERTIES SKIP_RETURN_CODE 77)
 
+	ADD_EXECUTABLE(fntech3_audio_world_batch_tests
+		tests/audio/audio_world_batch_tests.cpp
+		code/qcommon/jobs.cpp)
+	target_compile_features(fntech3_audio_world_batch_tests PRIVATE cxx_std_17)
+	target_compile_definitions(fntech3_audio_world_batch_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+	target_include_directories(fntech3_audio_world_batch_tests PRIVATE
+		code/client/audio/shared
+		code/qcommon)
+	if(FNQL_OPENAL_INCLUDE_DIRS)
+		target_include_directories(fntech3_audio_world_batch_tests PRIVATE ${FNQL_OPENAL_INCLUDE_DIRS})
+	endif()
+	TARGET_LINK_LIBRARIES(fntech3_audio_world_batch_tests PRIVATE Threads::Threads)
+	IF(UNIX)
+		TARGET_LINK_LIBRARIES(fntech3_audio_world_batch_tests PRIVATE m ${CMAKE_DL_LIBS})
+	ENDIF()
+	add_test(NAME fntech3_audio_world_batch COMMAND fntech3_audio_world_batch_tests)
+
+	ADD_EXECUTABLE(fntech3_audio_world_cm_tests
+		tests/audio/audio_world_cm_tests.cpp
+		code/qcommon/cm_readonly.c
+		code/qcommon/cm_trace.c
+		code/qcommon/cm_patch.c
+		code/qcommon/cm_test.c
+		code/qcommon/cm_polylib.c
+		code/qcommon/cm_mohaa_terrain.c
+		code/qcommon/cm_mohaa_fence.c
+		code/qcommon/jobs.cpp
+		code/qcommon/q_math.c
+		code/qcommon/q_shared.c)
+	target_compile_features(fntech3_audio_world_cm_tests PRIVATE cxx_std_17)
+	target_compile_definitions(fntech3_audio_world_cm_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+	target_include_directories(fntech3_audio_world_cm_tests PRIVATE
+		code/client/audio/shared
+		code/qcommon)
+	TARGET_LINK_LIBRARIES(fntech3_audio_world_cm_tests PRIVATE Threads::Threads)
+	IF(UNIX)
+		TARGET_LINK_LIBRARIES(fntech3_audio_world_cm_tests PRIVATE m)
+	ENDIF()
+	add_test(NAME fntech3_audio_world_cm COMMAND fntech3_audio_world_cm_tests)
+
 	find_package(Python3 COMPONENTS Interpreter)
 	IF(Python3_Interpreter_FOUND)
 		add_test(NAME fnql_retail_sound_compat_source
 			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/retail_sound_compat_source_tests.py")
 		add_test(NAME fnql_audio_init_source
 			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/audio_init_source_tests.py")
+		add_test(NAME fntech3_audio_world_batch_source
+			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/audio_world_batch_source_tests.py")
 		add_test(NAME fnql_audio_zone_sweep_script
 			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio/audio_zone_sweep_tests.py")
 		add_test(NAME fnql_audio_zone_material_map
@@ -561,11 +604,143 @@ target_include_directories(fnql_bmp_loader_tests PRIVATE
 	code/renderercommon)
 add_test(NAME fnql_bmp_loader COMMAND fnql_bmp_loader_tests)
 
+ADD_EXECUTABLE(fntech3_resample_texture_tests
+	tests/resample_texture_tests.c
+	code/renderercommon/tr_image_resample.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_resample_texture_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_resample_texture_tests PRIVATE FNTECH3_HAVE_JOBS)
+target_include_directories(fntech3_resample_texture_tests PRIVATE
+	code/qcommon
+	code/renderercommon)
+target_link_libraries(fntech3_resample_texture_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_resample_texture_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_resample_texture COMMAND fntech3_resample_texture_tests)
+
+ADD_EXECUTABLE(fntech3_drawsort_tests
+	tests/drawsort_tests.cpp
+	code/renderercommon/tr_drawsort.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_drawsort_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_drawsort_tests PRIVATE FNTECH3_HAVE_JOBS)
+target_include_directories(fntech3_drawsort_tests PRIVATE
+	code/qcommon
+	code/renderercommon)
+target_link_libraries(fntech3_drawsort_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_drawsort_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_drawsort COMMAND fntech3_drawsort_tests)
+
 ADD_EXECUTABLE(fnql_huffman_decoder_tests
 	tests/huffman_decoder_tests.c
 	code/qcommon/huffman.c)
 target_include_directories(fnql_huffman_decoder_tests PRIVATE code/qcommon)
 add_test(NAME fnql_huffman_decoder COMMAND fnql_huffman_decoder_tests)
+
+ADD_EXECUTABLE(fntech3_jobs_c_tests
+	tests/jobs_c_tests.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_jobs_c_tests PRIVATE cxx_std_17)
+target_include_directories(fntech3_jobs_c_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_jobs_c_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_jobs_c_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_jobs_c COMMAND fntech3_jobs_c_tests)
+
+ADD_EXECUTABLE(fntech3_jobs_tests
+	tests/jobs_tests.cpp
+	tests/jobs_alloc_counter.cpp
+	tests/jobs_c_caller.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_jobs_tests PRIVATE cxx_std_17)
+target_include_directories(fntech3_jobs_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_jobs_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_jobs_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_jobs COMMAND fntech3_jobs_tests)
+
+ADD_EXECUTABLE(fntech3_sv_vis_batch_tests
+	tests/sv_vis_batch_tests.cpp
+	code/server/sv_vis_batch.cpp
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_sv_vis_batch_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_sv_vis_batch_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_sv_vis_batch_tests PRIVATE code/qcommon code/server)
+target_link_libraries(fntech3_sv_vis_batch_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_sv_vis_batch_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_sv_vis_batch COMMAND fntech3_sv_vis_batch_tests)
+
+ADD_LIBRARY(fntech3_job_scope_callback_module MODULE
+	tests/job_scope_callback_module.c)
+target_include_directories(fntech3_job_scope_callback_module PRIVATE code/qcommon tests)
+
+ADD_EXECUTABLE(fntech3_job_scope_lifecycle_tests
+	tests/job_scope_lifecycle_tests.cpp
+	code/qcommon/jobs.cpp
+	code/qcommon/q_shared.c)
+target_compile_features(fntech3_job_scope_lifecycle_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_job_scope_lifecycle_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_job_scope_lifecycle_tests PRIVATE code/qcommon tests)
+target_link_libraries(fntech3_job_scope_lifecycle_tests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+IF(UNIX)
+	target_link_libraries(fntech3_job_scope_lifecycle_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_job_scope_lifecycle
+	COMMAND fntech3_job_scope_lifecycle_tests $<TARGET_FILE:fntech3_job_scope_callback_module>)
+
+ADD_EXECUTABLE(fntech3_cm_readonly_trace_tests
+	tests/cm_readonly_trace_tests.cpp
+	tests/cm_readonly_c_caller.c
+	code/qcommon/cm_readonly.c
+	code/qcommon/cm_trace.c
+	code/qcommon/cm_patch.c
+	code/qcommon/cm_test.c
+	code/qcommon/cm_polylib.c
+	code/qcommon/cm_mohaa_terrain.c
+	code/qcommon/cm_mohaa_fence.c
+	code/qcommon/jobs.cpp
+	code/qcommon/q_math.c
+	code/qcommon/q_shared.c)
+target_compile_features(fntech3_cm_readonly_trace_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_cm_readonly_trace_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_cm_readonly_trace_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_cm_readonly_trace_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_cm_readonly_trace_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_cm_readonly_trace COMMAND fntech3_cm_readonly_trace_tests)
+
+ADD_EXECUTABLE(fntech3_capture_jobs_tests
+	tests/capture_jobs_tests.cpp
+	code/client/cl_capture_jobs.cpp
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_capture_jobs_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_capture_jobs_tests PRIVATE
+	FNTECH3_CAPTURE_JOBS_STANDALONE=1
+	FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_capture_jobs_tests PRIVATE
+	code/client
+	code/qcommon
+	code/renderercommon)
+target_link_libraries(fntech3_capture_jobs_tests PRIVATE Threads::Threads)
+IF(USE_SYSTEM_JPEG)
+	target_include_directories(fntech3_capture_jobs_tests PRIVATE ${JPEG_INCLUDE_DIRS})
+	target_link_libraries(fntech3_capture_jobs_tests PRIVATE ${JPEG_LIBRARIES})
+ELSE()
+	add_dependencies(fntech3_capture_jobs_tests fnql_libjpeg_turbo)
+	target_link_libraries(fntech3_capture_jobs_tests PRIVATE fnql_jpeg)
+ENDIF()
+IF(UNIX)
+	target_link_libraries(fntech3_capture_jobs_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_capture_jobs COMMAND fntech3_capture_jobs_tests)
 
 ADD_EXECUTABLE(fntech3_q_shared_text_tests
 	tests/q_shared_text_tests.cpp
@@ -710,6 +885,16 @@ target_compile_features(fnql_zmq_endpoint_tests PRIVATE cxx_std_17)
 target_include_directories(fnql_zmq_endpoint_tests PRIVATE code/server)
 add_test(NAME fnql_zmq_endpoint COMMAND fnql_zmq_endpoint_tests)
 
+ADD_EXECUTABLE(fntech3_profile_tracer_tests
+	tests/profile_tracer_tests.cpp
+	tests/profile_tracer_c_caller.c
+	code/qcommon/profile.cpp)
+target_compile_features(fntech3_profile_tracer_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_profile_tracer_tests PRIVATE COM_PROFILE_STANDALONE=1)
+target_include_directories(fntech3_profile_tracer_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_profile_tracer_tests PRIVATE Threads::Threads)
+add_test(NAME fntech3_profile_tracer COMMAND fntech3_profile_tracer_tests)
+
 ADD_EXECUTABLE(fnql_factory_catalog_tests
 	tests/factory_catalog_tests.cpp
 	code/server/factory_catalog.cpp)
@@ -726,6 +911,10 @@ add_test(NAME fnql_factory_rotation COMMAND fnql_factory_rotation_tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 IF(Python3_Interpreter_FOUND)
+	add_test(NAME fntech3_profile_tracer_source
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_tracer_source_tests.py")
+	add_test(NAME fntech3_job_scope_engine_hooks_source
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/job_scope_engine_hooks_source_tests.py")
 	add_test(NAME fntech3_server_user_move
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/server_user_move_tests.py")
 	add_test(NAME fntech3_cgame_usercmd_abi
@@ -798,6 +987,8 @@ IF(Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/map_overbright_cap_source_tests.py")
 	add_test(NAME fnql_renderer_contract_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/renderer_contract_source_tests.py")
+	add_test(NAME fntech3_renderer_api_version
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/renderer_api_version_tests.py")
 	add_test(NAME fnql_surface_geometry_limits_source
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/surface_geometry_limits_source_tests.py")
 	add_test(NAME fnql_renderer_cvar_compat_source
@@ -909,6 +1100,23 @@ IF(USE_RENDERER_DLOPEN)
 				TARGET_LINK_LIBRARIES(${FNQL_RENDERER_TARGET} PRIVATE m)
 			ENDIF()
 		ENDFOREACH()
+	ENDIF()
+
+	SET(FNTECH3_RENDERER_MODULE_TARGETS)
+	IF(USE_GLX AND TARGET ${RENDERER_PREFIX}_glx${RENDEXT})
+		LIST(APPEND FNTECH3_RENDERER_MODULE_TARGETS $<TARGET_FILE:${RENDERER_PREFIX}_glx${RENDEXT}>)
+	ENDIF()
+	IF(USE_VK AND TARGET ${RENDERER_PREFIX}_vk${RENDEXT})
+		LIST(APPEND FNTECH3_RENDERER_MODULE_TARGETS $<TARGET_FILE:${RENDERER_PREFIX}_vk${RENDEXT}>)
+	ENDIF()
+	IF(FNTECH3_RENDERER_MODULE_TARGETS)
+		ADD_EXECUTABLE(fntech3_renderer_module_abi_tests tests/renderer_module_abi_tests.cpp)
+		target_compile_features(fntech3_renderer_module_abi_tests PRIVATE cxx_std_17)
+		target_include_directories(fntech3_renderer_module_abi_tests PRIVATE code/qcommon code/renderercommon)
+		IF(UNIX)
+			target_link_libraries(fntech3_renderer_module_abi_tests PRIVATE ${CMAKE_DL_LIBS})
+		ENDIF()
+		add_test(NAME fntech3_renderer_module_abi COMMAND fntech3_renderer_module_abi_tests ${FNTECH3_RENDERER_MODULE_TARGETS})
 	ENDIF()
 ELSE()
 	IF(RENDERER_DEFAULT STREQUAL "glx")

@@ -1085,11 +1085,13 @@ Q3RENDXOBJ = \
   $(B)/rendx/tr_bsp.o \
   $(B)/rendx/tr_cmds.o \
   $(B)/rendx/tr_curve.o \
+  $(B)/rendx/tr_drawsort.o \
   $(B)/rendx/tr_flares.o \
   $(B)/rendx/tr_font.o \
   $(B)/rendx/tr_font_stash.o \
   $(B)/rendx/tr_image.o \
   $(B)/rendx/tr_image_png.o \
+  $(B)/rendx/tr_image_resample.o \
   $(B)/rendx/tr_image_jpg.o \
   $(B)/rendx/tr_image_bmp.o \
   $(B)/rendx/tr_image_tga.o \
@@ -1142,10 +1144,12 @@ Q3RENDVOBJ = \
   $(B)/rendv/tr_bsp.o \
   $(B)/rendv/tr_cmds.o \
   $(B)/rendv/tr_curve.o \
+  $(B)/rendv/tr_drawsort.o \
   $(B)/rendv/tr_font.o \
   $(B)/rendv/tr_font_stash.o \
   $(B)/rendv/tr_image.o \
   $(B)/rendv/tr_image_png.o \
+  $(B)/rendv/tr_image_resample.o \
   $(B)/rendv/tr_image_jpg.o \
   $(B)/rendv/tr_image_bmp.o \
   $(B)/rendv/tr_image_tga.o \
@@ -1232,6 +1236,7 @@ Q3OBJ = \
   $(B)/client/cl_webui.o \
   $(B)/client/awesomium_backend_win32.o \
   $(B)/client/cl_avi.o \
+  $(B)/client/cl_capture_jobs.o \
   $(B)/client/cl_jpeg.o \
   $(B)/client/cl_alice.o \
   $(B)/client/cl_alice_font.o \
@@ -1260,6 +1265,7 @@ Q3OBJ = \
   $(B)/client/cm_mohaa_fence.o \
   $(B)/client/cm_patch.o \
   $(B)/client/cm_polylib.o \
+  $(B)/client/cm_readonly.o \
   $(B)/client/cm_test.o \
   $(B)/client/cm_trace.o \
   \
@@ -1280,6 +1286,7 @@ Q3OBJ = \
   $(B)/client/com_alice_ui.o \
   $(B)/client/native_seh.o \
   $(B)/client/history.o \
+  $(B)/client/jobs.o \
   $(B)/client/keys.o \
   $(B)/client/md4.o \
   $(B)/client/md5.o \
@@ -1288,6 +1295,7 @@ Q3OBJ = \
   $(MOHAAOBJ) \
   $(B)/client/net_chan.o \
   $(B)/client/net_ip.o \
+  $(B)/client/profile.o \
   $(B)/client/huffman.o \
   $(B)/client/huffman_static.o \
   \
@@ -1317,6 +1325,7 @@ Q3OBJ = \
   $(B)/client/sv_platform.o \
   $(B)/client/sv_factory.o \
   $(B)/client/sv_snapshot.o \
+  $(B)/client/sv_vis_batch.o \
   $(B)/client/sv_world.o \
   $(B)/client/sv_zmq.o \
   \
@@ -1545,6 +1554,7 @@ Q3DOBJ = \
   $(B)/ded/sv_platform.o \
   $(B)/ded/sv_factory.o \
   $(B)/ded/sv_snapshot.o \
+  $(B)/ded/sv_vis_batch.o \
   $(B)/ded/sv_world.o \
   $(B)/ded/sv_zmq.o \
   \
@@ -1554,6 +1564,7 @@ Q3DOBJ = \
   $(B)/ded/cm_mohaa_fence.o \
   $(B)/ded/cm_patch.o \
   $(B)/ded/cm_polylib.o \
+  $(B)/ded/cm_readonly.o \
   $(B)/ded/cm_test.o \
   $(B)/ded/cm_trace.o \
 	$(B)/ded/fnql_steam.o \
@@ -1572,6 +1583,7 @@ Q3DOBJ = \
   $(B)/ded/com_alice_ui.o \
   $(B)/ded/native_seh.o \
   $(B)/ded/history.o \
+  $(B)/ded/jobs.o \
   $(B)/ded/keys.o \
   $(B)/ded/md4.o \
   $(B)/ded/md5.o \
@@ -1580,6 +1592,7 @@ Q3DOBJ = \
   $(MOHAAOBJ) \
   $(B)/ded/net_chan.o \
   $(B)/ded/net_ip.o \
+  $(B)/ded/profile.o \
   $(B)/ded/huffman.o \
   $(B)/ded/huffman_static.o \
   \

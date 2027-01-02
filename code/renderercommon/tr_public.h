@@ -39,7 +39,20 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 /* Version 34 appends the renderer-owned Academy world distance query. */
 /* Version 35 appends optional engine frame pacing/profiling events. */
 /* Version 36 appends Alice's renderfx-tagged polygon submission. */
-#define	REF_API_VERSION		36
+/* Version 37 appends optional engine high-resolution span profiling imports. */
+/* Version 38 appends engine-shared synchronous job range imports. */
+#define	REF_API_VERSION		38
+
+typedef enum {
+	REF_JOB_PRIORITY_FOREGROUND = 0,
+	REF_JOB_PRIORITY_LOAD       = 1,
+	REF_JOB_PRIORITY_BACKGROUND = 2
+} refJobPriority_t;
+
+/* Worker-safe synchronous range callback over half-open [begin, end).
+ * Returns 0 on success or non-zero on failure. Must not call refimport_t,
+ * allocate engine memory, or mutate shared renderer globals. */
+typedef int (*refJobRangeFn_t)( uint32_t begin, uint32_t end, void *context );
 
 typedef enum {
 	REF_FRAME_PREPARE_INPUT,
@@ -441,6 +454,17 @@ typedef struct refimport_s {
 	void	*(*FS_OpenLargeFileStream)( const char *qpath, int minBytes, int *outSize, unsigned int *outBlockChecksum );
 	qboolean (*FS_ReadTempStreamAt)( void *stream, int offset, void *dst, int length );
 	void	(*FS_CloseTempStream)( void *stream );
+
+	// Optional high-resolution span profiler table (code/qcommon/profile.h).
+	// May be NULL in unit fixtures or when tracing is unavailable.
+	const struct comProfileImport_s *Profile;
+
+	// Synchronous range execution through the engine's single shared job pool,
+	// bound to the renderer scope and active module pin. Never create a second
+	// worker pool inside a renderer DLL. May be NULL in unit fixtures.
+	uint32_t (*Jobs_WorkerCount)( void );
+	int		(*Jobs_RunRangeSync)( uint32_t count, uint32_t grain, refJobPriority_t priority,
+		refJobRangeFn_t fn, void *context );
 
 } refimport_t;
 

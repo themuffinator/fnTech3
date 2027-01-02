@@ -3035,6 +3035,11 @@ R_StitchAllPatches
 static void R_StitchAllPatches( void ) {
 	int i, stitched, numstitches;
 	srfGridMesh_t *grid1;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profStitch;
+	R_ProfileBegin( &profStitch, COM_PROF_CAT_LOAD, "load.render.stitch_patches", "glx",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 
 	numstitches = 0;
 	do
@@ -3058,6 +3063,9 @@ static void R_StitchAllPatches( void ) {
 	}
 	while (stitched);
 	ri.Printf( PRINT_ALL, "stitched %d LoD cracks\n", numstitches );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profStitch, (uint32_t)numstitches, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -4878,6 +4886,14 @@ void RE_LoadWorldMap( const char *name ) {
 	comGameBspFormat_t bspFormat;
 	mohaaBuiltSurfaces_t	mohaaBuilt = { 0 };
 	fnRavenBspView_t ravenOriginal = { 0 };
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profWorldMap;
+	comProfileToken_t profWorldStage;
+	profWorldMap.active = 0u;
+	profWorldStage.active = 0u;
+	R_ProfileBegin( &profWorldMap, COM_PROF_CAT_LOAD, "load.render.world_map", name,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 
 	// American McGee's Alice's loading screen follows the world load: its
 	// stage setter (alice.exe 0x0040b590) takes 7 as the load starts
@@ -5082,17 +5098,36 @@ void RE_LoadWorldMap( const char *name ) {
 	}
 
 	// load into heap
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileBegin( &profWorldStage, COM_PROF_CAT_LOAD, "load.render.lightmaps", "glx",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	R_LoadLightmaps( &header->lumps[LUMP_LIGHTMAPS] );
 	// as for a map's own lightmaps, vertex lighting needs none
 	if ( !r_vertexLight->integer && glConfig.hardwareType != GLHW_PERMEDIA2 ) {
 		R_LoadWolfETExternalLightmaps( &header->lumps[LUMP_SURFACES] );
 	}
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profWorldStage, (uint32_t)tr.numLightmaps, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profWorldStage, COM_PROF_CAT_LOAD, "load.render.shaders_lump", "glx",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	R_LoadShaders( &header->lumps[LUMP_SHADERS] );
 	// a map whose compiler wrote other flag values is read in Quake III's
 	R_MapShaderFlagsToFn( bspFormat, s_worldData.shaders, s_worldData.numShaders );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profWorldStage, (uint32_t)s_worldData.numShaders, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	R_LoadPlanes( &header->lumps[LUMP_PLANES] );
 	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES], &header->lumps[LUMP_PLANES] );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileBegin( &profWorldStage, COM_PROF_CAT_LOAD, "load.render.surfaces", "glx",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES] );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profWorldStage, (uint32_t)s_worldData.numsurfaces, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	R_LoadMarksurfaces( &header->lumps[LUMP_LEAFSURFACES] );
 	R_LoadNodesAndLeafs( &header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS], &header->lumps[LUMP_PLANES] );
 	R_LoadQ3IHVModelLighting( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_LIGHTMAPS] );
@@ -5139,7 +5174,14 @@ post_bsp_lumps:
 		tr.sunShader = R_FindShader( tr.rtcwWorld.sunShader, LIGHTMAP_NONE, qtrue );
 
 #ifdef USE_VBO
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileBegin( &profWorldStage, COM_PROF_CAT_LOAD, "load.render.world_vbo", "glx",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE | COM_PROF_FLAG_GPU_UPLOAD );
+#endif
 	R_BuildWorldVBO( s_worldData.surfaces, s_worldData.numsurfaces );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profWorldStage, (uint32_t)s_worldData.numsurfaces, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 #endif
 
 	tr.mapLoading = qfalse;
@@ -5155,6 +5197,10 @@ post_bsp_lumps:
 	R_BuildSurfaceLightProxiesForWorld();
 	R_LoadStaticMapLightsForWorld();
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profWorldMap, (uint32_t)s_worldData.numsurfaces,
+		(uint64_t)( s_worldData.dataSize > 0 ? s_worldData.dataSize : 0 ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	if ( COM_GAME_ID_IS_RITUAL( ri.gameId ) && ri.AliceLoadingStage ) {
 		ri.AliceLoadingStage( 8 );
 	}

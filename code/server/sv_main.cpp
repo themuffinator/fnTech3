@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "../qcommon/profile_frame_time.h"
+#include "../qcommon/profile.h"
 #include "server.h"
 #include "ql_extension_engine.hpp"
 #include "server_cvar_compat.hpp"
@@ -2095,11 +2096,27 @@ void SV_Frame( int msec, int realMsec ) {
 	} else {
 		startTime = 0;	// quite a compiler warning
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileSetTickId( static_cast<uint64_t>( sv.time ) );
+	comProfileToken_t profSvFrame{};
+	comProfileToken_t profSvStage{};
+	Com_ProfileBeginFast( &profSvFrame, COM_PROF_CAT_SERVER, "server.frame", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	// update ping based on the all received frames
 	SV_CalcPings();
 
+#ifdef FNTECH3_PROFILE_H
+	if ( com_dedicated->integer ) {
+		Com_ProfileBeginFast( &profSvStage, COM_PROF_CAT_SERVER, "server.bot_frame", nullptr,
+			0u, static_cast<uint32_t>( sv.time ), 0u, 0, COM_PROF_FLAG_NONE );
+		SV_BotFrame( sv.time );
+		Com_ProfileEndFast( &profSvStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	if (com_dedicated->integer) SV_BotFrame (sv.time);
+#endif
 
 	// run the game simulation in chunks
 	while ( frameMsec > 0 && sv.timeResidual >= frameMsec ) {
@@ -2108,9 +2125,17 @@ void SV_Frame( int msec, int realMsec ) {
 		if ( gameClock ) {
 			svs.time += frameMsec;
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileSetTickId( static_cast<uint64_t>( sv.time ) );
+		Com_ProfileBeginFast( &profSvStage, COM_PROF_CAT_SERVER, "server.game_run_frame", nullptr,
+			0u, static_cast<uint32_t>( sv.time ), 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 		// let everything in the world think and move
 		VM_Call( gvm, 1, GAME_RUN_FRAME, sv.time );
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profSvStage, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 #if defined(__linux__) && defined(DEDICATED)
 		fnql::extensions::host.dispatch( QL_EXT_FRAME, sv.time );
 #endif
@@ -2142,10 +2167,20 @@ void SV_Frame( int msec, int realMsec ) {
 	}
 
 	// send messages back to the clients
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profSvStage, COM_PROF_CAT_SERVER, "server.send_client_messages", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	SV_SendClientMessages();
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profSvStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	// send a heartbeat to the master if needed
 	SV_MasterHeartbeat( Com_GameHeartbeatName() );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profSvFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 

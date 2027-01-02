@@ -75,6 +75,9 @@ void CL_ShutdownCGame(){events.push_back(1);}void CL_ShutdownUI(){events.push_ba
 void SV_ShutdownGameProgs(){events.push_back(3);}void CIN_CloseAllVideos(){events.push_back(4);}
 void FS_FreeHeapFileBuffers(){}
 void QDECL Com_Printf(const char *,...){}
+enum { JOB_SCOPE_MASK_MAP = 1u, JOB_SCOPE_MASK_RENDERER = 4u };
+static void Jobs_ScopeClose(unsigned int){}
+static void Jobs_ScopeDrain(unsigned int){}
 void VM_Free(vm_t *vm){events.push_back(10+static_cast<int>(vm-vmTable));std::memset(vm,0,sizeof(*vm));}
 intptr_t QDECL Entry(int,...){return 0;}
 ''' + '\n'.join(function(vm, f) for f in ('void VM_ClearExcept(', 'void VM_Clear( void )'))

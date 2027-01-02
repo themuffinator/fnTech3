@@ -2057,12 +2057,34 @@ static qboolean RT_BuildWorld( void )
 	const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | ( compute ? 0 :
 		VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR );
 	qboolean ok;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profRtWorld;
+	comProfileToken_t profRtStage;
+	profRtWorld.active = 0u;
+	profRtStage.active = 0u;
+	R_ProfileBegin( &profRtWorld, COM_PROF_CAT_LOAD, "load.render.rt_build_world",
+		compute ? "compute" : "hw_rt", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+	R_ProfileBegin( &profRtStage, COM_PROF_CAT_LOAD, "load.render.rt_extract_world",
+		compute ? "compute" : "hw_rt", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 
 	if ( !RT_ExtractWorld( &geometry ) ) {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profRtStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+		R_ProfileEnd( &profRtWorld, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		return qfalse;
 	}
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profRtStage, geometry.numIndices / 3u,
+		(uint64_t)geometry.numVertices * sizeof( vkRtPackedVertex_t ) + (uint64_t)geometry.numIndices * sizeof( uint32_t ),
+		0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	if ( !RT_PartitionTriangles( &geometry, qtrue, counts ) || geometry.numIndices < 3 ) {
 		vk_rt_cpu_geometry_free( &geometry );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profRtWorld, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		return qfalse;
 	}
 	// Release world-sized partition scratch before world BVH / staging uploads
@@ -2081,14 +2103,29 @@ static qboolean RT_BuildWorld( void )
 		!RT_CreateStatic( &s_rt.worldIndices, geometry.indices,
 			(size_t)geometry.numIndices * sizeof( uint32_t ), usage, !compute, "rt world indices" ) ) {
 		vk_rt_cpu_geometry_free( &geometry );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profRtWorld, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		return qfalse;
 	}
 	s_rt.worldVertexCount = geometry.numVertices;
 	s_rt.worldIndexCount = geometry.numIndices;
 	Com_Memcpy( s_rt.worldTriangles, counts, sizeof( s_rt.worldTriangles ) );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileBegin( &profRtStage, COM_PROF_CAT_LOAD,
+		compute ? "load.render.rt_bvh_build" : "load.render.rt_blas_build",
+		compute ? "compute" : "hw_rt", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	ok = compute ? RT_BuildWorldTrees( &geometry, counts ) : RT_BuildWorldBlases( counts );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profRtStage, geometry.numIndices / 3u, 0u, 0, 0,
+		ok ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+#endif
 	if ( !ok ) {
 		vk_rt_cpu_geometry_free( &geometry );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profRtWorld, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		return qfalse;
 	}
 	s_rt.worldReady = qtrue;
@@ -2096,6 +2133,10 @@ static qboolean RT_BuildWorld( void )
 
 	vk_rt_destroy_buffer( &s_rt.lightGrid );
 	vk_rt_destroy_buffer( &s_rt.lightIndices );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileBegin( &profRtStage, COM_PROF_CAT_LOAD, "load.render.rt_light_grid",
+		compute ? "compute" : "hw_rt", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	if ( RT_BuildLights() ) {
 		static const uint32_t noIndex = 0;
 		if ( !RT_CreateStatic( &s_rt.lightGrid, s_rtLights.cells, (size_t)s_rtLights.gridPairs * 2u * sizeof( uint32_t ),
@@ -2109,6 +2150,11 @@ static qboolean RT_BuildWorld( void )
 			RT_LightsFree();
 		}
 	}
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profRtStage, s_rtLights.numIndices, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profRtStage, COM_PROF_CAT_LOAD, "load.render.rt_primitive_lights",
+		compute ? "compute" : "hw_rt", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 	{
 		// the light each world triangle emits as, for glossy reflections
 		// that meet an emitter (rt/rt_lights.c RT_MapPrimitiveLights)
@@ -2121,10 +2167,17 @@ static qboolean RT_BuildWorld( void )
 			RT_HostFree( map );
 		}
 	}
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profRtStage, geometry.numIndices / 3u, 0u, 0, 0,
+		ok ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+#endif
 	vk_rt_cpu_geometry_free( &geometry );
 	if ( !ok ) {
 		RT_DestroyWorld();
 		s_rt.worldReady = qfalse;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profRtWorld, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		return qfalse;
 	}
 	s_rt.resourceGeneration++;
@@ -2133,6 +2186,10 @@ static qboolean RT_BuildWorld( void )
 		counts[RT_PART_OPAQUE], counts[RT_PART_MASKED], counts[RT_PART_SPECIAL],
 		counts[RT_PART_NOSHADOW_OPAQUE] + counts[RT_PART_NOSHADOW_MASKED], counts[RT_PART_FILTER],
 		s_rt.worldVertexCount, s_rtMaterials.numMaterials );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profRtWorld, s_rt.worldIndexCount / 3u,
+		(uint64_t)s_rt.worldVertexCount * sizeof( vkRtPackedVertex_t ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return qtrue;
 }
 
@@ -4181,9 +4238,24 @@ static qboolean RT_TraceFrame( void )
 			s_rt.frames[i].materialGeneration = (uint32_t)-1;
 		}
 	}
-	if ( !RT_EnsurePipelines() ) {
-		s_rt.failed = qtrue;
-		return RT_FrameFailed( 8, "its pipelines could not be created" );
+	if ( s_rt.rtPipeline == VK_NULL_HANDLE || s_rt.compositePipeline == VK_NULL_HANDLE ) {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		comProfileToken_t profRtPipe;
+		qboolean pipeOk;
+		R_ProfileBegin( &profRtPipe, COM_PROF_CAT_LOAD, "load.render.rt_ensure_pipelines",
+			RT_Compute() ? "compute" : "hw_rt", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+		pipeOk = RT_EnsurePipelines();
+		R_ProfileEnd( &profRtPipe, 1u, 0u, 0, 0, pipeOk ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+		if ( !pipeOk ) {
+			s_rt.failed = qtrue;
+			return RT_FrameFailed( 8, "its pipelines could not be created" );
+		}
+#else
+		if ( !RT_EnsurePipelines() ) {
+			s_rt.failed = qtrue;
+			return RT_FrameFailed( 8, "its pipelines could not be created" );
+		}
+#endif
 	}
 	RT_ViewRect( &view );
 	if ( !RT_EnsureImages( view.extent.width, view.extent.height ) ) {

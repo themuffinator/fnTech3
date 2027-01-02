@@ -5305,7 +5305,15 @@ static void RB_ExecuteRenderCommandsInternal( const void *data, qboolean finishF
 }
 
 void RB_ExecuteRenderCommands( const void *data ) {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profBack;
+	R_ProfileBegin( &profBack, COM_PROF_CAT_RENDER_BACK, "render.backend_cmds", "vk",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
 	RB_ExecuteRenderCommandsInternal( data, qtrue );
+	R_ProfileEnd( &profBack, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#else
+	RB_ExecuteRenderCommandsInternal( data, qtrue );
+#endif
 }
 
 void RB_ExecuteRuntimeMDRCommands( const void *data ) {

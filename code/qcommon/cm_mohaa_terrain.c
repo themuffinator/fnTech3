@@ -916,12 +916,16 @@ static qboolean CM_MOHAA_UseSphere( const traceWork_t *tw ) {
 	return tw->sphere.use && cm_ter_usesphere && cm_ter_usesphere->integer;
 }
 
+qboolean CM_MOHAA_TerrainUseSphereCvar( void ) {
+	return ( cm_ter_usesphere && cm_ter_usesphere->integer ) ? qtrue : qfalse;
+}
+
 /*
 ====================
-CM_MOHAA_TraceThroughTerrainCollide
+CM_MOHAA_TraceThroughTerrainCollideReadOnly
 ====================
 */
-void CM_MOHAA_TraceThroughTerrainCollide( traceWork_t *tw, const mohaaTerrainCollide_t *tc ) {
+void CM_MOHAA_TraceThroughTerrainCollideReadOnly( traceWork_t *tw, const mohaaTerrainCollide_t *tc, qboolean useSphere ) {
 	int				i;
 	pointtrace_t	pt;
 
@@ -933,7 +937,7 @@ void CM_MOHAA_TraceThroughTerrainCollide( traceWork_t *tw, const mohaaTerrainCol
 	pt.tw = tw;
 	pt.tc = tc;
 
-	if ( CM_MOHAA_UseSphere( tw ) ) {
+	if ( tw->sphere.use && useSphere ) {
 		VectorSubtract( tw->start, tw->sphere.offset, pt.vStart );
 		VectorSubtract( tw->end, tw->sphere.offset, pt.vEnd );
 		CM_MOHAA_TraceCylinderThroughTerrainCollide( &pt, tw, tc );
@@ -960,10 +964,19 @@ void CM_MOHAA_TraceThroughTerrainCollide( traceWork_t *tw, const mohaaTerrainCol
 
 /*
 ====================
-CM_MOHAA_PositionTestInTerrainCollide
+CM_MOHAA_TraceThroughTerrainCollide
 ====================
 */
-qboolean CM_MOHAA_PositionTestInTerrainCollide( traceWork_t *tw, const mohaaTerrainCollide_t *tc ) {
+void CM_MOHAA_TraceThroughTerrainCollide( traceWork_t *tw, const mohaaTerrainCollide_t *tc ) {
+	CM_MOHAA_TraceThroughTerrainCollideReadOnly( tw, tc, CM_MOHAA_UseSphere( tw ) );
+}
+
+/*
+====================
+CM_MOHAA_PositionTestInTerrainCollideReadOnly
+====================
+*/
+qboolean CM_MOHAA_PositionTestInTerrainCollideReadOnly( traceWork_t *tw, const mohaaTerrainCollide_t *tc, qboolean useSphere ) {
 	int				i;
 	pointtrace_t	pt;
 
@@ -975,7 +988,7 @@ qboolean CM_MOHAA_PositionTestInTerrainCollide( traceWork_t *tw, const mohaaTerr
 	pt.tw = tw;
 	pt.tc = tc;
 
-	if ( CM_MOHAA_UseSphere( tw ) ) {
+	if ( tw->sphere.use && useSphere ) {
 		VectorSubtract( tw->start, tw->sphere.offset, pt.vStart );
 		VectorSubtract( tw->end, tw->sphere.offset, pt.vEnd );
 		CM_MOHAA_TraceCylinderThroughTerrainCollide( &pt, tw, tc );
@@ -1001,6 +1014,15 @@ qboolean CM_MOHAA_PositionTestInTerrainCollide( traceWork_t *tw, const mohaaTerr
 	}
 
 	return qfalse;
+}
+
+/*
+====================
+CM_MOHAA_PositionTestInTerrainCollide
+====================
+*/
+qboolean CM_MOHAA_PositionTestInTerrainCollide( traceWork_t *tw, const mohaaTerrainCollide_t *tc ) {
+	return CM_MOHAA_PositionTestInTerrainCollideReadOnly( tw, tc, CM_MOHAA_UseSphere( tw ) );
 }
 
 /*

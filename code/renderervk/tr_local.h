@@ -53,6 +53,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/qcommon.h"
 #include "../renderercommon/tr_public.h"
 #include "../renderercommon/tr_profile_clock.h"
+#include "../renderercommon/tr_profile_spans.h"
 #include "../renderercommon/tr_q3_ihv_fog.h"
 #include "../renderercommon/tr_q3_ihv_model_light.h"
 #include "../renderercommon/tr_ritual_model_light.h"
@@ -2713,6 +2714,13 @@ extern cvar_t	*r_gamma;
 extern	cvar_t	*r_nobind;						// turns off binding to appropriate textures
 extern	cvar_t	*r_singleShader;				// make most world faces use default shader
 extern	cvar_t	*r_roundImagesDown;
+extern	cvar_t	*r_jobResample;
+extern	cvar_t	*r_jobResampleMinPixels;
+extern	cvar_t	*r_jobResampleGrain;
+extern	cvar_t	*r_resampleLog;
+extern	cvar_t	*r_jobSortDrawSurfs;
+extern	cvar_t	*r_jobSortMinSurfs;
+extern	cvar_t	*r_jobSortGrain;
 extern	cvar_t	*r_colorMipLevels;				// development aid to see texture mip usage
 extern	cvar_t	*r_picmip;						// controls picmip values
 extern cvar_t *r_picmip2; // RTCW SP character texture quality.
@@ -3024,6 +3032,10 @@ void		R_GammaCorrect( byte *buffer, int bufSize );
 void		R_ColorShiftLightingBytes( const byte in[4], byte out[4], qboolean hasAlpha );
 
 void	R_ImageList_f( void );
+void	R_ResampleStats_f( void );
+void	R_ResampleStatsLogRegistration( void );
+void	R_DrawSortStats_f( void );
+void	R_DrawSortResetStats( void );
 void	R_SkinList_f( void );
 
 void	R_InitFogTable( void );

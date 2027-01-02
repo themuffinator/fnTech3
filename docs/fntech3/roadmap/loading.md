@@ -44,7 +44,7 @@ compressed GPU texture formats and parallel pipeline/shader warming.
 | LOAD-02 — Not started | None yet. | Implement/harden multi-buffered Vulkan ring staging (`USE_UPLOAD_QUEUE` in `vk.h`/`vk.c`); assemble merged lightmaps in RAM before one upload (`R_LoadMergedLightmaps`); coalesce `RT_BuildWorld` static buffer uploads. |
 | LOAD-03 — Not started | None yet. | Store average RGBA and bright-texel stats on `image_t` during initial decode to eliminate `R_ImageAverageColor`/`R_ImageSums` disk re-decodes; build an O(1) per-searchpath file/extension index to eliminate PBR companion `Sys_FOpen` miss storms. |
 | LOAD-04 — Not started | None yet. | Optimize `tr_image_png.c` (hoist filter/pixel switches, remove redundant IDAT copy) or adopt a GPLv2-compatible SIMD PNG/`zlib-ng` path; bucket `R_StitchAllPatches`/`R_FixSharedVertexLodError` over `SF_GRID` surfaces by `(lodOrigin, lodRadius)`; reuse read/translated BSP data between `CM_LoadMap` and `RE_LoadWorldMap` locally. |
-| LOAD-05 — Not started | None yet. | Build bounded portable engine worker pool with deterministic single-thread fallback; add read-only parallel pak/loose-file reader preserving `FS_PakIsPure` and profile precedence; remove static scratch in `R_LoadImage` and `cm_patch.c`. |
+| LOAD-05 — Not started | None yet. | Use the JOB-02 pool and JOB-03 lifetime rules for read-only pak and loose-file access. Preserve `FS_PakIsPure` and profile precedence. Remove static scratch in `R_LoadImage` and `cm_patch.c`. |
 | LOAD-06 — Not started | None yet. | Prefetch world shaders + PBR companion maps from `LUMP_SHADERS`, WolfET external lightmaps and gamestate `CS_MODELS`/`CS_SOUNDS`; decode/resample/mipmap/stats on workers with batched main-thread GPU/OpenAL adoption. |
 | LOAD-07 — Not started | None yet. | Parallelize `CMod_LoadPatches`, `ParseMesh` Bezier subdivision, per-LOD-group stitching and `R_MOHAABuildWorld`; parallelize compute SAH BVH (`RT_BvhAppend`), `RT_BuildLightGrid`, `RT_ExtractWorld` and `RT_MapPrimitiveLights`, overlapped with GPU BLAS builds and moved off frame 1. |
 | LOAD-08 — Not started | None yet. | Retain parsed `.shader`/`.shaderx` text index and LRU GPU textures across map changes; extend `DecodedImageCache` beyond JPEG with hashed keys; add DDS/KTX2 (BCn) support; lift `MAX_TEXTURE_SIZE = 2048`; evaluate GPU mipmaps and remove extra staging copies in `generate_image_upload_data`. |
@@ -102,15 +102,16 @@ compressed GPU texture formats and parallel pipeline/shader warming.
   translated twice. Acceptance: fuzz/malformed-PNG regression coverage,
   identical stitched patch vertices/LOD errors across complex maps and
   verified multi-profile local map loads.
-- [ ] **LOAD-05 — P1, implementation: engine worker thread pool and thread-safe read-only pak/file reader.**
-  Introduce a bounded, portable (Windows/Linux/macOS) engine worker pool with
-  an explicit deterministic single-thread fallback cvar and clean shutdown
-  gates. Add a read-only parallel pak and loose-file reader built over an
+- [ ] **LOAD-05 — P1, implementation: integrate the shared worker pool and thread-safe read-only pak/file reader.**
+  Integrate the bounded, portable engine pool and its serial fallback from
+  [JOB-02 and JOB-03](jobs.md#establish-the-baseline-and-build-one-vertical-slice).
+  Follow the [loading sequence](jobs.md#use-the-same-pool-for-loading).
+  Add a read-only parallel pak and loose-file reader built over an
   immutable searchpath snapshot (per-worker OS handles / offset reads +
   thread-local `z_stream` + `FS_ZipPayloadMatches` CRC32) that honors
   `FS_PakIsPure` and override order without touching `Hunk_*`, `Z_*`, shared
-  `pack_t::handle` or `fsh[]`. Move static scratch in `R_LoadImage`
-  (`localName`) and `cm_patch.c` onto stack or worker-local storage.
+  `pack_t::handle` or `fsh[]`. Give `R_LoadImage` caller-owned storage for the
+  name it returns and give each worker private scratch for `cm_patch.c`.
   Acceptance: unit/stress tests covering concurrent pk3 decompression,
   corrupt-CRC rejection, pure enforcement, cancellation on map-change/shutdown
   and exact parity between threaded and single-threaded modes.

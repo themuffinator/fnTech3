@@ -23,7 +23,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tr_local.h"
 #include "../renderercommon/tr_rtcw_image_mip.h"
 #include "../renderercommon/tr_fog_math.h"
+#include "../renderercommon/tr_image_resample.h"
 #include "tr_glx_compat.h"
+
+static trResampleStats_t s_resampleStats;
 
 static byte	s_intensitytable[256];
 static byte	s_gammatable[256];
@@ -256,44 +259,118 @@ If a larger shrinking is needed, use the mipmap function
 before or after.
 ================
 */
-static void ResampleTexture( unsigned *in, int inwidth, int inheight, unsigned *out,  
-							int outwidth, int outheight ) {
-	int		i, j;
-	unsigned	*inrow, *inrow2;
-	unsigned	frac, fracstep;
-	unsigned	p1[MAX_TEXTURE_SIZE];
-	unsigned	p2[MAX_TEXTURE_SIZE];
-	byte		*pix1, *pix2, *pix3, *pix4;
-
-	if ( outwidth > ARRAY_LEN( p1 ) )
-		ri.Error( ERR_DROP, "ResampleTexture: max width" );
-								
-	fracstep = inwidth * 0x10000 / outwidth;
-
-	frac = fracstep>>2;
-	for ( i=0 ; i<outwidth ; i++ ) {
-		p1[i] = 4*(frac>>16);
-		frac += fracstep;
+static int R_ResampleDispatchAdapter(
+	uint32_t rowCount,
+	uint32_t rowGrain,
+	trResampleRangeCallback_t callback,
+	void *context,
+	void *dispatchUser )
+{
+	(void)dispatchUser;
+	if ( !ri.Jobs_RunRangeSync ) {
+		return -1;
 	}
-	frac = 3*(fracstep>>2);
-	for ( i=0 ; i<outwidth ; i++ ) {
-		p2[i] = 4*(frac>>16);
-		frac += fracstep;
-	}
+	return ri.Jobs_RunRangeSync( rowCount, rowGrain, REF_JOB_PRIORITY_LOAD,
+		callback, context );
+}
 
-	for (i=0 ; i<outheight ; i++, out += outwidth) {
-		inrow = in + inwidth*(int)((i+0.25)*inheight/outheight);
-		inrow2 = in + inwidth*(int)((i+0.75)*inheight/outheight);
-		for (j=0 ; j<outwidth ; j++) {
-			pix1 = (byte *)inrow + p1[j];
-			pix2 = (byte *)inrow + p2[j];
-			pix3 = (byte *)inrow2 + p1[j];
-			pix4 = (byte *)inrow2 + p2[j];
-			((byte *)(out+j))[0] = (pix1[0] + pix2[0] + pix3[0] + pix4[0])>>2;
-			((byte *)(out+j))[1] = (pix1[1] + pix2[1] + pix3[1] + pix4[1])>>2;
-			((byte *)(out+j))[2] = (pix1[2] + pix2[2] + pix3[2] + pix4[2])>>2;
-			((byte *)(out+j))[3] = (pix1[3] + pix2[3] + pix3[3] + pix4[3])>>2;
+void R_ResampleStats_f( void ) {
+	char summary[1024];
+
+	if ( ri.Cmd_Argc && ri.Cmd_Argv && ri.Cmd_Argc() >= 2 ) {
+		const char *arg = ri.Cmd_Argv( 1 );
+		if ( !Q_stricmp( arg, "reset" ) ) {
+			R_ResampleStatsReset( &s_resampleStats );
+			ri.Printf( PRINT_ALL, "ResampleTexture stats reset.\n" );
+			return;
 		}
+		if ( !Q_stricmp( arg, "json" ) ) {
+			R_ResampleStatsFormatJson( &s_resampleStats, tr.numImages, "glx",
+				summary, sizeof( summary ) );
+			ri.Printf( PRINT_ALL, "%s\n", summary );
+			return;
+		}
+	}
+
+	R_ResampleStatsFormatText( &s_resampleStats, tr.numImages, "glx",
+		summary, sizeof( summary ) );
+	ri.Printf( PRINT_ALL, "%s\n", summary );
+}
+
+void R_ResampleStatsLogRegistration( void ) {
+	char summary[1024];
+
+	if ( !r_resampleLog || r_resampleLog->integer < 1 ) {
+		return;
+	}
+	R_ResampleStatsFormatText( &s_resampleStats, tr.numImages, "glx",
+		summary, sizeof( summary ) );
+	ri.Printf( PRINT_ALL, "%s\n", summary );
+}
+
+static void ResampleTexture( unsigned *in, int inwidth, int inheight, unsigned *out,
+							int outwidth, int outheight ) {
+	trResampleDesc_t desc;
+	trResampleOptions_t opts;
+	trResampleStatus_t status;
+	int usedParallel = 0;
+	int usedFallback = 0;
+	uint32_t chosenGrain = 0;
+	int64_t t0 = 0;
+	uint64_t elapsedUs = 0;
+	qboolean trackTime = ( ri.Microseconds != NULL ) ? qtrue : qfalse;
+
+	Com_Memset( &desc, 0, sizeof( desc ) );
+	desc.in = (const unsigned char *)in;
+	desc.inWidth = inwidth;
+	desc.inHeight = inheight;
+	desc.out = (unsigned char *)out;
+	desc.outWidth = outwidth;
+	desc.outHeight = outheight;
+	desc.maxOutWidth = MAX_TEXTURE_SIZE;
+
+	Com_Memset( &opts, 0, sizeof( opts ) );
+	if ( r_jobResample && r_jobResample->integer != 0 &&
+		ri.Jobs_RunRangeSync && ri.Jobs_WorkerCount && ri.Jobs_WorkerCount() > 0u ) {
+		int minPixels = r_jobResampleMinPixels
+			? r_jobResampleMinPixels->integer
+			: (int)TR_RESAMPLE_DEFAULT_MIN_PARALLEL_PIXELS;
+		int grain = r_jobResampleGrain ? r_jobResampleGrain->integer : 0;
+		opts.allowParallel = 1;
+		opts.minParallelPixels = minPixels > 0 ? (uint64_t)minPixels : 0u;
+		opts.rowGrain = grain > 0 ? (uint32_t)grain : 0u;
+		opts.dispatchRange = R_ResampleDispatchAdapter;
+	}
+	opts.outUsedParallel = &usedParallel;
+	opts.outUsedFallback = &usedFallback;
+	opts.outChosenGrain = &chosenGrain;
+
+	if ( trackTime ) {
+		t0 = ri.Microseconds();
+	}
+
+	status = R_ResampleTextureExecute( &desc, &opts );
+	if ( status == TR_RESAMPLE_ERR_MAX_WIDTH ) {
+		ri.Error( ERR_DROP, "ResampleTexture: max width" );
+	} else if ( status != TR_RESAMPLE_OK ) {
+		ri.Error( ERR_DROP, "ResampleTexture: %s", R_ResampleTextureStatusString( status ) );
+	}
+
+	if ( trackTime ) {
+		int64_t dt = ri.Microseconds() - t0;
+		elapsedUs = dt > 0 ? (uint64_t)dt : 0u;
+	}
+
+	R_ResampleStatsRecord( &s_resampleStats, inwidth, inheight, outwidth, outheight,
+		usedParallel, usedFallback, elapsedUs );
+
+	if ( r_resampleLog && r_resampleLog->integer >= 2 && ri.Printf ) {
+		ri.Printf( PRINT_ALL,
+			"ResampleTexture: %dx%d -> %dx%d (%s, grain=%u, fallback=%d, %llu us)\n",
+			inwidth, inheight, outwidth, outheight,
+			usedParallel ? "parallel" : "serial",
+			(unsigned)chosenGrain, usedFallback,
+			(unsigned long long)elapsedUs );
 	}
 }
 
@@ -713,6 +790,11 @@ static void Upload32( byte *data, int x, int y, int width, int height, image_t *
 	qboolean picmip = (image->flags & IMGFLAG_PICMIP) ? qtrue : qfalse;
 	byte		*resampledBuffer = NULL;
 	int			scaled_width, scaled_height;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profUpload;
+	R_ProfileBegin( &profUpload, COM_PROF_CAT_RENDER_BACK, "render.glx.upload_image",
+		image ? image->imgName : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_UPLOAD );
+#endif
 
 	if ( image->flags & IMGFLAG_NOSCALE ) {
 		//
@@ -843,6 +925,11 @@ done:
 		ri.Hunk_FreeTempMemory( resampledBuffer );
 
 	GL_CheckErrors();
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profUpload, 1u,
+		(uint64_t)( scaled_width > 0 ? scaled_width : 0 ) * (uint64_t)( scaled_height > 0 ? scaled_height : 0 ) * 4u,
+		0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1035,7 +1122,7 @@ Loads any of the supported image types into a canonical
 32 bit format.
 =================
 */
-static const char *R_LoadImage( const char *name, byte **pic, int *width, int *height )
+static const char *R_LoadImageImpl( const char *name, byte **pic, int *width, int *height )
 {
 	static char localName[ MAX_QPATH ];
 	const char *altName, *ext;
@@ -1125,6 +1212,24 @@ static const char *R_LoadImage( const char *name, byte **pic, int *width, int *h
 	}
 
 	return localName;
+}
+
+static const char *R_LoadImage( const char *name, byte **pic, int *width, int *height )
+{
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profDecode;
+	const char *resolved;
+	R_ProfileBegin( &profDecode, COM_PROF_CAT_LOAD, "load.render.image_decode",
+		name ? COM_SkipPath( (char *)name ) : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+	resolved = R_LoadImageImpl( name, pic, width, height );
+	R_ProfileEnd( &profDecode, ( pic && *pic ) ? 1u : 0u,
+		( pic && *pic && width && height && *width > 0 && *height > 0 )
+			? (uint64_t)( *width ) * (uint64_t)( *height ) * 4u : 0u,
+		0, 0, ( pic && *pic ) ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_SKIPPED );
+	return resolved;
+#else
+	return R_LoadImageImpl( name, pic, width, height );
+#endif
 }
 
 /*
@@ -1708,6 +1813,7 @@ void R_InitImages( void ) {
 		s_gammatable_linear[i] = (unsigned char)i;
 
 	Com_Memset( hashTable, 0, sizeof( hashTable ) );
+	R_ResampleStatsReset( &s_resampleStats );
 	GLX_CompatResetImageColorAudit();
 
 	// build brightness translation tables

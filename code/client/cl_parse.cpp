@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 extern "C" {
 #include "client.h"
+#include "../qcommon/jobs.h"
 }
 
 #include "client_cpp.h"
@@ -1351,6 +1352,7 @@ static void CL_ParseGamestate( msg_t *msg ) {
 
 	// make sure the game starts
 	Cvar_Set( "cl_paused", "0" );
+	Jobs_ScopeOpen( JOB_SCOPE_MASK_CONNECTION );
 }
 
 

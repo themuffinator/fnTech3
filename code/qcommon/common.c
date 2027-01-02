@@ -24,6 +24,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "profile_frame_time.h"
 #include "q_shared.h"
 #include "qcommon.h"
+#include "profile.h"
+#include "jobs.h"
 #include "../compat/game_abi_adapter.h"
 #include "../platform/fnql_steam.h"
 #include "../platform/process_relaunch.h"
@@ -117,6 +119,7 @@ cvar_t	*com_timedemo;
 #ifdef USE_AFFINITY_MASK
 cvar_t	*com_affinityMask;
 #endif
+static cvar_t *com_jobWorkers;
 static cvar_t *com_logfile;		// 1 = buffer log, 2 = flush after each print
 static cvar_t *com_showtrace;
 cvar_t	*com_version;
@@ -220,6 +223,10 @@ void FORMAT_PRINTF(1, 2) QDECL Com_Printf( const char *fmt, ... ) {
 	char		msg[MAXPRINTMSG];
 	int			len;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Com_Printf" );
+#endif
+
 	va_start( argptr, fmt );
 	len = Q_vsnprintf( msg, sizeof( msg ), fmt, argptr );
 	va_end( argptr );
@@ -308,6 +315,9 @@ A Com_Printf that only shows up if the "developer" cvar is set
 ================
 */
 void FORMAT_PRINTF(1, 2) QDECL Com_DPrintf( const char *fmt, ... ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Com_DPrintf" );
+#endif
 	va_list		argptr;
 	char		msg[MAXPRINTMSG];
 
@@ -341,6 +351,11 @@ void NORETURN FORMAT_PRINTF(2, 3) QDECL Com_Error( errorParm_t code, const char 
 	// A recoverable error or shutdown failure must not leave a later quit
 	// armed to launch a different mode.
 	Sys_CancelRelaunch();
+
+	// Enforce owner-thread boundary and quiesce all job scopes before Com_Error
+	// begins tearing down VMs, renderer, audio, hunk, or filesystem state.
+	Jobs_AssertOwnerThread( "Com_Error" );
+	Jobs_QuiesceForError( JOB_SCOPE_MASK_ALL );
 
 #if defined(_WIN32) && defined(_DEBUG)
 	if ( code != ERR_DISCONNECT && code != ERR_NEED_CD && code != ERR_ENDGAME ) {
@@ -1592,6 +1607,10 @@ void Z_Free( void *ptr ) {
 	memblock_t	*block, *other;
 	memzone_t *zone;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Z_Free" );
+#endif
+
 	if (!ptr) {
 		Com_Error( ERR_DROP, "Z_Free: NULL pointer" );
 	}
@@ -1678,6 +1697,10 @@ int Z_FreeTags( memtag_t tag ) {
 	memzone_t	*zone;
 	memblock_t	*block, *freed;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Z_FreeTags" );
+#endif
+
 	if ( tag == TAG_STATIC ) {
 		Com_Error( ERR_FATAL, "Z_FreeTags( TAG_STATIC )" );
 		return 0;
@@ -1725,6 +1748,10 @@ void *Z_TagMalloc( int size, memtag_t tag ) {
 #endif
 	memblock_t *base;
 	memzone_t *zone;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Z_TagMalloc" );
+#endif
 
 	if ( tag == TAG_FREE ) {
 		Com_Error( ERR_FATAL, "Z_TagMalloc: tried to use with TAG_FREE" );
@@ -2586,6 +2613,11 @@ The client calls this before starting a vid_restart or snd_restart
 =================
 */
 void Hunk_ClearToMark( void ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_ClearToMark" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
 	hunk_low.permanent = hunk_low.temp = hunk_low.mark;
 	hunk_high.permanent = hunk_high.temp = hunk_high.mark;
 	FS_FreeHeapFileBuffers();
@@ -2616,6 +2648,11 @@ The server calls this before shutting down or loading a new map
 =================
 */
 static void Hunk_ClearInternal( qboolean preserveGame ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_Clear" );
+#endif
+	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
+	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP | JOB_SCOPE_MASK_RENDERER );
 
 #ifndef DEDICATED
 	CL_ShutdownCGame();
@@ -2688,6 +2725,10 @@ void *Hunk_AllocDebug( int size, ha_pref preference, const char *label, const ch
 void *Hunk_Alloc( int size, ha_pref preference ) {
 #endif
 	void	*buf;
+
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_Alloc" );
+#endif
 
 	if ( s_hunkData == NULL)
 	{
@@ -2776,6 +2817,10 @@ void *Hunk_AllocateTempMemory( int size ) {
 	const size_t overhead = s_hunkData == NULL
 		? sizeof( memblock_t ) + 4u : sizeof( hunkHeader_t );
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_AllocateTempMemory" );
+#endif
+
 	// Include alignment and the selected allocator's header before int math.
 	if ( size < 0 || (size_t) size + overhead + sizeof( intptr_t ) - 1u > INT_MAX ) {
 		Com_Error( ERR_DROP, "Hunk_AllocateTempMemory: invalid size %i", size );
@@ -2829,6 +2874,10 @@ Hunk_FreeTempMemory
 void Hunk_FreeTempMemory( void *buf ) {
 	hunkHeader_t	*hdr;
 
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_FreeTempMemory" );
+#endif
+
 	// free with Z_Free if the hunk has not been initialized
 	// this allows the config and product id files ( journal files too ) to be loaded
 	// by the file system without redundant routines in the file system utilizing different
@@ -2874,6 +2923,9 @@ permanent allocs use this side.
 =================
 */
 void Hunk_ClearTempMemory( void ) {
+#ifdef JOBS_ASSERT_OWNER_THREAD
+	JOBS_ASSERT_OWNER_THREAD( "Hunk_ClearTempMemory" );
+#endif
 	if ( s_hunkData != NULL ) {
 		hunk_temp->temp = hunk_temp->permanent;
 	}
@@ -3252,6 +3304,11 @@ Com_RunAndTimeServerPacket
 */
 void Com_RunAndTimeServerPacket( const netadr_t *evFrom, msg_t *buf ) {
 	int		t1, t2, msec;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profPacket;
+	Com_ProfileBeginFast( &profPacket, COM_PROF_CAT_SERVER, "server.packet_event", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	t1 = 0;
 
@@ -3268,6 +3325,9 @@ void Com_RunAndTimeServerPacket( const netadr_t *evFrom, msg_t *buf ) {
 			Com_Printf( "SV_PacketEvent time: %i\n", msec );
 		}
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profPacket, 1u, buf ? (uint64_t)buf->cursize : 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -4600,6 +4660,8 @@ void Com_Init( char *commandLine ) {
 
 	if ( Q_setjmp( abortframe ) ) {
 		Com_RaiseUnwoundError();
+		Jobs_Shutdown();
+		Q_SetVaOwnerThreadGuard( NULL );
 		// A disconnect-class error jumps here without printing, so carry its
 		// message into the report rather than losing it.
 		Sys_Error( "Error during initialization%s%s", com_errorMessage[0] ? ": " : "", com_errorMessage );
@@ -4771,7 +4833,10 @@ void Com_Init( char *commandLine ) {
 	com_viewlog = Cvar_Get( "viewlog", "0", 0 );
 	Cvar_SetDescription( com_viewlog, "Toggle the display of the startup console window over the game screen." );
 	com_speeds = Cvar_Get( "com_speeds", "0", 0 );
-	Cvar_SetDescription( com_speeds, "Prints speed information per frame to the console. Used for debugging." );
+	Cvar_SetDescription( com_speeds, "Prints speed information per frame to the console. Used for debugging (4=stage timings, 5=also enables high-res span tracing)." );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileInit();
+#endif
 	com_cameraMode = Cvar_Get( "com_cameraMode", "0", CVAR_CHEAT );
 
 #ifndef DEDICATED
@@ -4861,6 +4926,24 @@ void Com_Init( char *commandLine ) {
 		com_affinityMask->modified = qfalse;
 	}
 #endif
+
+	// Initialize the single engine-owned job pool after immutable profile
+	// selection, startup settings, and process affinity are fixed, and before
+	// any subsystem producer starts.
+	com_jobWorkers = Cvar_Get( "com_jobWorkers", "0", CVAR_INIT | CVAR_ARCHIVE_ND );
+	Cvar_CheckRange( com_jobWorkers, "-1", va( "%u", (unsigned)JOB_HARD_MAX_WORKERS ), CV_INTEGER );
+	Cvar_SetDescription( com_jobWorkers,
+		"Startup-only worker count for the engine job pool (0 = inline serial mode, -1 = automatic, >0 = fixed count)." );
+	Q_SetVaOwnerThreadGuard( Jobs_AssertOwnerThread );
+	{
+		jobConfig_t jobCfg;
+		Jobs_DefaultConfig( &jobCfg );
+		jobCfg.requestedWorkers = com_jobWorkers->integer;
+		Jobs_Init( &jobCfg );
+		if ( FS_Initialized() ) {
+			Jobs_ScopeOpen( JOB_SCOPE_MASK_FS );
+		}
+	}
 
 	// Pick a random port value
 	Com_RandomBytes( (byte*)&qport, sizeof( qport ) );
@@ -5275,11 +5358,43 @@ void Com_Frame( qboolean noDelay ) {
 	int	timeBeforeEvents;
 	int	timeBeforeClient;
 	int	timeAfter;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profFrame;
+	comProfileToken_t profPacing;
+	comProfileToken_t profCpu;
+	comProfileToken_t profStage;
+	qboolean traceHiRes;
+	qboolean haveHiResTiming;
+	int64_t pacingStartNs;
+	int64_t pacingWaitNs;
+	int64_t cpuStartNs;
+	int64_t cpuEndNs;
+#endif
 
 	if ( Q_setjmp( abortframe ) ) {
 		Com_RaiseUnwoundError();
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileResetThreadStack();
+#endif
 		return;			// an ERR_DROP was thrown
 	}
+
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileSyncCvars();
+	Com_ProfileSetFrameId( (uint64_t)com_frameNumber + 1u );
+	profFrame.active = 0u;
+	profPacing.active = 0u;
+	profCpu.active = 0u;
+	profStage.active = 0u;
+	traceHiRes = ( com_speeds && com_speeds->integer >= 4 ) ? qtrue : qfalse;
+	haveHiResTiming = qfalse;
+	pacingStartNs = 0;
+	pacingWaitNs = 0;
+	cpuStartNs = 0;
+	cpuEndNs = 0;
+	Com_ProfileBeginFast( &profFrame, COM_PROF_CAT_ENGINE, "engine.frame", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	minMsec = 0; // silent compiler warning
 
@@ -5358,6 +5473,15 @@ void Com_Frame( qboolean noDelay ) {
 	}
 
 	// waiting for incoming packets
+#ifdef FNTECH3_PROFILE_H
+	if ( traceHiRes || Com_ProfileEnabled() ) {
+		pacingStartNs = Com_ProfileNowNs();
+	}
+	if ( Com_ProfileEnabled() ) {
+		Com_ProfileBegin( &profPacing, COM_PROF_CAT_ENGINE, "engine.frame.pacing_sleep", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_PACING );
+	}
+#endif
 	if ( noDelay == qfalse )
 	do {
 		if ( com_sv_running->integer ) {
@@ -5377,6 +5501,23 @@ void Com_Frame( qboolean noDelay ) {
 #endif
 		NET_Sleep( sleepMsec * 1000 - 500 );
 	} while( Com_TimeVal( minMsec ) );
+#ifdef FNTECH3_PROFILE_H
+	if ( profPacing.active || traceHiRes ) {
+		const int64_t pacingEndNs = Com_ProfileNowNs();
+		pacingWaitNs = ( pacingEndNs > pacingStartNs ) ? ( pacingEndNs - pacingStartNs ) : 0;
+		if ( profPacing.active ) {
+			Com_ProfileEnd( &profPacing, 0u, 0u, pacingWaitNs, 0, COM_PROF_OUTCOME_OK );
+		}
+		cpuStartNs = pacingEndNs;
+		haveHiResTiming = traceHiRes;
+	}
+	if ( Com_ProfileEnabled() ) {
+		Com_ProfileBegin( &profCpu, COM_PROF_CAT_ENGINE, "engine.frame.cpu", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		Com_ProfileBegin( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.events_pre", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+	}
+#endif
 
 	lastTime = com_frameTime;
 	com_frameTime = Com_EventLoop();
@@ -5389,6 +5530,9 @@ void Com_Frame( qboolean noDelay ) {
 		FNQL_Steam_Pump();
 		Com_WorkshopFrame();
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	// mess with msec if needed
 	gameMsec = Com_ModifyMsec( realMsec );
@@ -5400,12 +5544,19 @@ void Com_Frame( qboolean noDelay ) {
 		timeBeforeServer = Sys_Milliseconds();
 	}
 
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profStage, COM_PROF_CAT_SERVER, "engine.frame.server", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 #ifndef DEDICATED
 	if ( !com_dedicated->integer ) CL_RendererSimulation( qtrue );
 #endif
 	SV_Frame( gameMsec, realMsec );
 #ifndef DEDICATED
 	if ( !com_dedicated->integer ) CL_RendererSimulation( qfalse );
+#endif
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
 #endif
 
 	// if "dedicated" has been modified, start up
@@ -5464,6 +5615,10 @@ void Com_Frame( qboolean noDelay ) {
 		if ( com_speeds->integer ) {
 			timeBeforeEvents = Sys_Milliseconds();
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileBeginFast( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.events_client", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 		Com_EventLoop();
 
 		// Alice counts its millisecond waits down here, by the frame time the
@@ -5476,6 +5631,9 @@ void Com_Frame( qboolean noDelay ) {
 		if ( Com_GameIsQuakeLive() ) {
 			CL_WebHost_Frame();
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 		//
 		// client side
@@ -5484,7 +5642,14 @@ void Com_Frame( qboolean noDelay ) {
 			timeBeforeClient = Sys_Milliseconds();
 		}
 
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileBeginFast( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.client", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 		CL_Frame( gameMsec, realMsec );
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 		if ( com_speeds->integer ) {
 			timeAfter = Sys_Milliseconds();
@@ -5492,9 +5657,26 @@ void Com_Frame( qboolean noDelay ) {
 	}
 #endif
 
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.net_flush", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	NET_FlushPacketQueue( 0 );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	Cbuf_Wait();
+
+#ifdef FNTECH3_PROFILE_H
+	if ( profCpu.active || haveHiResTiming ) {
+		cpuEndNs = Com_ProfileNowNs();
+		if ( profCpu.active ) {
+			Com_ProfileEnd( &profCpu, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+		}
+	}
+	Com_ProfileEndFast( &profFrame, 0u, 0u, pacingWaitNs, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	//
 	// report timing information
@@ -5509,6 +5691,13 @@ void Com_Frame( qboolean noDelay ) {
 		sv -= time_game;
 		cl -= time_frontend + time_backend;
 
+#ifdef FNTECH3_PROFILE_H
+		if ( com_speeds->integer >= 4 && haveHiResTiming && cpuEndNs >= cpuStartNs ) {
+			Com_Printf( "frame:%i all:%3i sv:%3i ev:%3i cl:%3i gm:%3i rf:%3i bk:%3i cpu_us:%lld pacing_us:%lld\n",
+				com_frameNumber, all, sv, ev, cl, time_game, time_frontend, time_backend,
+				(long long)( ( cpuEndNs - cpuStartNs ) / 1000 ), (long long)( pacingWaitNs / 1000 ) );
+		} else
+#endif
 		Com_Printf ("frame:%i all:%3i sv:%3i ev:%3i cl:%3i gm:%3i rf:%3i bk:%3i\n",
 					 com_frameNumber, all, sv, ev, cl, time_game, time_frontend, time_backend );
 	}
@@ -5540,6 +5729,14 @@ Com_Shutdown
 =================
 */
 static void Com_Shutdown( void ) {
+	// Wake, cancel, drain, and join all job workers before tearing down
+	// profiler state, shared services, logs, or filesystem state.
+	Jobs_Shutdown();
+	Q_SetVaOwnerThreadGuard( NULL );
+
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileShutdown();
+#endif
 	if ( Com_GameProfile() && Com_GameProfile()->usesSteam ) {
 		Com_WorkshopShutdown();
 		FNQL_Steam_Shutdown();

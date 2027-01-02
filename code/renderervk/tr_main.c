@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 #include "../renderercommon/tr_alice_sprite_sort.h"
+#include "../renderercommon/tr_drawsort.h"
 #include "../renderercommon/tr_jka_distance_cull.h"
 #include "../renderercommon/tr_jka_entity.h"
 #include "../renderercommon/tr_q3_ihv_entity_view.h"
@@ -1161,56 +1162,131 @@ DRAWSURF SORTING
 ==========================================================================================
 */
 
-/*
-===============
-R_Radix
-===============
-*/
-static ID_INLINE void R_Radix( int byte, int size, const drawSurf_t *source, drawSurf_t *dest )
+typedef char trDrawSurfSortFieldSizeCheck[ ( sizeof( ( (drawSurf_t *)0 )->sort ) == sizeof( uint32_t ) ) ? 1 : -1 ];
+
+static trDrawSortStats_t s_drawSortStats;
+
+void R_DrawSortResetStats( void )
 {
-  int           count[ 256 ] = { 0 };
-  int           index[ 256 ];
-  int           i;
-  unsigned char *sortKey;
-  unsigned char *end;
-
-  sortKey = ( (unsigned char *)&source[ 0 ].sort ) + byte;
-  end = sortKey + ( size * sizeof( drawSurf_t ) );
-  for( ; sortKey < end; sortKey += sizeof( drawSurf_t ) )
-    ++count[ *sortKey ];
-
-  index[ 0 ] = 0;
-
-  for( i = 1; i < 256; ++i )
-    index[ i ] = index[ i - 1 ] + count[ i - 1 ];
-
-  sortKey = ( (unsigned char *)&source[ 0 ].sort ) + byte;
-  for( i = 0; i < size; ++i, sortKey += sizeof( drawSurf_t ) )
-    dest[ index[ *sortKey ]++ ] = source[ i ];
+	R_DrawSortStatsReset( &s_drawSortStats );
 }
 
+void R_DrawSortStats_f( void )
+{
+	char summary[1024];
+
+	if ( ri.Cmd_Argc && ri.Cmd_Argv && ri.Cmd_Argc() >= 2 ) {
+		const char *arg = ri.Cmd_Argv( 1 );
+		if ( !Q_stricmp( arg, "reset" ) ) {
+			R_DrawSortStatsReset( &s_drawSortStats );
+			ri.Printf( PRINT_ALL, "DrawSort stats reset.\n" );
+			return;
+		}
+		if ( !Q_stricmp( arg, "json" ) ) {
+			R_DrawSortStatsFormatJson( &s_drawSortStats, "vk",
+				summary, sizeof( summary ) );
+			ri.Printf( PRINT_ALL, "%s\n", summary );
+			return;
+		}
+	}
+
+	R_DrawSortStatsFormatText( &s_drawSortStats, "vk",
+		summary, sizeof( summary ) );
+	ri.Printf( PRINT_ALL, "%s\n", summary );
+}
+
+static int R_DrawSortDispatchAdapter(
+	uint32_t rangeCount,
+	uint32_t rangeGrain,
+	trDrawSortRangeCallback_t callback,
+	void *context,
+	void *dispatchUser )
+{
+	(void)dispatchUser;
+	if ( !ri.Jobs_RunRangeSync ) {
+		return -1;
+	}
+	return ri.Jobs_RunRangeSync( rangeCount, rangeGrain, REF_JOB_PRIORITY_FOREGROUND,
+		callback, context );
+}
 
 /*
 ===============
 R_RadixSort
 
-Radix sort with 4 byte size buckets
+Stable 4-byte LSD radix sort using view/call-scoped scratch (no static buffer).
+Dispatches parallel private-histogram / prefix-sum / disjoint-scatter passes
+through the shared engine job pool when r_jobSortDrawSurfs is enabled above
+the configured surface threshold.
 ===============
 */
 static void R_RadixSort( drawSurf_t *source, int size )
 {
-  static drawSurf_t scratch[ MAX_DRAWSURFS ];
-#ifdef Q3_LITTLE_ENDIAN
-  R_Radix( 0, size, source, scratch );
-  R_Radix( 1, size, scratch, source );
-  R_Radix( 2, size, source, scratch );
-  R_Radix( 3, size, scratch, source );
-#else
-  R_Radix( 3, size, source, scratch );
-  R_Radix( 2, size, scratch, source );
-  R_Radix( 1, size, source, scratch );
-  R_Radix( 0, size, scratch, source );
-#endif //Q3_LITTLE_ENDIAN
+	trDrawSortDesc_t desc;
+	trDrawSortOptions_t opts;
+	trDrawSortStatus_t status;
+	int usedParallel = 0;
+	int usedFallback = 0;
+	uint32_t passesExecuted = 0u;
+	uint32_t barriersExecuted = 0u;
+	int64_t t0 = 0;
+	uint64_t elapsedUs = 0u;
+	qboolean trackTime;
+
+	if ( !source || size <= 0 ) {
+		return;
+	}
+
+	if ( size == 1 ) {
+		R_DrawSortStatsRecord( &s_drawSortStats, 1u, 0, 0, 0u, 0u, 0u );
+		return;
+	}
+
+	Com_Memset( &desc, 0, sizeof( desc ) );
+	desc.surfs = source;
+	desc.count = (uint32_t)size;
+	desc.elemSize = sizeof( drawSurf_t );
+	desc.sortOffset = offsetof( drawSurf_t, sort );
+	desc.endian = TR_DRAWSORT_ENDIAN_HOST;
+
+	Com_Memset( &opts, 0, sizeof( opts ) );
+	if ( r_jobSortDrawSurfs && r_jobSortDrawSurfs->integer != 0 &&
+		ri.Jobs_RunRangeSync && ri.Jobs_WorkerCount ) {
+		uint32_t workers = ri.Jobs_WorkerCount();
+		if ( workers > 0u ) {
+			int minSurfs = r_jobSortMinSurfs
+				? r_jobSortMinSurfs->integer
+				: (int)TR_DRAWSORT_DEFAULT_MIN_PARALLEL_SURFS;
+			int grain = r_jobSortGrain ? r_jobSortGrain->integer : 0;
+			opts.allowParallel = 1;
+			opts.minParallelSurfs = minSurfs > 0 ? (uint32_t)minSurfs : 0u;
+			opts.grain = grain > 0 ? (uint32_t)grain : 0u;
+			opts.workerCount = workers;
+			opts.dispatchRange = R_DrawSortDispatchAdapter;
+		}
+	}
+	opts.outUsedParallel = &usedParallel;
+	opts.outUsedFallback = &usedFallback;
+	opts.outPassesExecuted = &passesExecuted;
+	opts.outBarriersExecuted = &barriersExecuted;
+
+	trackTime = ( ri.Microseconds != NULL ) ? qtrue : qfalse;
+	if ( trackTime ) {
+		t0 = ri.Microseconds();
+	}
+
+	status = R_DrawSortExecute( &desc, &opts );
+	if ( status != TR_DRAWSORT_OK ) {
+		ri.Error( ERR_DROP, "R_RadixSort: %s", R_DrawSortStatusString( status ) );
+	}
+
+	if ( trackTime ) {
+		int64_t dt = ri.Microseconds() - t0;
+		elapsedUs = dt > 0 ? (uint64_t)dt : 0u;
+	}
+
+	R_DrawSortStatsRecord( &s_drawSortStats, (uint32_t)size,
+		usedParallel, usedFallback, passesExecuted, barriersExecuted, elapsedUs );
 }
 
 
@@ -2702,8 +2778,16 @@ static void R_SortDrawSurfs( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	}
 
 	// sort the drawsurfs by sort type, then orientation, then shader
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profSort;
+	R_ProfileBegin( &profSort, COM_PROF_CAT_RENDER_FRONT, "render.sort_draw_surfs", "vk",
+		(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	R_RadixSort( drawSurfs, numDrawSurfs );
 	R_SortAliceSprites( drawSurfs, numDrawSurfs );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profSort, (uint32_t)numDrawSurfs, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	// Plan portal child views as explicit passes before queuing the parent view.
 	numPortalDrawSurfs = R_CountPortalDrawSurfs( drawSurfs, numDrawSurfs );
@@ -3130,7 +3214,17 @@ static void R_GenerateDrawSurfs( void ) {
 #endif
 
 	tr.numAliceSkyPortalSurfaces = 0;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profWorld;
+		R_ProfileBegin( &profWorld, COM_PROF_CAT_RENDER_FRONT, "render.world_surfs", "vk",
+			(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		R_AddWorldSurfaces ();
+		R_ProfileEnd( &profWorld, (uint32_t)tr.refdef.numDrawSurfs, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	R_AddWorldSurfaces ();
+#endif
 
 	R_UpdateAdvertisements();
 
@@ -3152,7 +3246,17 @@ static void R_GenerateDrawSurfs( void ) {
 	// we know the size of the clipping volume. Now set the rest of the projection matrix.
 	R_SetupProjectionZ( &tr.viewParms );
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profEnt;
+		R_ProfileBegin( &profEnt, COM_PROF_CAT_RENDER_FRONT, "render.entity_surfs", "vk",
+			(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		R_AddEntitySurfaces();
+		R_ProfileEnd( &profEnt, (uint32_t)tr.refdef.num_entities, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	R_AddEntitySurfaces();
+#endif
 
 	R_PlanFrameShadows();
 }
@@ -3175,6 +3279,12 @@ void R_RenderView( const viewParms_t *parms ) {
 	}
 
 	tr.viewCount++;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profView;
+	R_ProfileSetViewId( (uint32_t)tr.viewCount );
+	R_ProfileBegin( &profView, COM_PROF_CAT_RENDER_FRONT, "render.view", "vk",
+		(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	tr.viewParms = *parms;
 	tr.viewParms.frameSceneNum = tr.frameSceneNum;
@@ -3206,4 +3316,8 @@ void R_RenderView( const viewParms_t *parms ) {
 	R_AliceRenderSkyPortal();
 
 	R_SortDrawSurfs( tr.refdef.drawSurfs + firstDrawSurf, numDrawSurfs - firstDrawSurf );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profView, (uint32_t)( numDrawSurfs - firstDrawSurf ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileSetViewId( 0u );
+#endif
 }
