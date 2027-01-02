@@ -271,6 +271,7 @@ qcommon_src = [
   'code/qcommon/mohaa_msg.cpp',
   'code/qcommon/cm_patch.c',
   'code/qcommon/cm_polylib.c',
+  'code/qcommon/cm_readonly.c',
   'code/qcommon/cm_test.c',
   'code/qcommon/cm_trace.c',
   'code/qcommon/cmd.c',
@@ -2709,6 +2710,32 @@ collision_capsule_trace_tests = executable('fnql_collision_capsule_trace_tests',
   dependencies: collision_capsule_trace_deps,
 )
 test('fnql_collision_capsule_trace', collision_capsule_trace_tests)
+
+cm_readonly_trace_deps = [thread_dep]
+if libm.found()
+  cm_readonly_trace_deps += libm
+endif
+cm_readonly_trace_tests = executable('fntech3_cm_readonly_trace_tests',
+  [
+    'tests/cm_readonly_trace_tests.cpp',
+    'tests/cm_readonly_c_caller.c',
+    'code/qcommon/cm_readonly.c',
+    'code/qcommon/cm_trace.c',
+    'code/qcommon/cm_patch.c',
+    'code/qcommon/cm_test.c',
+    'code/qcommon/cm_polylib.c',
+    'code/qcommon/cm_mohaa_terrain.c',
+    'code/qcommon/cm_mohaa_fence.c',
+    'code/qcommon/jobs.cpp',
+    'code/qcommon/q_math.c',
+    'code/qcommon/q_shared.c',
+  ],
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  cpp_args: common_cpp_args + ['-DFNTECH3_JOB_THREAD_GUARDS=1'],
+  dependencies: cm_readonly_trace_deps,
+)
+test('fntech3_cm_readonly_trace', cm_readonly_trace_tests, timeout: 90)
 
 stvef_server_policy_tests = executable('fntech3_stvef_server_policy_tests',
   [

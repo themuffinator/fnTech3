@@ -40,4 +40,9 @@ void		CM_MOHAA_TraceThroughTerrainCollide( traceWork_t *tw, const mohaaTerrainCo
 qboolean	CM_MOHAA_PositionTestInTerrainCollide( traceWork_t *tw, const mohaaTerrainCollide_t *tc );
 qboolean	CM_MOHAA_SightTraceThroughTerrainCollide( traceWork_t *tw, const mohaaTerrainCollide_t *tc );
 
+/* Read-only / worker-safe terrain collision helpers (snapshotted cvar flag). */
+qboolean	CM_MOHAA_TerrainUseSphereCvar( void );
+void		CM_MOHAA_TraceThroughTerrainCollideReadOnly( traceWork_t *tw, const mohaaTerrainCollide_t *tc, qboolean useSphere );
+qboolean	CM_MOHAA_PositionTestInTerrainCollideReadOnly( traceWork_t *tw, const mohaaTerrainCollide_t *tc, qboolean useSphere );
+
 #endif

@@ -639,6 +639,28 @@ ENDIF()
 add_test(NAME fntech3_job_scope_lifecycle
 	COMMAND fntech3_job_scope_lifecycle_tests $<TARGET_FILE:fntech3_job_scope_callback_module>)
 
+ADD_EXECUTABLE(fntech3_cm_readonly_trace_tests
+	tests/cm_readonly_trace_tests.cpp
+	tests/cm_readonly_c_caller.c
+	code/qcommon/cm_readonly.c
+	code/qcommon/cm_trace.c
+	code/qcommon/cm_patch.c
+	code/qcommon/cm_test.c
+	code/qcommon/cm_polylib.c
+	code/qcommon/cm_mohaa_terrain.c
+	code/qcommon/cm_mohaa_fence.c
+	code/qcommon/jobs.cpp
+	code/qcommon/q_math.c
+	code/qcommon/q_shared.c)
+target_compile_features(fntech3_cm_readonly_trace_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_cm_readonly_trace_tests PRIVATE FNTECH3_JOB_THREAD_GUARDS=1)
+target_include_directories(fntech3_cm_readonly_trace_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_cm_readonly_trace_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_cm_readonly_trace_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_cm_readonly_trace COMMAND fntech3_cm_readonly_trace_tests)
+
 ADD_EXECUTABLE(fntech3_q_shared_text_tests
 	tests/q_shared_text_tests.cpp
 	code/qcommon/q_shared.c)

@@ -1265,6 +1265,7 @@ static qboolean CM_LoadMapStreamed( const char *name, qboolean clientload, int *
 	if ( !clientload ) {
 		Q_strncpyz( cm.name, name, sizeof( cm.name ) );
 	}
+	CM_ReadOnlyMapLoaded();
 	return qtrue;
 }
 #endif
@@ -1609,6 +1610,9 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	if ( !clientload ) {
 		Q_strncpyz( cm.name, name, sizeof( cm.name ) );
 	}
+#ifndef BSPC
+	CM_ReadOnlyMapLoaded();
+#endif
 #if !defined(BSPC) && defined(FNTECH3_PROFILE_H)
 	Com_ProfileEndFast( &profCmMap, (uint32_t)cm.numSurfaces, (uint64_t)( length > 0 ? length : 0 ),
 		0, 0, COM_PROF_OUTCOME_OK );
@@ -1628,8 +1632,10 @@ CM_ClearMap
 */
 void CM_ClearMap( void ) {
 #ifndef BSPC
+	CM_ReadOnlyMapClearing();
 	Jobs_ScopeClose( JOB_SCOPE_MASK_MAP );
 	Jobs_ScopeDrain( JOB_SCOPE_MASK_MAP );
+	CM_ReadOnlyMapCleared();
 	CM_FreeStreamBuffers();
 #endif
 	Com_Memset( &cm, 0, sizeof( cm ) );

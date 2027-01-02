@@ -1264,6 +1264,7 @@ Q3OBJ = \
   $(B)/client/cm_mohaa_fence.o \
   $(B)/client/cm_patch.o \
   $(B)/client/cm_polylib.o \
+  $(B)/client/cm_readonly.o \
   $(B)/client/cm_test.o \
   $(B)/client/cm_trace.o \
   \
@@ -1560,6 +1561,7 @@ Q3DOBJ = \
   $(B)/ded/cm_mohaa_fence.o \
   $(B)/ded/cm_patch.o \
   $(B)/ded/cm_polylib.o \
+  $(B)/ded/cm_readonly.o \
   $(B)/ded/cm_test.o \
   $(B)/ded/cm_trace.o \
 	$(B)/ded/fnql_steam.o \

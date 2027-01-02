@@ -1882,6 +1882,304 @@ qboolean CM_PositionTestInPatchCollide( traceWork_t *tw, const struct patchColli
 	return qfalse;
 }
 
+#ifndef BSPC
+/*
+====================
+CM_TracePatchFacetsReadOnly
+
+Pure read-only twin of CM_TracePatchFacets: identical floating-point math,
+zero Cvar_Get calls, and zero writes to debugPatchCollide / debugFacet.
+====================
+*/
+static void CM_TracePatchFacetsReadOnly( traceWork_t *tw, const struct patchCollide_s *pc ) {
+	qboolean			frontFacing[MAX_PATCH_PLANES];
+	float				intersection[MAX_PATCH_PLANES];
+	float				intersect;
+	const patchPlane_t	*pp;
+	const facet_t		*facet;
+	int					i, j, k;
+	float				offset;
+	float				d1, d2;
+
+	pp = pc->planes;
+	for ( i = 0 ; i < pc->numPlanes ; i++, pp++ ) {
+		offset = DotProduct( tw->offsets[ pp->signbits ], pp->plane );
+		d1 = DotProduct( tw->start, pp->plane ) - pp->plane[3] + offset;
+		d2 = DotProduct( tw->end, pp->plane ) - pp->plane[3] + offset;
+		if ( d1 <= 0.0f ) {
+			frontFacing[i] = qfalse;
+		} else {
+			frontFacing[i] = qtrue;
+		}
+		if ( d1 == d2 ) {
+			intersection[i] = 99999.0f;
+		} else {
+			intersection[i] = d1 / ( d1 - d2 );
+			if ( intersection[i] <= 0.0f ) {
+				intersection[i] = 99999.0f;
+			}
+		}
+	}
+
+	facet = pc->facets;
+	for ( i = 0 ; i < pc->numFacets ; i++, facet++ ) {
+		if ( !frontFacing[facet->surfacePlane] ) {
+			continue;
+		}
+		intersect = intersection[facet->surfacePlane];
+		if ( intersect < 0.0f ) {
+			continue;
+		}
+		if ( intersect > tw->trace.fraction ) {
+			continue;
+		}
+		for ( j = 0 ; j < facet->numBorders ; j++ ) {
+			k = facet->borderPlanes[j];
+			if ( frontFacing[k] ^ facet->borderInward[j] ) {
+				if ( intersection[k] > intersect ) {
+					break;
+				}
+			} else {
+				if ( intersection[k] < intersect ) {
+					break;
+				}
+			}
+		}
+		if ( j == facet->numBorders ) {
+			pp = &pc->planes[facet->surfacePlane];
+			offset = DotProduct( tw->offsets[ pp->signbits ], pp->plane );
+			d1 = DotProduct( tw->start, pp->plane ) - pp->plane[3] + offset;
+			d2 = DotProduct( tw->end, pp->plane ) - pp->plane[3] + offset;
+			tw->trace.fraction = (float)( ( d1 - SURFACE_CLIP_EPSILON ) / ( d1 - d2 ) );
+
+			if ( tw->trace.fraction < 0.0f ) {
+				tw->trace.fraction = 0.0f;
+			}
+
+			VectorCopy( pp->plane, tw->trace.plane.normal );
+			tw->trace.plane.dist = pp->plane[3];
+		}
+	}
+}
+
+/*
+====================
+CM_TraceThroughPatchCollideReadOnly
+
+Pure read-only twin of CM_TraceThroughPatchCollide using snapshotted profile
+and cvar rules. Never reads cvars or mutates debugPatchCollide / debugFacet.
+====================
+*/
+void CM_TraceThroughPatchCollideReadOnly( traceWork_t *tw, const struct patchCollide_s *pc,
+	const cmPatchTraceRules_t *rules ) {
+	int					i, j, hit, hitnum;
+	float				offset, enterFrac, leaveFrac, t;
+	const patchPlane_t	*pp;
+	const facet_t		*facet;
+	float				plane[4], bestplane[4];
+	vec3_t				startp, endp;
+
+	if ( rules->q3testCurves ) {
+		if ( rules->playerCurveClip || tw->isPoint ) {
+			CM_TracePatchFacetsReadOnly( tw, pc );
+		}
+		return;
+	}
+
+	if ( !CM_BoundsIntersect( tw->bounds[0], tw->bounds[1],
+				pc->bounds[0], pc->bounds[1] ) ) {
+		return;
+	}
+
+	if ( tw->isPoint ) {
+		if ( rules->rtcwMpCurves ? ( !rules->playerCurveClip && !tw->isPoint )
+				: ( !rules->playerCurveClip || !tw->isPoint ) ) {
+			return;
+		}
+		CM_TracePatchFacetsReadOnly( tw, pc );
+		return;
+	}
+
+	Vector4Set( bestplane, 0.0f, 0.0f, 0.0f, 0.0f );
+
+	facet = pc->facets;
+	for ( i = 0 ; i < pc->numFacets ; i++, facet++ ) {
+		enterFrac = -1.0f;
+		leaveFrac = 1.0f;
+		hitnum = -1;
+
+		pp = &pc->planes[ facet->surfacePlane ];
+		VectorCopy( pp->plane, plane );
+		plane[3] = pp->plane[3];
+		if ( tw->sphere.use ) {
+			plane[3] += tw->sphere.radius;
+			t = DotProduct( plane, tw->sphere.offset );
+			if ( t > 0.0f ) {
+				VectorSubtract( tw->start, tw->sphere.offset, startp );
+				VectorSubtract( tw->end, tw->sphere.offset, endp );
+			} else {
+				VectorAdd( tw->start, tw->sphere.offset, startp );
+				VectorAdd( tw->end, tw->sphere.offset, endp );
+			}
+		} else {
+			offset = DotProduct( tw->offsets[ pp->signbits ], plane );
+			plane[3] -= offset;
+			VectorCopy( tw->start, startp );
+			VectorCopy( tw->end, endp );
+		}
+
+		if ( !CM_CheckFacetPlane( plane, startp, endp, &enterFrac, &leaveFrac, &hit ) ) {
+			continue;
+		}
+		if ( hit ) {
+			Vector4Copy( plane, bestplane );
+		}
+
+		for ( j = 0 ; j < facet->numBorders ; j++ ) {
+			pp = &pc->planes[ facet->borderPlanes[j] ];
+			if ( facet->borderInward[j] ) {
+				VectorNegate( pp->plane, plane );
+				plane[3] = -pp->plane[3];
+			} else {
+				VectorCopy( pp->plane, plane );
+				plane[3] = pp->plane[3];
+			}
+			if ( tw->sphere.use ) {
+				plane[3] += tw->sphere.radius;
+				t = DotProduct( plane, tw->sphere.offset );
+				if ( t > 0.0f ) {
+					VectorSubtract( tw->start, tw->sphere.offset, startp );
+					VectorSubtract( tw->end, tw->sphere.offset, endp );
+				} else {
+					VectorAdd( tw->start, tw->sphere.offset, startp );
+					VectorAdd( tw->end, tw->sphere.offset, endp );
+				}
+			} else {
+				offset = DotProduct( tw->offsets[ pp->signbits ], plane );
+				plane[3] += (float)fabs( offset );
+				VectorCopy( tw->start, startp );
+				VectorCopy( tw->end, endp );
+			}
+
+			if ( !CM_CheckFacetPlane( plane, startp, endp, &enterFrac, &leaveFrac, &hit ) ) {
+				break;
+			}
+			if ( hit ) {
+				hitnum = j;
+				Vector4Copy( plane, bestplane );
+			}
+		}
+		if ( j < facet->numBorders ) {
+			continue;
+		}
+		if ( hitnum == facet->numBorders - 1 ) {
+			continue;
+		}
+
+		if ( enterFrac < leaveFrac && enterFrac >= 0.0f ) {
+			if ( enterFrac < tw->trace.fraction ) {
+				tw->trace.fraction = enterFrac;
+				VectorCopy( bestplane, tw->trace.plane.normal );
+				tw->trace.plane.dist = bestplane[3];
+			}
+		}
+	}
+}
+
+/*
+====================
+CM_PositionTestInPatchCollideReadOnly
+
+Pure read-only twin of CM_PositionTestInPatchCollide using snapshotted rules.
+====================
+*/
+qboolean CM_PositionTestInPatchCollideReadOnly( traceWork_t *tw, const struct patchCollide_s *pc,
+	const cmPatchTraceRules_t *rules ) {
+	int					i, j;
+	float				offset, t;
+	const patchPlane_t	*pp;
+	const facet_t		*facet;
+	float				plane[4];
+	vec3_t				startp;
+
+	if ( rules->q3testCurves ) {
+		if ( !CM_PatchBoundsMeet( tw, pc ) ) {
+			return qfalse;
+		}
+		if ( rules->q3testBoundsPositionTest ) {
+			return ( rules->curveClipHack && ( rules->playerCurveClip || tw->isPoint ) )
+				? qtrue : qfalse;
+		}
+		return CM_PlaneSidePositionTest( tw, pc );
+	}
+	if ( rules->rtcwMpCurves ) {
+		return ( CM_PatchBoundsMeet( tw, pc ) && CM_PlaneSidePositionTest( tw, pc ) )
+			? qtrue : qfalse;
+	}
+
+	if ( tw->isPoint ) {
+		return qfalse;
+	}
+
+	facet = pc->facets;
+	for ( i = 0 ; i < pc->numFacets ; i++, facet++ ) {
+		pp = &pc->planes[ facet->surfacePlane ];
+		VectorCopy( pp->plane, plane );
+		plane[3] = pp->plane[3];
+		if ( tw->sphere.use ) {
+			plane[3] += tw->sphere.radius;
+			t = DotProduct( plane, tw->sphere.offset );
+			if ( t > 0.0f ) {
+				VectorSubtract( tw->start, tw->sphere.offset, startp );
+			} else {
+				VectorAdd( tw->start, tw->sphere.offset, startp );
+			}
+		} else {
+			offset = DotProduct( tw->offsets[ pp->signbits ], plane );
+			plane[3] -= offset;
+			VectorCopy( tw->start, startp );
+		}
+
+		if ( DotProduct( plane, startp ) - plane[3] > 0.0f ) {
+			continue;
+		}
+
+		for ( j = 0 ; j < facet->numBorders ; j++ ) {
+			pp = &pc->planes[ facet->borderPlanes[j] ];
+			if ( facet->borderInward[j] ) {
+				VectorNegate( pp->plane, plane );
+				plane[3] = -pp->plane[3];
+			} else {
+				VectorCopy( pp->plane, plane );
+				plane[3] = pp->plane[3];
+			}
+			if ( tw->sphere.use ) {
+				plane[3] += tw->sphere.radius;
+				t = DotProduct( plane, tw->sphere.offset );
+				if ( t > 0.0f ) {
+					VectorSubtract( tw->start, tw->sphere.offset, startp );
+				} else {
+					VectorAdd( tw->start, tw->sphere.offset, startp );
+				}
+			} else {
+				offset = DotProduct( tw->offsets[ pp->signbits ], plane );
+				plane[3] += (float)fabs( offset );
+				VectorCopy( tw->start, startp );
+			}
+
+			if ( DotProduct( plane, startp ) - plane[3] > 0.0f ) {
+				break;
+			}
+		}
+		if ( j < facet->numBorders ) {
+			continue;
+		}
+		return qtrue;
+	}
+	return qfalse;
+}
+#endif
+
 /*
 =======================================================================
 

@@ -60,6 +60,9 @@ qboolean	CM_MOHAA_SampleFenceMask( const cmMOHAAFenceMask_t *mask,
 void		CMod_LoadMOHAAFence( const mohaa_translation_t *translation );
 qboolean	CM_MOHAA_TraceThroughFence( const vec3_t start, const vec3_t end,
 				const void *brushSide, float traceFraction );
+qboolean	CM_MOHAA_TraceThroughFenceReadOnly( const cmMOHAAFence_t *fence,
+				const void *brushSidesBase, const vec3_t start, const vec3_t end,
+				const void *brushSide, float traceFraction );
 #endif
 
 #endif

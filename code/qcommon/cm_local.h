@@ -281,3 +281,23 @@ struct patchCollide_s	*CM_GeneratePatchCollide( int width, int height, vec3_t *p
 void CM_TraceThroughPatchCollide( traceWork_t *tw, const struct patchCollide_s *pc );
 qboolean CM_PositionTestInPatchCollide( traceWork_t *tw, const struct patchCollide_s *pc );
 void CM_ClearLevelPatches( void );
+
+#ifndef BSPC
+typedef struct cmPatchTraceRules_s {
+	qboolean	playerCurveClip;
+	qboolean	curveClipHack;
+	qboolean	q3testCurves;
+	qboolean	q3testBoundsPositionTest;
+	qboolean	rtcwMpCurves;
+} cmPatchTraceRules_t;
+
+void CM_TraceThroughPatchCollideReadOnly( traceWork_t *tw, const struct patchCollide_s *pc,
+	const cmPatchTraceRules_t *rules );
+qboolean CM_PositionTestInPatchCollideReadOnly( traceWork_t *tw, const struct patchCollide_s *pc,
+	const cmPatchTraceRules_t *rules );
+
+// cm_readonly.c map lifecycle hooks (owner thread only)
+void CM_ReadOnlyMapClearing( void );
+void CM_ReadOnlyMapCleared( void );
+void CM_ReadOnlyMapLoaded( void );
+#endif
