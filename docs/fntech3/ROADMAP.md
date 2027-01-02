@@ -14,15 +14,16 @@ under [`roadmap/`](roadmap/), linked from its section below.
 - [RTX parity inventory](RTX_Q2RTX_PARITY.md): Vulkan path-tracing feature
   comparison and remaining Q2RTX parity gaps.
 
-The jobs track was added on 2 January 2027. The other tracks retain their
+The jobs track was added on 2 January 2027; `JOB-01` through `JOB-04` closed on
+2 January 2027 with Windows x86 evidence. The other tracks retain their
 22 December 2026 review. Uncommitted work and other branches are not credited.
 
 ## Progress overview
 
 | Measure | Result |
 | --- | --- |
-| Roadmap tasks closed | **0 / 30** (30 open) |
-| Categories | 3 total, 0 complete, 1 partial, 2 not started |
+| Roadmap tasks closed | **4 / 30** (26 open) |
+| Categories | 3 total, 0 complete, 2 partial, 1 not started |
 | Profile compatibility gates | Tracked separately in [COMPATIBILITY.md](COMPATIBILITY.md) (no profile has full sign-off) |
 
 Completion estimates are engineering judgments, accurate to about ±10 points,
@@ -31,7 +32,7 @@ not measured effort; do not average them. See
 
 | Category | Estimate | Closed | Main remaining work |
 | --- | ---: | ---: | --- |
-| [Engine multithreading and jobs (JOB)](#engine-multithreading-and-jobs) | 0% | 0 / 11 | Measure frame and tick costs, build one bounded pool, test texture rows and qualify rendering, collision, sound, server and capture work |
+| [Engine multithreading and jobs (JOB)](#engine-multithreading-and-jobs) | 35% | 4 / 11 | Qualify draw sorting, read-only collision, spatial audio, server visibility and capture encoding; tune worker/memory limits and choose shipping defaults across hosts and CI sanitizers |
 | [Loading and asset pipeline (LOAD)](#loading-and-asset-pipeline) | 0% | 0 / 9 | Load-stage profiling, batched Vulkan staging, single-pass image stats and O(1) lookup index, PNG/patch/BSP fixes, worker pool and parallel pak I/O, parallel world/PBR/audio/RT/geometry loading, cross-map retention, DDS/KTX2, >2048 textures, parallel pipeline/shader warming |
 | [Quake Live on Linux (QLINUX)](#quake-live-on-linux) | 30% | 0 / 10 | Public listing, operator checks, ARM64 hardware, extension services, minqlx review, WebUI and client play |
 
@@ -61,14 +62,14 @@ Stage membership and dependencies between tasks are in
 
 ## Engine multithreading and jobs
 
-Keep simulation and device calls on their current threads. Start with
-one shared pool and verify texture resampling byte for byte. Expand only
-where measured load, frame or tick times improve. All eleven tasks are open.
+Keep simulation and device calls on their current threads. The opt-in span
+profiler (`JOB-01`), bounded range executor (`JOB-02`), scoped lifetime and
+teardown guards (`JOB-03`) and `REF_API_VERSION 38` renderer pool bridge with
+pixel-exact `ResampleTexture` pilot (`JOB-04`) landed with
+[Windows x86 evidence](2027-01-02-jobs-01-04-evidence.md); `com_jobWorkers 0`,
+`r_jobResample 0` and `com_profile 0` remain the shipping defaults. Seven tasks
+remain open.
 
-- **JOB-01** Measure serial loading, frame and tick costs. *P0, not started.*
-- **JOB-02** Build a bounded range executor with a serial path. *P1, not started.*
-- **JOB-03** Enforce lifetime, cancellation and error recovery rules. *P0, not started.*
-- **JOB-04** Connect both renderer modules and test texture rows. *P1, not started.*
 - **JOB-05** Test stable draw sorting and view preparation. *P2, not started.*
 - **JOB-06** Isolate read-only world collision queries. *P1, not started.*
 - **JOB-07** Batch spatial audio queries. *P2, not started.*
@@ -76,6 +77,8 @@ where measured load, frame or tick times improve. All eleven tasks are open.
 - **JOB-09** Test capture encoding under load. *P2, not started.*
 - **JOB-10** Tune worker counts, memory budgets and cutoffs. *P1, not started.*
 - **JOB-11** Qualify each workload and choose defaults. *P1, not started.*
+
+Closed: JOB-01, JOB-02, JOB-03, JOB-04.
 
 See the [scheduler design, implementation steps and rollout criteria](roadmap/jobs.md).
 

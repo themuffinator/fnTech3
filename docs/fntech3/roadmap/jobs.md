@@ -1,8 +1,11 @@
 # Engine multithreading and jobs
 
-Part of the [fnTech3 roadmap](../ROADMAP.md). All JOB items are open.
-The design below is a proposal. No worker setting, speedup or compatibility
-result is claimed here.
+Part of the [fnTech3 roadmap](../ROADMAP.md). `JOB-01` through `JOB-04` closed on
+2 January 2027 with [Windows x86 evidence](../2027-01-02-jobs-01-04-evidence.md)
+(`4db10f6f`..`0096572a`); `JOB-05` through `JOB-11` remain open. Shipping
+defaults stay `com_jobWorkers 0`, `r_jobResample 0` and `com_profile 0`.
+Linux CI/sanitizer runs and the remaining twelve game profiles stay untested
+outside the four profiled retail games.
 
 **Start with one engine-owned pool and one measurable workload.** Time the
 serial engine, extract the common texture resampler, then split a large
@@ -161,10 +164,10 @@ or corrupt result to success.
 
 | Task and state | Deliverable | Evidence needed to close |
 | --- | --- | --- |
-| JOB-01 — Not started | Timing and ownership audit | Repeatable serial client, load and server traces |
-| JOB-02 — Not started | Engine executor and inline mode | Bounded progress, exact results and fallback under stress |
-| JOB-03 — Not started | Scoped lifetime and error handling | Forced invalidations, drops, partial init and shutdown pass |
-| JOB-04 — Not started | Renderer interface and image pilot | Both modules agree byte for byte, crossover measured |
+| JOB-01 — Closed | Timing and ownership audit | Closed 2 Jan 2027: 25 3-way paired series (0/25 regressions), 17 zero-drop `fntech3.profile.v1` traces, ranked candidates ([evidence](../2027-01-02-jobs-01-04-evidence.md)) |
+| JOB-02 — Closed | Engine executor and inline mode | Closed 2 Jan 2027: C/C++ native stress + scaling microbench (`5.43x` @ 4w / `5.97x` @ 8w heavy, `0.10 us` inline empty; [evidence](../2027-01-02-jobs-01-04-evidence.md)) |
+| JOB-03 — Closed | Scoped lifetime and error handling | Closed 2 Jan 2027: all 4 transitions × 3 pause points, DLL pin/unload, `Q_longjmp` recovery & 100-cycle stress pass with 0 leaks ([evidence](../2027-01-02-jobs-01-04-evidence.md)) |
+| JOB-04 — Closed | Renderer interface and image pilot | Closed 2 Jan 2027: `REF_API_VERSION 38`, `256x256` crossover, real-map audit, byte-identical `vk`/`glx` `screenshotPNG` parity; `r_jobResample 0` default retained ([evidence](../2027-01-02-jobs-01-04-evidence.md)) |
 | JOB-05 — Not started | Live renderer CPU batches | Stable draw order and measured frame cost |
 | JOB-06 — Not started | Read-only world queries | Trace parity and no mutation of simulation state |
 | JOB-07 — Not started | Spatial audio batches | Loopback parity, stable voice timing and no added underruns |
@@ -202,7 +205,7 @@ and repeat JOB-10 and JOB-11 for each workload.
 
 ### Establish the baseline and build one vertical slice
 
-- [ ] **JOB-01 — P0, implementation: measure the serial critical paths.**
+- [x] **JOB-01 — P0, implementation: measure the serial critical paths.**
   Extend `com_speeds` and the client's `com_speeds 4` stage breakdown
   with opt-in monotonic high-resolution spans. Use bounded per-thread
   buffers, a dropped-event count and an owner-side export outside the
@@ -216,7 +219,18 @@ and repeat JOB-10 and JOB-11 for each workload.
   Close after the [baseline runs](#benchmark-and-rollout-rules), a
   tracing-on/off overhead comparison and a ranked list of candidates.
   If the hot path is serialized GPU waits, address `LOAD-02` first.
-- [ ] **JOB-02 — P1, implementation: build the bounded range executor.**
+  *Closed 2 January 2027 (`4db10f6f`, `0096572a`):* 25 three-way interleaved
+  paired trials (`6fe12921` vs `0096572a`, `com_profile 0` and `1`) showed 0/25
+  primary regressions (`+0.013 ms/frame` `vk`, `-0.021 ms/frame` `glx` tracing
+  overhead on 12,600-frame `four.dm_68`; `+14.0–14.5 MiB` RSS ring when enabled).
+  17 zero-drop `fntech3.profile.v1` traces confirmed `render.vk.upload_wait_fence`
+  consumes `73–86%` of Vulkan upload time (`118–314 ms`), confirming `LOAD-02`
+  and `LOAD-03` before `LOAD-05`/`LOAD-06`, with `LOAD-09` (`9.29 s` cold RT
+  pipelines) #1 on RT=1. See
+  [2027-01-02-jobs-01-04-evidence.md](../2027-01-02-jobs-01-04-evidence.md) and
+  [2027-01-02-jobs-01-04-evidence.json](../2027-01-02-jobs-01-04-evidence.json).
+  Linux CI/sanitizers and the remaining twelve profiles stay untested.
+- [x] **JOB-02 — P1, implementation: build the bounded range executor.**
   After JOB-01, implement the inline path and standalone test executable
   first. Add sleeping workers, group claims, caller participation,
   capacity accounting, cancellation and counters. Compare zero, one,
@@ -227,7 +241,13 @@ and repeat JOB-10 and JOB-11 for each workload.
   recycle stale handles, force wakeups and fail each startup allocation
   and thread creation in turn. Require clean exit under a test watchdog
   and no idle polling. Build the harness with both C and C++ callers.
-- [ ] **JOB-03 — P0, implementation: enforce scope ownership before real work.**
+  *Closed 2 January 2027 (`bdcaaaf4`):* `fntech3_jobs_tests` and
+  `fntech3_jobs_c_tests` passed on Windows x86 MSVC with zero-worker
+  inline dispatch (`0.10 us` empty, 0 threads/queues), `35.9 us` 4-worker
+  1-chunk wake floor, and `4.34x` (`work_16k`) to `5.43x`/`5.97x` (`work_64k`,
+  4w/8w) scaling. `com_jobWorkers` stays `0` by default. See
+  [2027-01-02-jobs-01-04-evidence.md](../2027-01-02-jobs-01-04-evidence.md).
+- [x] **JOB-03 — P0, implementation: enforce scope ownership before real work.**
   Design the invalidation hooks with JOB-01 and exercise them on JOB-02
   using synthetic blocked jobs and a loadable test callback. Pause before
   claim, during execution and after completion but before adoption.
@@ -236,7 +256,13 @@ and repeat JOB-10 and JOB-11 for each workload.
   publication, lock held across a join, leaked pin or call after unload.
   Test owner-side error propagation, startup failure and repeated stop.
   Pass these tests before any subsystem submits real work, including `LOAD-05`.
-- [ ] **JOB-04 — P1, implementation: connect the renderer and split texture rows.**
+  *Closed 2 January 2027 (`2ced3ebe`, `0096572a`):*
+  `fntech3_job_scope_lifecycle_tests` with `fntech3_job_scope_callback_module.dll`
+  passed in `3.379 s` across all transitions, pause points, same-frame
+  disconnect + `vid_restart`, `Q_longjmp` error paths, DLL pin/unload and
+  100-cycle stress with 0 leaks. See
+  [2027-01-02-jobs-01-04-evidence.md](../2027-01-02-jobs-01-04-evidence.md).
+- [x] **JOB-04 — P1, implementation: connect the renderer and split texture rows.**
   After JOB-03, expose a synchronous range operation through the engine's
   [renderer imports](../../../code/renderercommon/tr_public.h) populated
   in [the client](../../../code/client/cl_main.cpp). Version the internal
@@ -256,6 +282,18 @@ and repeat JOB-10 and JOB-11 for each workload.
   with the original loops and plot dispatch cost against pixel count.
   Check how often real maps actually resample. If rare, keep this as a
   harness and prioritize whole-image batches in `LOAD-06`.
+  *Closed 2 January 2027 (`a76af137`):* `REF_API_VERSION = 38` verified in
+  dynamic (`renderer_api_version_tests.py` 3/3) and static (`glx`, `vk` RT=true)
+  builds (`-Dvulkan-rt=false` blocked by pre-existing unrelated `vk.c:9173`).
+  Measured crossover is `256x256` (`65,536 px`, `2.70x` @ 4w -> `6.26x` @
+  `2048x2048`). Real-map audit found `0` calls on Q3/WolfET, `8` small calls
+  (`0.3–0.4 ms`) on MOHAA `m1l1`, and `13` calls (`4` >65k px, `6.3–11.6 ms`)
+  on QL `mcsarges`, where 4 workers cut resample time (`-6.80 ms` `vk`,
+  `-7.49 ms` `glx`) with byte-identical `screenshotPNG` parity (`0` diff pixels)
+  but unchanged end-to-end load time. Decision: keep `r_jobResample 0` and
+  `com_jobWorkers 0` defaults and retain JOB-04 as the renderer-pool harness
+  while prioritizing `LOAD-02`/`LOAD-03`/`LOAD-05`/`LOAD-06`. See
+  [2027-01-02-jobs-01-04-evidence.md](../2027-01-02-jobs-01-04-evidence.md).
 
 ### Use the same pool for loading
 

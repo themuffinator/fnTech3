@@ -34,7 +34,12 @@ The [jobs track](jobs.md) owns the shared executor. The loading track owns
 the file reader and adoption of assets. Preserve frame order, module and
 device ownership, and deterministic output across worker counts. The
 [source review](jobs.md#what-runs-where-today) records the boundaries at
-`ab81cc79`. Timings and default settings remain open.
+`ab81cc79`. `JOB-01` through `JOB-04` closed on 2 January 2027
+(`4db10f6f`..`0096572a`) with Windows x86 timings and critical-path traces in
+[2027-01-02-jobs-01-04-evidence.md](../2027-01-02-jobs-01-04-evidence.md);
+`com_jobWorkers 0`, `r_jobResample 0` and `com_profile 0` remain the shipping
+defaults, and the traces confirm `LOAD-09`, `LOAD-02`, `LOAD-03`, `LOAD-05` and
+`LOAD-06` as the top loading targets.
 
 | Work | Required predecessor or boundary |
 | --- | --- |
