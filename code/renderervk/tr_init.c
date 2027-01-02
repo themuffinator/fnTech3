@@ -280,6 +280,9 @@ cvar_t	*r_jobResample;
 cvar_t	*r_jobResampleMinPixels;
 cvar_t	*r_jobResampleGrain;
 cvar_t	*r_resampleLog;
+cvar_t	*r_jobSortDrawSurfs;
+cvar_t	*r_jobSortMinSurfs;
+cvar_t	*r_jobSortGrain;
 cvar_t	*r_colorMipLevels;
 cvar_t	*r_picmip;
 cvar_t *r_picmip2;
@@ -3072,6 +3075,7 @@ static void R_Register( void )
 	// make sure all the commands added here are also removed in R_Shutdown
 	ri.Cmd_AddCommand( "imagelist", R_ImageList_f );
 	ri.Cmd_AddCommand( "r_resampleStats", R_ResampleStats_f );
+	ri.Cmd_AddCommand( "r_drawSortStats", R_DrawSortStats_f );
 	ri.Cmd_AddCommand( "shaderlist", R_ShaderList_f );
 	ri.Cmd_AddCommand( "skinlist", R_SkinList_f );
 	ri.Cmd_AddCommand( "modellist", R_Modellist_f );
@@ -3170,6 +3174,15 @@ static void R_Register( void )
 	r_resampleLog = ri.Cvar_Get( "r_resampleLog", "0", 0 );
 	ri.Cvar_CheckRange( r_resampleLog, "0", "2", CV_INTEGER );
 	ri.Cvar_SetDescription( r_resampleLog, "Diagnostic ResampleTexture logging (0 = off, 1 = registration summary, 2 = per-texture + summary)." );
+	r_jobSortDrawSurfs = ri.Cvar_Get( "r_jobSortDrawSurfs", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobSortDrawSurfs, "0", "1", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobSortDrawSurfs, "Parallelize draw-surface radix sorting through the shared engine job pool when workers are enabled." );
+	r_jobSortMinSurfs = ri.Cvar_Get( "r_jobSortMinSurfs", "32768", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobSortMinSurfs, "0", "131072", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobSortMinSurfs, "Minimum view draw-surface count before parallel draw sorting is dispatched." );
+	r_jobSortGrain = ri.Cvar_Get( "r_jobSortGrain", "0", CVAR_ARCHIVE_ND );
+	ri.Cvar_CheckRange( r_jobSortGrain, "0", "131072", CV_INTEGER );
+	ri.Cvar_SetDescription( r_jobSortGrain, "Draw surfaces per chunk for parallel draw sorting (0 = automatic)." );
 	r_colorMipLevels = ri.Cvar_Get ("r_colorMipLevels", "0", CVAR_LATCH );
 	ri.Cvar_SetDescription( r_colorMipLevels, "Debugging tool to artificially color different mipmap levels so that they are more apparent." );
 	// Alice ships detail stages off and switches them while drawing, from its
@@ -4296,6 +4309,7 @@ void R_Init( void ) {
 	InitOpenGL();
 
 	R_InitImages();
+	R_DrawSortResetStats();
 
 	VarInfo();
 
@@ -4364,6 +4378,7 @@ static void RE_Shutdown( refShutdownCode_t code ) {
 	ri.Cmd_RemoveCommand( "screenshot" );
 	ri.Cmd_RemoveCommand( "imagelist" );
 	ri.Cmd_RemoveCommand( "r_resampleStats" );
+	ri.Cmd_RemoveCommand( "r_drawSortStats" );
 	ri.Cmd_RemoveCommand( "shaderlist" );
 	ri.Cmd_RemoveCommand( "skinlist" );
 	ri.Cmd_RemoveCommand( "gfxinfo" );

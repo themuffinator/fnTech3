@@ -2718,6 +2718,9 @@ extern	cvar_t	*r_jobResample;
 extern	cvar_t	*r_jobResampleMinPixels;
 extern	cvar_t	*r_jobResampleGrain;
 extern	cvar_t	*r_resampleLog;
+extern	cvar_t	*r_jobSortDrawSurfs;
+extern	cvar_t	*r_jobSortMinSurfs;
+extern	cvar_t	*r_jobSortGrain;
 extern	cvar_t	*r_colorMipLevels;				// development aid to see texture mip usage
 extern	cvar_t	*r_picmip;						// controls picmip values
 extern cvar_t *r_picmip2; // RTCW SP character texture quality.
@@ -3031,6 +3034,8 @@ void		R_ColorShiftLightingBytes( const byte in[4], byte out[4], qboolean hasAlph
 void	R_ImageList_f( void );
 void	R_ResampleStats_f( void );
 void	R_ResampleStatsLogRegistration( void );
+void	R_DrawSortStats_f( void );
+void	R_DrawSortResetStats( void );
 void	R_SkinList_f( void );
 
 void	R_InitFogTable( void );

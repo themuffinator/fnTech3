@@ -1085,6 +1085,7 @@ Q3RENDXOBJ = \
   $(B)/rendx/tr_bsp.o \
   $(B)/rendx/tr_cmds.o \
   $(B)/rendx/tr_curve.o \
+  $(B)/rendx/tr_drawsort.o \
   $(B)/rendx/tr_flares.o \
   $(B)/rendx/tr_font.o \
   $(B)/rendx/tr_font_stash.o \
@@ -1143,6 +1144,7 @@ Q3RENDVOBJ = \
   $(B)/rendv/tr_bsp.o \
   $(B)/rendv/tr_cmds.o \
   $(B)/rendv/tr_curve.o \
+  $(B)/rendv/tr_drawsort.o \
   $(B)/rendv/tr_font.o \
   $(B)/rendv/tr_font_stash.o \
   $(B)/rendv/tr_image.o \

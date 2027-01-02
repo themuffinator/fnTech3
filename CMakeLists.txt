@@ -576,6 +576,21 @@ IF(UNIX)
 ENDIF()
 add_test(NAME fntech3_resample_texture COMMAND fntech3_resample_texture_tests)
 
+ADD_EXECUTABLE(fntech3_drawsort_tests
+	tests/drawsort_tests.cpp
+	code/renderercommon/tr_drawsort.c
+	code/qcommon/jobs.cpp)
+target_compile_features(fntech3_drawsort_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_drawsort_tests PRIVATE FNTECH3_HAVE_JOBS)
+target_include_directories(fntech3_drawsort_tests PRIVATE
+	code/qcommon
+	code/renderercommon)
+target_link_libraries(fntech3_drawsort_tests PRIVATE Threads::Threads)
+IF(UNIX)
+	target_link_libraries(fntech3_drawsort_tests PRIVATE m)
+ENDIF()
+add_test(NAME fntech3_drawsort COMMAND fntech3_drawsort_tests)
+
 ADD_EXECUTABLE(fnql_huffman_decoder_tests
 	tests/huffman_decoder_tests.c
 	code/qcommon/huffman.c)

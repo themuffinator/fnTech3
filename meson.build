@@ -419,6 +419,7 @@ botlib_src = [
 ]
 
 renderer_common_src = [
+  'code/renderercommon/tr_drawsort.c',
   'code/renderercommon/tr_font.c',
   'code/renderercommon/tr_font_stash.c',
   'code/renderercommon/tr_image_bmp.c',
@@ -2208,6 +2209,19 @@ resample_texture_tests = executable('fntech3_resample_texture_tests',
   cpp_args: common_cpp_args,
 )
 test('fntech3_resample_texture', resample_texture_tests, timeout: 120)
+
+drawsort_tests = executable('fntech3_drawsort_tests',
+  [
+    'tests/drawsort_tests.cpp',
+    'code/renderercommon/tr_drawsort.c',
+    'code/qcommon/jobs.cpp',
+  ],
+  include_directories: include_directories('code/qcommon', 'code/renderercommon'),
+  dependencies: libm.found() ? [thread_dep, libm] : [thread_dep],
+  c_args: common_c_args,
+  cpp_args: common_cpp_args + ['-DFNTECH3_HAVE_JOBS'],
+)
+test('fntech3_drawsort', drawsort_tests, timeout: 180)
 test('fntech3_renderer_api_version', python,
   args: files('tests/renderer_api_version_tests.py'),
   timeout: 120,
