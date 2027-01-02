@@ -556,7 +556,22 @@ static void vk_wait_upload_context( vk_upload_context_t *context, const char *lo
 		return;
 	}
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profWait;
+		const int64_t waitStart = R_ProfileEnabled() ? R_ProfileNowNs() : 0;
+		R_ProfileBegin( &profWait, COM_PROF_CAT_RENDER_BACK, "render.vk.upload_wait_fence",
+			location ? location : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+		res = qvkWaitForFences( vk.device, 1, &context->fence, VK_TRUE, 5 * 1000000000ULL );
+		if ( profWait.active ) {
+			const int64_t waitNs = R_ProfileNowNs() - waitStart;
+			R_ProfileEnd( &profWait, 1u, 0u, waitNs > 0 ? waitNs : 0, 0,
+				res == VK_SUCCESS ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+		}
+	}
+#else
 	res = qvkWaitForFences( vk.device, 1, &context->fence, VK_TRUE, 5 * 1000000000ULL );
+#endif
 	if ( res != VK_SUCCESS ) {
 		ri.Error( ERR_FATAL, "Vulkan: upload command fence wait failed with %s at %s", vk_result_string( res ), location ? location : "unknown" );
 	}
@@ -9055,8 +9070,21 @@ void vk_create_pipelines( void )
 #ifdef USE_VULKAN_RT
 	// Compile the path tracer's pipelines now, before a level's images and
 	// world take address space (important on 32-bit Windows builds).
-	if ( vk_rt_trace_available() && ( vk.rt.initialized || vk_rt_init() ) && !RT_EnsurePipelines() ) {
-		vk_rt_shutdown();
+	if ( vk_rt_trace_available() && ( vk.rt.initialized || vk_rt_init() ) ) {
+		qboolean rtPipeOk;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		comProfileToken_t profRtPipe;
+		R_ProfileBegin( &profRtPipe, COM_PROF_CAT_LOAD, "load.render.rt_ensure_pipelines",
+			"vk_create_pipelines", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
+		rtPipeOk = RT_EnsurePipelines();
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		R_ProfileEnd( &profRtPipe, rtPipeOk ? 1u : 0u, 0u, 0, 0,
+			rtPipeOk ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+#endif
+		if ( !rtPipeOk ) {
+			vk_rt_shutdown();
+		}
 	}
 #endif
 }
@@ -9076,6 +9104,11 @@ void vk_warm_pipelines( qboolean include_screenmap )
 	count = vk.pipelines_count;
 	warmed = 0;
 	start_msec = R_ProfileMilliseconds();
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profWarm;
+	R_ProfileBegin( &profWarm, COM_PROF_CAT_LOAD, "load.render.vk_warm_pipelines",
+		include_screenmap ? "screenmap" : "main", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
 
 	for ( i = 0; i < count; i++ ) {
 		VK_Pipeline_t *pipeline = &vk.pipelines[i];
@@ -9102,6 +9135,9 @@ void vk_warm_pipelines( qboolean include_screenmap )
 		ri.Printf( PRINT_DEVELOPER, "Vulkan: warmed %u pipeline handles in %i msec\n",
 			warmed, R_ProfileMilliseconds() - start_msec );
 	}
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profWarm, warmed, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -9570,13 +9606,37 @@ __cleanup:
 
 void vk_wait_idle( void )
 {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profIdle;
+	const int64_t waitStart = R_ProfileEnabled() ? R_ProfileNowNs() : 0;
+	R_ProfileBegin( &profIdle, COM_PROF_CAT_RENDER_BACK, "render.vk.wait_idle", "device",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 	VK_CHECK( qvkDeviceWaitIdle( vk.device ) );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	if ( profIdle.active ) {
+		const int64_t waitNs = R_ProfileNowNs() - waitStart;
+		R_ProfileEnd( &profIdle, 1u, 0u, waitNs > 0 ? waitNs : 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#endif
 }
 
 
 void vk_queue_wait_idle( void )
 {
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profIdle;
+	const int64_t waitStart = R_ProfileEnabled() ? R_ProfileNowNs() : 0;
+	R_ProfileBegin( &profIdle, COM_PROF_CAT_RENDER_BACK, "render.vk.wait_idle", "queue",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 	VK_CHECK( qvkQueueWaitIdle( vk.queue ) );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	if ( profIdle.active ) {
+		const int64_t waitNs = R_ProfileNowNs() - waitStart;
+		R_ProfileEnd( &profIdle, 1u, 0u, waitNs > 0 ? waitNs : 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#endif
 }
 
 
@@ -10000,6 +10060,11 @@ void vk_upload_image_data( image_t *image, int x, int y, int width, int height, 
 
 	int num_regions = 0;
 	int buffer_size = 0;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profUpload;
+	R_ProfileBegin( &profUpload, COM_PROF_CAT_RENDER_BACK, "render.vk.upload_image",
+		image ? image->imgName : "", 0u, update ? 1u : 0u, 0u, 0, COM_PROF_FLAG_GPU_UPLOAD );
+#endif
 
 	buf = resample_image_data( image->internalFormat, pixels, size, &bpp );
 
@@ -10130,6 +10195,10 @@ void vk_upload_image_data( image_t *image, int x, int y, int width, int height, 
 	if ( vk_rt_trace_available() ) {
 		vk.rt.stats.texture_stream_bytes += (uint64_t)buffer_size;
 	}
+#endif
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profUpload, (uint32_t)num_regions,
+		(uint64_t)( buffer_size > 0 ? buffer_size : 0 ), 0, 0, COM_PROF_OUTCOME_OK );
 #endif
 }
 
@@ -14033,7 +14102,21 @@ _retry:
 #ifdef USE_VULKAN_RT
 			const int64_t acquireStarted = vk_rt_latency_timing() ? vk_rt_now_microseconds() : 0;
 #endif
+#ifdef FNTECH3_RENDERER_PROFILE_H
+			comProfileToken_t profAcq;
+			const int64_t acqStartNs = R_ProfileEnabled() ? R_ProfileNowNs() : 0;
+			R_ProfileBegin( &profAcq, COM_PROF_CAT_RENDER_BACK, "render.vk.acquire", "swapchain",
+				0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 			res = qvkAcquireNextImageKHR( vk.device, vk.swapchain, 1 * 1000000000ULL, vk.cmd->image_acquired, VK_NULL_HANDLE, &vk.cmd->swapchain_image_index );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+			if ( profAcq.active ) {
+				const int64_t waitNs = R_ProfileNowNs() - acqStartNs;
+				R_ProfileEnd( &profAcq, 1u, 0u, waitNs > 0 ? waitNs : 0, 0,
+					( res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR ) ? COM_PROF_OUTCOME_OK
+					: ( res == VK_TIMEOUT ? COM_PROF_OUTCOME_TIMEOUT : COM_PROF_OUTCOME_ERROR ) );
+			}
+#endif
 #ifdef USE_VULKAN_RT
 			if ( acquireStarted ) {
 				vk_rt_latency_wait( acquireStarted, qtrue );
@@ -14112,8 +14195,21 @@ void vk_begin_frame( void )
 #ifdef USE_VULKAN_RT
 		const int64_t waitStarted = vk_rt_latency_timing() ? vk_rt_now_microseconds() : 0;
 #endif
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		comProfileToken_t profFence;
+		const int64_t fenceStartNs = R_ProfileEnabled() ? R_ProfileNowNs() : 0;
+		R_ProfileBegin( &profFence, COM_PROF_CAT_RENDER_BACK, "render.vk.wait_fence", "frame",
+			0u, (uint32_t)vk.cmd_index, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 		vk.cmd->waitForFence = qfalse;
 		res = qvkWaitForFences( vk.device, 1, &vk.cmd->rendering_finished_fence, VK_FALSE, 1e10 );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+		if ( profFence.active ) {
+			const int64_t waitNs = R_ProfileNowNs() - fenceStartNs;
+			R_ProfileEnd( &profFence, 1u, 0u, waitNs > 0 ? waitNs : 0, 0,
+				res == VK_SUCCESS ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+		}
+#endif
 #ifdef USE_VULKAN_RT
 		if ( waitStarted ) {
 			vk_rt_latency_wait( waitStarted, qfalse );
@@ -14393,7 +14489,17 @@ static void vk_finish_frame( qboolean presentable )
 		s_vkRtLatency.submit = vk_rt_now_microseconds();
 	}
 #endif
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profSubmit;
+		R_ProfileBegin( &profSubmit, COM_PROF_CAT_RENDER_BACK, "render.vk.submit",
+			presentable ? "presentable" : "drain", 0u, (uint32_t)vk.cmd_index, 0u, 0, COM_PROF_FLAG_NONE );
+		VK_CHECK( qvkQueueSubmit( vk.queue, 1, &submit_info, vk.cmd->rendering_finished_fence ) );
+		R_ProfileEnd( &profSubmit, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	VK_CHECK( qvkQueueSubmit( vk.queue, 1, &submit_info, vk.cmd->rendering_finished_fence ) );
+#endif
 #ifdef USE_VULKAN_RT
 	if ( vk_rt_trace_available() ) {
 		s_vkRtLatency.submitMs = vk_rt_elapsed_ms( s_vkRtLatency.submit, vk_rt_now_microseconds() );
@@ -14478,7 +14584,22 @@ void vk_present_frame( void )
 		s_vkRtLatency.present = vk_rt_now_microseconds();
 	}
 #endif
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profPresent;
+		const int64_t presStartNs = R_ProfileEnabled() ? R_ProfileNowNs() : 0;
+		R_ProfileBegin( &profPresent, COM_PROF_CAT_RENDER_BACK, "render.vk.present", "swapchain",
+			0u, (uint32_t)vk.cmd_index, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+		res = qvkQueuePresentKHR( vk.queue, &present_info );
+		if ( profPresent.active ) {
+			const int64_t waitNs = R_ProfileNowNs() - presStartNs;
+			R_ProfileEnd( &profPresent, 1u, 0u, waitNs > 0 ? waitNs : 0, 0,
+				( res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR ) ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+		}
+	}
+#else
 	res = qvkQueuePresentKHR( vk.queue, &present_info );
+#endif
 #ifdef USE_VULKAN_RT
 	if ( vk_rt_latency_timing() ) {
 		const int64_t presented = vk_rt_now_microseconds();

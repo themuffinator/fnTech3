@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 extern "C" {
 #include "client.h"
+#include "../qcommon/profile.h"
 }
 
 #include "client_cpp.h"
@@ -5644,7 +5645,17 @@ void CL_RendererSimulation( qboolean begin ) {
 
 void CL_Frame( int msec, int realMsec ) {
 	const bool traceFrameStages = com_speeds && com_speeds->integer >= 4;
+#ifdef FNTECH3_PROFILE_H
+	const int64_t frameStartedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+	comProfileToken_t profClFrame{};
+	comProfileToken_t profClStage{};
+	Com_ProfileBeginFast( &profClFrame, COM_PROF_CAT_ENGINE, "client.frame", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_ENGINE, "client.frame.pre", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int frameStarted = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 	int gameMsec = msec;
 	int audioMsec = realMsec;
 	float oldViewYaw;
@@ -5657,6 +5668,10 @@ void CL_Frame( int msec, int realMsec ) {
 #endif
 
 	if ( !com_cl_running->integer ) {
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_SKIPPED );
+		Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_SKIPPED );
+#endif
 		return;
 	}
 
@@ -5686,6 +5701,10 @@ void CL_Frame( int msec, int realMsec ) {
 			SCR_UpdateScreen();
 			S_Update( realMsec );
 			Con_RunConsole();
+#ifdef FNTECH3_PROFILE_H
+			Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+			Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 			return;
 		}
 	}
@@ -5737,6 +5756,10 @@ void CL_Frame( int msec, int realMsec ) {
 			Cvar_Set( "cl_avidemo_latch", "0" );
 		}
 		if ( avidemoPlan.disconnect ) {
+#ifdef FNTECH3_PROFILE_H
+			Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+			Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_CANCELLED );
+#endif
 			CL_Disconnect_f();
 			return;
 		}
@@ -5862,27 +5885,67 @@ void CL_Frame( int msec, int realMsec ) {
 
 	// update the screen
 	cls.framecount++;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t screenStartedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_RENDER_FRONT, "client.frame.screen", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int screenStarted = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 	SCR_UpdateScreen();
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t screenEndedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+#else
 	const int screenEnded = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 
 	if ( oldViewYaw != cl.viewangles[YAW] || oldViewPitch != cl.viewangles[PITCH] ) {
 		CL_SetRetailClientMessageViewangleDeltaFlag();
 	}
 
 	// update audio
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_AUDIO, "client.frame.audio", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	S_Update( audioMsec );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t audioEndedNs = traceFrameStages ? Com_ProfileNowNs() : 0;
+	Com_ProfileBeginFast( &profClStage, COM_PROF_CAT_ENGINE, "client.frame.tail", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int audioEnded = traceFrameStages ? Sys_Milliseconds() : 0;
+#endif
 
 	// advance local effects for next frame
 	SCR_RunCinematic();
 
 	Con_RunConsole();
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profClStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	Com_ProfileEndFast( &profClFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	if ( traceFrameStages ) {
+		const int64_t frameEndedNs = Com_ProfileNowNs();
+		const int64_t preUs = ( screenStartedNs - frameStartedNs ) / 1000;
+		const int64_t screenUs = ( screenEndedNs - screenStartedNs ) / 1000;
+		const int64_t audioUs = ( audioEndedNs - screenEndedNs ) / 1000;
+		const int64_t tailUs = ( frameEndedNs - audioEndedNs ) / 1000;
+		Com_Printf( "client_timing frame=%d pre_ms=%d screen_ms=%d audio_ms=%d tail_ms=%d pre_us=%lld screen_us=%lld audio_us=%lld tail_us=%lld\n",
+			cls.framecount, static_cast<int>( preUs / 1000 ), static_cast<int>( screenUs / 1000 ),
+			static_cast<int>( audioUs / 1000 ), static_cast<int>( tailUs / 1000 ),
+			static_cast<long long>( preUs ), static_cast<long long>( screenUs ),
+			static_cast<long long>( audioUs ), static_cast<long long>( tailUs ) );
+	}
+#else
 	if ( traceFrameStages ) {
 		Com_Printf( "client_timing frame=%d pre_ms=%d screen_ms=%d audio_ms=%d tail_ms=%d\n",
 			cls.framecount, screenStarted - frameStarted, screenEnded - screenStarted,
 			audioEnded - screenEnded, Sys_Milliseconds() - audioEnded );
 	}
+#endif
 }
 
 
@@ -6472,6 +6535,7 @@ static void CL_InitRef( void ) {
 	rimp.FS_OpenLargeFileStream = FS_OpenLargeFileStream;
 	rimp.FS_ReadTempStreamAt = FS_ReadTempStreamAt;
 	rimp.FS_CloseTempStream = FS_CloseTempStream;
+	rimp.Profile = Com_ProfileGetImportTable();
 	ret = GetRefAPI( REF_API_VERSION, &rimp );
 
 	Com_Printf( "-------------------------------\n");

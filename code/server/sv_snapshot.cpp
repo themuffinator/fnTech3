@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "../qcommon/profile.h"
 #include "server_world_bounds.hpp"
 #include "server_alice_snapshot.hpp"
 #include "server_jedi_sp_snapshot.hpp"
@@ -1054,6 +1055,11 @@ This always allocates new common snapshot frame
 */
 static void SV_BuildCommonSnapshot( void ) 
 {
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profCommon{};
+	Com_ProfileBeginFast( &profCommon, COM_PROF_CAT_SERVER, "server.snapshot.common", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	std::array<int, MAX_GENTITIES> list{};
 	
 	snapshotFrame_t	*tmp;
@@ -1168,6 +1174,9 @@ static void SV_BuildCommonSnapshot( void )
 		sf->ents[ i ] = &svs.snapshotEntities[ index ];
 		index = (index+1) % svs.numSnapshotEntities;
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profCommon, static_cast<uint32_t>( count ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1499,6 +1508,11 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 
 	// add all the entities directly visible to the eye, which
 	// may include portal entities that merge other viewpoints
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profVis{};
+	Com_ProfileBeginFast( &profVis, COM_PROF_CAT_SERVER, "server.snapshot.visibility", nullptr,
+		0u, static_cast<uint32_t>( cl ), 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	SV_AddEntitiesVisibleFromPoint( org, frame, entityNumbers, false, cl );
 	SV_AddAudioReachableEntities( org, clientArea, frame, entityNumbers, cl );
 
@@ -1522,6 +1536,9 @@ static void SV_BuildClientSnapshot( client_t *client ) {
 	for ( int index : SV_Indices( entityNumbers.count ) )	{
 		frame->ents[ index ] = svs.currFrame->ents[ entityNumbers.indices[ index ] ];
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profVis, static_cast<uint32_t>( frame->num_entities ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1570,6 +1587,11 @@ Called by SV_SendClientSnapshot and SV_SendClientGameState
 */
 void SV_SendMessageToClient( msg_t *msg, client_t *client )
 {
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profTx{};
+	Com_ProfileBeginFast( &profTx, COM_PROF_CAT_SERVER, "server.snapshot.transmit", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	// record information about the message
 	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSize = msg->cursize;
 	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSent = svs.msgTime;
@@ -1583,6 +1605,10 @@ void SV_SendMessageToClient( msg_t *msg, client_t *client )
 	if ( Com_GameIsSTVEFMP() ) {
 		SV_HolomatchSnapshotDelay( client, msg->cursize );
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profTx, 1u, static_cast<uint64_t>( msg->cursize > 0 ? msg->cursize : 0 ),
+		0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1633,7 +1659,22 @@ void SV_SendClientSnapshot( client_t *client ) {
 
 	// send over all the relevant entityState_t
 	// and the playerState_t
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profSer{};
+	const int serStartBytes = msg.cursize;
+	Com_ProfileBeginFast( &profSer, COM_PROF_CAT_SERVER, "server.snapshot.serialize", nullptr,
+		0u, static_cast<uint32_t>( SV_ClientIndex( client ) ), 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	SV_WriteSnapshotToClient( client, &msg );
+#ifdef FNTECH3_PROFILE_H
+	{
+		const clientSnapshot_t *snapFrame = &client->frames[ client->netchan.outgoingSequence & PACKET_MASK ];
+		const int serBytes = msg.cursize > serStartBytes ? ( msg.cursize - serStartBytes ) : 0;
+		Com_ProfileEndFast( &profSer, static_cast<uint32_t>( snapFrame->num_entities ),
+			static_cast<uint64_t>( serBytes ), 0, 0,
+			msg.overflowed ? COM_PROF_OUTCOME_ERROR : COM_PROF_OUTCOME_OK );
+	}
+#endif
 	if ( Com_GameIsSTVEFSP() ) {
 		client->stvefSpDroppedCommands = qfalse;
 	}

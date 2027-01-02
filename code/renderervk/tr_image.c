@@ -1286,7 +1286,7 @@ Loads any of the supported image types into a canonical
 32 bit format.
 =================
 */
-static const char *R_LoadImage( const char *name, byte **pic, int *width, int *height )
+static const char *R_LoadImageImpl( const char *name, byte **pic, int *width, int *height )
 {
 	static char localName[ MAX_QPATH ];
 	const char *altName, *ext;
@@ -1376,6 +1376,24 @@ static const char *R_LoadImage( const char *name, byte **pic, int *width, int *h
 	}
 
 	return localName;
+}
+
+static const char *R_LoadImage( const char *name, byte **pic, int *width, int *height )
+{
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profDecode;
+	const char *resolved;
+	R_ProfileBegin( &profDecode, COM_PROF_CAT_LOAD, "load.render.image_decode",
+		name ? COM_SkipPath( (char *)name ) : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+	resolved = R_LoadImageImpl( name, pic, width, height );
+	R_ProfileEnd( &profDecode, ( pic && *pic ) ? 1u : 0u,
+		( pic && *pic && width && height && *width > 0 && *height > 0 )
+			? (uint64_t)( *width ) * (uint64_t)( *height ) * 4u : 0u,
+		0, 0, ( pic && *pic ) ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_SKIPPED );
+	return resolved;
+#else
+	return R_LoadImageImpl( name, pic, width, height );
+#endif
 }
 
 /*

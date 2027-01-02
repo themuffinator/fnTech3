@@ -193,6 +193,7 @@ class AliceRendererParityTests(unittest.TestCase):
             'void\t*(*FS_OpenLargeFileStream)( const char *qpath, int minBytes, int *outSize, unsigned int *outBlockChecksum );',
             'qboolean (*FS_ReadTempStreamAt)( void *stream, int offset, void *dst, int length );',
             'void\t(*FS_CloseTempStream)( void *stream );',
+            'const struct comProfileImport_s *Profile;',
         ])
         client = (ROOT / 'code/client/cl_main.cpp').read_text(encoding='latin-1')
         self.assertIn('rimp.AliceLoadingStage = Com_AliceLoadingStage;', client)

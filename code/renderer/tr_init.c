@@ -1502,9 +1502,19 @@ void RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *file
 	byte *buffer;
 	size_t offset = 0, memcount;
 	int padlen;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profCap;
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.readback", "png",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 
 	buffer = RB_ReadPixels( x, y, width, height, &offset, &padlen, 0 );
 	memcount = ( width * 3 + padlen ) * height;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.encode", "png",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	R_GammaCorrect( buffer + offset, memcount );
 	R_ApplyScreenshotWatermark( buffer + offset, width, height, padlen );
@@ -1512,6 +1522,9 @@ void RB_TakeScreenshotPNG( int x, int y, int width, int height, const char *file
 	R_SavePNG( fileName, width, height, buffer + offset, padlen );
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 	ri.Hunk_FreeTempMemory( buffer );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1531,8 +1544,18 @@ void RB_TakeScreenshot( int x, int y, int width, int height, const char *fileNam
 	size_t offset, memcount;
 
 	offset = header_size;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profCap;
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.readback", "tga",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 	allbuf = RB_ReadPixels( x, y, width, height, &offset, &padlen, 0 );
 	buffer = allbuf + offset - header_size;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)( ( width * 3 + padlen ) * height ), 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.encode", "tga",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	Com_Memset( buffer, 0, header_size );
 	buffer[2] = 2;		// uncompressed type
@@ -1576,6 +1599,9 @@ void RB_TakeScreenshot( int x, int y, int width, int height, const char *fileNam
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 
 	ri.Hunk_FreeTempMemory( allbuf );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)( memcount + header_size ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -1589,9 +1615,19 @@ void RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char *fil
 	byte *buffer;
 	size_t offset = 0, memcount;
 	int padlen;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profCap;
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.readback", "jpeg",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+#endif
 
 	buffer = RB_ReadPixels(x, y, width, height, &offset, &padlen, 0);
 	memcount = (width * 3 + padlen) * height;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileBegin( &profCap, COM_PROF_CAT_CAPTURE, "capture.screenshot.encode", "jpeg",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	// gamma correction
 	R_GammaCorrect( buffer + offset, memcount );
@@ -1600,6 +1636,9 @@ void RB_TakeScreenshotJPEG( int x, int y, int width, int height, const char *fil
 	ri.CL_SaveJPG( fileName, r_screenshotJpegQuality->integer, width, height, buffer + offset, padlen );
 	R_WriteScreenshotViewpos( fileName, backEnd.refdef.vieworg, backEnd.refdef.viewaxis );
 	ri.Hunk_FreeTempMemory( buffer );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profCap, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -2428,11 +2467,70 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 
 	cBuf = PADP(cmd->captureBuffer, packAlign);
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profAviRead;
+		R_ProfileBegin( &profAviRead, COM_PROF_CAT_CAPTURE, "capture.avi.readback", "glx",
+			0u, 0u, 0u, 0, COM_PROF_FLAG_GPU_WAIT );
+		qglReadPixels(0, 0, cmd->width, cmd->height, GL_RGB,
+			GL_UNSIGNED_BYTE, cBuf);
+		R_ProfileEnd( &profAviRead, 1u, (uint64_t)( padwidth * cmd->height ), 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	qglReadPixels(0, 0, cmd->width, cmd->height, GL_RGB,
 		GL_UNSIGNED_BYTE, cBuf);
+#endif
 
 	memcount = padwidth * cmd->height;
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profAviEnc;
+		R_ProfileBegin( &profAviEnc, COM_PROF_CAT_CAPTURE, "capture.avi.encode",
+			cmd->motionJpeg ? "mjpeg" : "raw", 0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		// gamma correction
+		R_GammaCorrect( cBuf, memcount );
+
+		if ( cmd->motionJpeg )
+		{
+			memcount = ri.CL_SaveJPGToBuffer( cmd->encodeBuffer, linelen * cmd->height,
+				r_aviMotionJpegQuality->integer,
+				cmd->width, cmd->height, cBuf, padlen );
+			R_ProfileEnd( &profAviEnc, 1u, (uint64_t)memcount, 0, 0, COM_PROF_OUTCOME_OK );
+			ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, memcount);
+		}
+		else
+		{
+			byte *lineend, *memend;
+			byte *srcptr, *destptr;
+
+			srcptr = cBuf;
+			destptr = cmd->encodeBuffer;
+			memend = srcptr + memcount;
+
+			// swap R and B and remove line paddings
+			while(srcptr < memend)
+			{
+				lineend = srcptr + linelen;
+				while(srcptr < lineend)
+				{
+					*destptr++ = srcptr[2];
+					*destptr++ = srcptr[1];
+					*destptr++ = srcptr[0];
+					srcptr += 3;
+				}
+
+				Com_Memset(destptr, '\0', avipadlen);
+				destptr += avipadlen;
+
+				srcptr += padlen;
+			}
+
+			R_ProfileEnd( &profAviEnc, 1u, (uint64_t)( avipadwidth * cmd->height ), 0, 0, COM_PROF_OUTCOME_OK );
+			ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
+		}
+	}
+#else
 	// gamma correction
 	R_GammaCorrect( cBuf, memcount );
 
@@ -2472,6 +2570,7 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 
 		ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
 	}
+#endif
 
 	return (const void *)(cmd + 1);
 }

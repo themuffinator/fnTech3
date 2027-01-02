@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "profile.h"
 #include "filesystem_write_bounds.h"
 #include "filesystem_listing.h"
 #include <limits.h>
@@ -2980,6 +2981,13 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 	fs_readCount += len;
 
 	if ( !fsh[f].zipFile ) {
+#ifdef FNTECH3_PROFILE_H
+		comProfileToken_t profRead;
+		const char *readKind = ( fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) ? "pak" : "loose";
+		Com_ProfileBeginFast( &profRead, COM_PROF_CAT_FILESYSTEM,
+			( fsh[f].pak && fsh[f].pak->format == PACK_FORMAT_PAK ) ? "fs.read_pak" : "fs.read_loose",
+			readKind, 0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
 		remaining = len;
 		tries = 0;
 		while (remaining) {
@@ -2991,20 +2999,40 @@ int FS_Read( void *buffer, int len, fileHandle_t f ) {
 				if (!tries) {
 					tries = 1;
 				} else {
+#ifdef FNTECH3_PROFILE_H
+					Com_ProfileEndFast( &profRead, 1u, (uint64_t)( len - remaining ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 					return len-remaining;	//Com_Error (ERR_FATAL, "FS_Read: 0 bytes read");
 				}
 			}
 
 			if (read == -1) {
+#ifdef FNTECH3_PROFILE_H
+				Com_ProfileEndFast( &profRead, 0u, (uint64_t)( len - remaining ), 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 				Com_Error (ERR_FATAL, "FS_Read: -1 bytes read");
 			}
 
 			remaining -= read;
 			buf += read;
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profRead, 1u, (uint64_t)len, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 		return len;
 	} else {
+#ifdef FNTECH3_PROFILE_H
+		comProfileToken_t profZip;
+		int zipBytes;
+		Com_ProfileBeginFast( &profZip, COM_PROF_CAT_FILESYSTEM, "fs.read_pak", "pk3",
+			0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+		zipBytes = unzReadCurrentFile( fsh[f].handleFiles.file.z, buffer, len );
+		Com_ProfileEndFast( &profZip, 1u, (uint64_t)( zipBytes > 0 ? zipBytes : 0 ), 0, 0,
+			zipBytes >= 0 ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
+		return zipBytes;
+#else
 		return unzReadCurrentFile( fsh[f].handleFiles.file.z, buffer, len );
+#endif
 	}
 }
 
@@ -3687,7 +3715,7 @@ Filename are relative to the quake search path
 a null buffer will just return the file length without loading
 ============
 */
-int FS_ReadFile( const char *qpath, void **buffer ) {
+static int FS_ReadFileImpl( const char *qpath, void **buffer ) {
 	fileHandle_t	h;
 	byte*			buf;
 	qboolean		isConfig;
@@ -3827,6 +3855,22 @@ int FS_ReadFile( const char *qpath, void **buffer ) {
 		FS_Flush( com_journalDataFile );
 	}
 	return len;
+}
+
+int FS_ReadFile( const char *qpath, void **buffer ) {
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profReadFile;
+	int result;
+	Com_ProfileBeginFast( &profReadFile, COM_PROF_CAT_FILESYSTEM, "fs.read_file",
+		qpath ? COM_SkipPath( (char *)qpath ) : "", 0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+	result = FS_ReadFileImpl( qpath, buffer );
+	Com_ProfileEndFast( &profReadFile, result >= 0 ? 1u : 0u,
+		(uint64_t)( result > 0 && buffer != NULL ? result : 0 ), 0, 0,
+		result >= 0 ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_SKIPPED );
+	return result;
+#else
+	return FS_ReadFileImpl( qpath, buffer );
+#endif
 }
 
 
@@ -4177,18 +4221,32 @@ qboolean FS_ReadTempStreamAt( void *handle, int offset, void *dst, int length ) 
 	if ( !dst ) {
 		return qfalse;
 	}
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profStream;
+	Com_ProfileBeginFast( &profStream, COM_PROF_CAT_FILESYSTEM, "fs.read_temp_stream", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
 	if ( stream->cursor != offset ) {
 		if ( !FS_SeekTempStream( stream->file, offset ) ) {
 			stream->cursor = -1;
+#ifdef FNTECH3_PROFILE_H
+			Com_ProfileEndFast( &profStream, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 			return qfalse;
 		}
 		stream->cursor = offset;
 	}
 	if ( fread( dst, 1, (size_t)length, stream->file ) != (size_t)length ) {
 		stream->cursor = -1;
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profStream, 0u, 0u, 0, 0, COM_PROF_OUTCOME_ERROR );
+#endif
 		return qfalse;
 	}
 	stream->cursor = offset + length;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStream, 1u, (uint64_t)length, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return qtrue;
 }
 

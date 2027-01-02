@@ -710,6 +710,16 @@ target_compile_features(fnql_zmq_endpoint_tests PRIVATE cxx_std_17)
 target_include_directories(fnql_zmq_endpoint_tests PRIVATE code/server)
 add_test(NAME fnql_zmq_endpoint COMMAND fnql_zmq_endpoint_tests)
 
+ADD_EXECUTABLE(fntech3_profile_tracer_tests
+	tests/profile_tracer_tests.cpp
+	tests/profile_tracer_c_caller.c
+	code/qcommon/profile.cpp)
+target_compile_features(fntech3_profile_tracer_tests PRIVATE cxx_std_17)
+target_compile_definitions(fntech3_profile_tracer_tests PRIVATE COM_PROFILE_STANDALONE=1)
+target_include_directories(fntech3_profile_tracer_tests PRIVATE code/qcommon)
+target_link_libraries(fntech3_profile_tracer_tests PRIVATE Threads::Threads)
+add_test(NAME fntech3_profile_tracer COMMAND fntech3_profile_tracer_tests)
+
 ADD_EXECUTABLE(fnql_factory_catalog_tests
 	tests/factory_catalog_tests.cpp
 	code/server/factory_catalog.cpp)
@@ -726,6 +736,8 @@ add_test(NAME fnql_factory_rotation COMMAND fnql_factory_rotation_tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 IF(Python3_Interpreter_FOUND)
+	add_test(NAME fntech3_profile_tracer_source
+		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_tracer_source_tests.py")
 	add_test(NAME fntech3_server_user_move
 		COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/server_user_move_tests.py")
 	add_test(NAME fntech3_cgame_usercmd_abi

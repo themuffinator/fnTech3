@@ -39,7 +39,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 /* Version 34 appends the renderer-owned Academy world distance query. */
 /* Version 35 appends optional engine frame pacing/profiling events. */
 /* Version 36 appends Alice's renderfx-tagged polygon submission. */
-#define	REF_API_VERSION		36
+/* Version 37 appends optional engine high-resolution span profiling imports. */
+#define	REF_API_VERSION		37
 
 typedef enum {
 	REF_FRAME_PREPARE_INPUT,
@@ -441,6 +442,10 @@ typedef struct refimport_s {
 	void	*(*FS_OpenLargeFileStream)( const char *qpath, int minBytes, int *outSize, unsigned int *outBlockChecksum );
 	qboolean (*FS_ReadTempStreamAt)( void *stream, int offset, void *dst, int length );
 	void	(*FS_CloseTempStream)( void *stream );
+
+	// Optional high-resolution span profiler table (code/qcommon/profile.h).
+	// May be NULL in unit fixtures or when tracing is unavailable.
+	const struct comProfileImport_s *Profile;
 
 } refimport_t;
 

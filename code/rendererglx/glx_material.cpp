@@ -1,4 +1,5 @@
 #include "glx_material.h"
+#include "../qcommon/profile.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -1915,6 +1916,13 @@ static qboolean GLX_Material_PrecachePrograms( MaterialState *state )
 		return qfalse;
 	}
 
+	comProfileToken_t profPrecache{};
+	const comProfileImport_t *prof = RI().Profile;
+	if ( prof && prof->enabledFlag && *prof->enabledFlag != 0u && prof->Begin ) {
+		prof->Begin( &profPrecache, COM_PROF_CAT_LOAD, "load.render.glx_precache_programs", "glx",
+			0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+	}
+
 	state->precacheAttempts++;
 	for ( size_t i = 0; i < modeCount; i++ ) {
 		const MaterialProgramMode mode = kMaterialPrecacheModes[i];
@@ -1942,6 +1950,11 @@ static qboolean GLX_Material_PrecachePrograms( MaterialState *state )
 
 	if ( !ok ) {
 		state->precacheFailures++;
+	}
+
+	if ( profPrecache.active && prof && prof->End ) {
+		prof->End( &profPrecache, static_cast<uint32_t>( modeCount ), 0u, 0, 0,
+			ok ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_ERROR );
 	}
 
 	return ok;

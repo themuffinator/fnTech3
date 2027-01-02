@@ -288,6 +288,7 @@ qcommon_src = [
   'code/qcommon/native_seh.c',
   'code/qcommon/net_chan.cpp',
   'code/qcommon/net_ip.c',
+  'code/qcommon/profile.cpp',
   'code/qcommon/puff.c',
   'code/qcommon/q_math.c',
   'code/qcommon/q_shared.c',
@@ -2801,6 +2802,23 @@ zmq_endpoint_tests = executable('fnql_zmq_endpoint_tests',
   cpp_args: common_cpp_args,
 )
 test('fnql_zmq_endpoint', zmq_endpoint_tests)
+
+profile_tracer_tests = executable('fntech3_profile_tracer_tests',
+  [
+    'tests/profile_tracer_tests.cpp',
+    'tests/profile_tracer_c_caller.c',
+    'code/qcommon/profile.cpp',
+  ],
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args + ['-DCOM_PROFILE_STANDALONE=1'],
+  cpp_args: common_cpp_args + ['-DCOM_PROFILE_STANDALONE=1'],
+  dependencies: [dependency('threads')],
+)
+test('fntech3_profile_tracer', profile_tracer_tests)
+test('fntech3_profile_tracer_source', python,
+  args: files('tests/profile_tracer_source_tests.py'),
+  workdir: meson.current_source_dir(),
+)
 
 if get_option('glx-tests')
   glx_logic_tests = executable('fnql_glx_logic_tests',

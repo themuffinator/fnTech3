@@ -21,6 +21,7 @@ extern "C" {
 #include "../codecs/snd_codec.h"
 #include "../../../qcommon/cm_public.h"
 #include "../../../qcommon/cm_game_contract.h"
+#include "../../../qcommon/profile.h"
 }
 
 #include "../../client_cpp.h"

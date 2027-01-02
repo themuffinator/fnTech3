@@ -1171,9 +1171,17 @@ void AudioSystem::Update( int msec ) {
 	if ( !started_ ) {
 		return;
 	}
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profAudio{};
+	Com_ProfileBeginFast( &profAudio, COM_PROF_CAT_AUDIO, "audio.update", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	if ( Com_GameIsWolfET() ) UpdateWolfETMasterFade();
 	if ( !UpdateDeviceState( msec ) ) {
 		rtcwClock_.Pause();
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profAudio, 0u, 0u, 0, 0, COM_PROF_OUTCOME_SKIPPED );
+#endif
 		return;
 	}
 
@@ -1208,6 +1216,9 @@ void AudioSystem::Update( int msec ) {
 	// Alice's stream arrives at the volumes Miles would have been handed.
 	if ( !Com_GameIsRTCWSP() ) musicPlayer_.Update( softMuted ? 0.0f : ( Com_GameIsRitual() ? 1.0f : musicVolume ) );
 	UpdateBackgroundTrack();
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profAudio, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 void AudioSystem::DisableSounds() {

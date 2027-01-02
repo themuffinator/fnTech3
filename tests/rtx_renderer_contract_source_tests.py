@@ -128,7 +128,7 @@ class RtxRendererContractSourceTests(unittest.TestCase):
 
         # 30: Medal of Honor's model registration joined the table; 31: Elite
         # Force single player's scissor and raw-image members after it.
-        self.assertIn("#define\tREF_API_VERSION\t\t36", public)
+        self.assertIn("#define\tREF_API_VERSION\t\t37", public)
         self.assertIn("Com_Memset( &re, 0, sizeof( re ) );", init)
         exports = (
             "re.RegisterMOHAATiki = RE_RegisterMOHAATiki;",

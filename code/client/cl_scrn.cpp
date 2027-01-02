@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 extern "C" {
 #include "client.h"
+#include "../qcommon/profile.h"
 }
 
 #include "../renderercommon/ql_font_text.h"
@@ -1274,7 +1275,15 @@ This will be called twice if rendering in stereo mode
 */
 static void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
 	const bool traceField = com_speeds && com_speeds->integer >= 4;
+#ifdef FNTECH3_PROFILE_H
+	const int64_t fieldStartedNs = traceField ? Com_ProfileNowNs() : 0;
+	comProfileToken_t profField{};
+	comProfileToken_t profFieldStage{};
+	Com_ProfileBeginFast( &profField, COM_PROF_CAT_RENDER_FRONT, "client.screen.draw_field", nullptr,
+		0u, static_cast<uint32_t>( stereoFrame ), 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int fieldStarted = traceField ? Sys_Milliseconds() : 0;
+#endif
 	bool uiFullscreen;
 	bool uiVisible;
 	bool browserOverlayRequested;
@@ -1298,11 +1307,25 @@ static void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
 	if ( Com_GameIsRitual() ) {
 		re.BeginFrame( stereoFrame );
 		CL_AliceUpdateScreenField( stereoFrame );
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profField, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 		return;
 	}
 
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profFieldStage, COM_PROF_CAT_RENDER_FRONT, "client.screen.begin_frame", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	re.BeginFrame( stereoFrame );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profFieldStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t beginEndedNs = traceField ? Com_ProfileNowNs() : 0;
+	Com_ProfileBeginFast( &profFieldStage, COM_PROF_CAT_RENDER_FRONT, "client.screen.scene", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int beginEnded = traceField ? Sys_Milliseconds() : 0;
+#endif
 
 	uiFullscreen = uivm && VM_Call( uivm, 0, UI_IS_FULLSCREEN );
 	uiMenuVisible = CL_UIMenusAreVisible();
@@ -1433,11 +1456,25 @@ static void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
 	}
 
 	// the menu draws next
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profFieldStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t sceneEndedNs = traceField ? Com_ProfileNowNs() : 0;
+	Com_ProfileBeginFast( &profFieldStage, COM_PROF_CAT_RENDER_FRONT, "client.screen.menu", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int sceneEnded = traceField ? Sys_Milliseconds() : 0;
+#endif
 	if ( ( uiVisible || ( refreshEveryFrame && uivm ) ) && !browserSuppressUiRefresh ) {
 		VM_Call( uivm, 1, UI_REFRESH, cls.realtime );
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profFieldStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	const int64_t menuEndedNs = traceField ? Com_ProfileNowNs() : 0;
+	Com_ProfileBeginFast( &profFieldStage, COM_PROF_CAT_RENDER_FRONT, "client.screen.overlay", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 	const int menuEnded = traceField ? Sys_Milliseconds() : 0;
+#endif
 
 	// Native connection and level-loading screens retain exclusive ownership of
 	// the frame even if a late browser callback leaves its overlay state armed.
@@ -1462,11 +1499,28 @@ static void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
 	}
 
 	SCR_DrawFontAtlasDebug();
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profFieldStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	Com_ProfileEndFast( &profField, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	if ( traceField ) {
+		const int64_t fieldEndedNs = Com_ProfileNowNs();
+		const int64_t beginUs = ( beginEndedNs - fieldStartedNs ) / 1000;
+		const int64_t sceneUs = ( sceneEndedNs - beginEndedNs ) / 1000;
+		const int64_t menuUs = ( menuEndedNs - sceneEndedNs ) / 1000;
+		const int64_t overlayUs = ( fieldEndedNs - menuEndedNs ) / 1000;
+		Com_Printf( "field_timing frame=%d begin_ms=%d scene_ms=%d menu_ms=%d overlay_ms=%d begin_us=%lld scene_us=%lld menu_us=%lld overlay_us=%lld\n",
+			cls.framecount, static_cast<int>( beginUs / 1000 ), static_cast<int>( sceneUs / 1000 ),
+			static_cast<int>( menuUs / 1000 ), static_cast<int>( overlayUs / 1000 ),
+			static_cast<long long>( beginUs ), static_cast<long long>( sceneUs ),
+			static_cast<long long>( menuUs ), static_cast<long long>( overlayUs ) );
+	}
+#else
 	if ( traceField ) {
 		Com_Printf( "field_timing frame=%d begin_ms=%d scene_ms=%d menu_ms=%d overlay_ms=%d\n",
 			cls.framecount, beginEnded - fieldStarted, sceneEnded - beginEnded,
 			menuEnded - sceneEnded, Sys_Milliseconds() - menuEnded );
 	}
+#endif
 }
 
 
@@ -1508,7 +1562,15 @@ void SCR_UpdateScreen( void ) {
 	if ( uivm )
 	{
 		const bool traceScreen = com_speeds && com_speeds->integer >= 4;
+#ifdef FNTECH3_PROFILE_H
+		const int64_t drawStartedNs = traceScreen ? Com_ProfileNowNs() : 0;
+		comProfileToken_t profScreen{};
+		comProfileToken_t profEndFrame{};
+		Com_ProfileBeginFast( &profScreen, COM_PROF_CAT_RENDER_FRONT, "client.screen.update", nullptr,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 		const int drawStarted = traceScreen ? Sys_Milliseconds() : 0;
+#endif
 		// XXX
 		int in_anaglyphMode = Cvar_VariableIntegerValue("r_anaglyphMode");
 		// if running in stereo, we need to draw the frame twice
@@ -1519,16 +1581,35 @@ void SCR_UpdateScreen( void ) {
 			SCR_DrawScreenField( STEREO_CENTER );
 		}
 
+#ifdef FNTECH3_PROFILE_H
+		const int64_t drawEndedNs = traceScreen ? Com_ProfileNowNs() : 0;
+		Com_ProfileBeginFast( &profEndFrame, COM_PROF_CAT_RENDER_BACK, "client.screen.end_frame", nullptr,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#else
 		const int drawEnded = traceScreen ? Sys_Milliseconds() : 0;
+#endif
 		if ( com_speeds->integer ) {
 			re.EndFrame( &time_frontend, &time_backend );
 		} else {
 			re.EndFrame( nullptr, nullptr );
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profEndFrame, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+		Com_ProfileEndFast( &profScreen, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+		if ( traceScreen ) {
+			const int64_t endEndedNs = Com_ProfileNowNs();
+			const int64_t drawUs = ( drawEndedNs - drawStartedNs ) / 1000;
+			const int64_t endUs = ( endEndedNs - drawEndedNs ) / 1000;
+			Com_Printf( "screen_timing frame=%d draw_ms=%d end_ms=%d draw_us=%lld end_us=%lld\n",
+				cls.framecount, static_cast<int>( drawUs / 1000 ), static_cast<int>( endUs / 1000 ),
+				static_cast<long long>( drawUs ), static_cast<long long>( endUs ) );
+		}
+#else
 		if ( traceScreen ) {
 			Com_Printf( "screen_timing frame=%d draw_ms=%d end_ms=%d\n",
 				cls.framecount, drawEnded - drawStarted, Sys_Milliseconds() - drawEnded );
 		}
+#endif
 	}
 
 	--recursive;

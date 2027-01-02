@@ -1382,6 +1382,12 @@ static EnvironmentState EvaluateListenerEnvironment( const float *listenerOrigin
 		return state;
 	}
 
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profEnv{};
+	Com_ProfileBeginFast( &profEnv, COM_PROF_CAT_AUDIO, "audio.trace.environment", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
+
 	const vec3_t probes[6] = {
 		{ 1.0f, 0.0f, 0.0f },
 		{ -1.0f, 0.0f, 0.0f },
@@ -1441,6 +1447,9 @@ static EnvironmentState EvaluateListenerEnvironment( const float *listenerOrigin
 
 	SetEnvironmentPreset( state, presetIndex );
 	state.outdoors = outdoors ? qtrue : qfalse;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profEnv, 11u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 	return state;
 }
 
@@ -1552,6 +1561,11 @@ static float ComputeOcclusionFactor( const float *listenerOrigin, const float *s
 	}
 
 	vec3_t samplePoint;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profOcc{};
+	Com_ProfileBeginFast( &profOcc, COM_PROF_CAT_AUDIO, "audio.trace.occlusion", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	ResolveOcclusionSamplePoint( sourceOrigin, toSource, samplePoint );
 
 	const bool centerBlocked = TraceBlocked( listenerOrigin, samplePoint ) != qfalse;
@@ -1571,6 +1585,9 @@ static float ComputeOcclusionFactor( const float *listenerOrigin, const float *s
 		VectorMA( samplePoint, -spread, vertical, shifted );
 		AddOcclusionProbe( listenerOrigin, shifted, blocked, total );
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profOcc, static_cast<uint32_t>( total ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	const float strength = ( s_alOcclusionStrength != nullptr ) ? s_alOcclusionStrength->value : 1.0f;
 	return occ::ApplyStrength( occ::OcclusionFromProbeHits( blocked, total, centerBlocked ), strength );

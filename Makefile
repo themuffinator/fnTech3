@@ -1288,6 +1288,7 @@ Q3OBJ = \
   $(MOHAAOBJ) \
   $(B)/client/net_chan.o \
   $(B)/client/net_ip.o \
+  $(B)/client/profile.o \
   $(B)/client/huffman.o \
   $(B)/client/huffman_static.o \
   \
@@ -1580,6 +1581,7 @@ Q3DOBJ = \
   $(MOHAAOBJ) \
   $(B)/ded/net_chan.o \
   $(B)/ded/net_ip.o \
+  $(B)/ded/profile.o \
   $(B)/ded/huffman.o \
   $(B)/ded/huffman_static.o \
   \

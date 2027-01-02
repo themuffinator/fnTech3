@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 extern "C" {
 #include "../../client.h"
 #include "snd_codec.h"
+#include "../../../qcommon/profile.h"
 }
 
 #include "../../client_cpp.h"
@@ -342,35 +343,53 @@ S_CodecLoad
 =================
 */
 extern "C" void *S_CodecLoad( const char *filename, snd_info_t *info ) {
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profAudioDecode{};
+	Com_ProfileBeginFast( &profAudioDecode, COM_PROF_CAT_LOAD, "load.audio.decode",
+		filename ? COM_SkipPath( const_cast<char *>( filename ) ) : "",
+		0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+#endif
+	void *result = nullptr;
 	std::array<char, MAX_QPATH> german;
 	if ( S_STVEFGermanVoice( filename, german ) ) {
 		void *rtn = S_CodecGetSound( german.data(), info, true );
 		if ( rtn ) {
-			return rtn;
+			result = rtn;
 		}
 	}
 
-	std::array<char, MAX_QPATH> outcast;
-	if ( S_JK2SoundFile( filename, outcast ) ) {
-		std::array<char, MAX_QPATH> foreign;
-		if ( S_JK2ForeignVoice( outcast.data(), foreign ) ) {
-			void *rtn = S_CodecGetSound( foreign.data(), info, true );
-			if ( rtn ) {
-				return rtn;
+	if ( !result ) {
+		std::array<char, MAX_QPATH> outcast;
+		if ( S_JK2SoundFile( filename, outcast ) ) {
+			std::array<char, MAX_QPATH> foreign;
+			if ( S_JK2ForeignVoice( outcast.data(), foreign ) ) {
+				void *rtn = S_CodecGetSound( foreign.data(), info, true );
+				if ( rtn ) {
+					result = rtn;
+				}
+			}
+			if ( !result ) {
+				result = S_CodecGetSound( outcast.data(), info );
+			}
+		} else {
+			std::array<char, MAX_QPATH> academy;
+			if ( S_JKAForeignVoice( filename, academy ) ) {
+				void *rtn = S_CodecGetSound( academy.data(), info, true );
+				if ( rtn ) {
+					result = rtn;
+				}
+			}
+			if ( !result ) {
+				result = S_CodecGetSound( filename, info );
 			}
 		}
-		return S_CodecGetSound( outcast.data(), info );
 	}
-
-	std::array<char, MAX_QPATH> academy;
-	if ( S_JKAForeignVoice( filename, academy ) ) {
-		void *rtn = S_CodecGetSound( academy.data(), info, true );
-		if ( rtn ) {
-			return rtn;
-		}
-	}
-
-	return S_CodecGetSound( filename, info );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profAudioDecode, result ? 1u : 0u,
+		( result && info && info->size > 0 ) ? static_cast<uint64_t>( info->size ) : 0u,
+		0, 0, result ? COM_PROF_OUTCOME_OK : COM_PROF_OUTCOME_SKIPPED );
+#endif
+	return result;
 }
 
 /*

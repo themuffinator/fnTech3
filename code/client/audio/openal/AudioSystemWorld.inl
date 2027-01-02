@@ -3112,6 +3112,12 @@ void Q3SoundWorld::ApplyAliceVoice( SoundVoice &voice, qboolean softMuted ) {
 }
 
 void Q3SoundWorld::Update( qboolean softMuted ) {
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profWorld{};
+	uint32_t profVoices = 0u;
+	Com_ProfileBeginFast( &profWorld, COM_PROF_CAT_AUDIO, "audio.world.update", nullptr,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	CleanupFinishedVoices();
 	if ( Com_GameIsJKAMP() ) MeasureJKAMouths();
 	RefreshEnvironment();
@@ -3124,6 +3130,9 @@ void Q3SoundWorld::Update( qboolean softMuted ) {
 	for ( SoundVoice &voice : oneShots_ ) {
 		if ( voice.active ) {
 			ApplyVoice( voice, softMuted );
+#ifdef FNTECH3_PROFILE_H
+			profVoices++;
+#endif
 		}
 	}
 
@@ -3192,7 +3201,13 @@ void Q3SoundWorld::Update( qboolean softMuted ) {
 			}
 		}
 		ApplyVoice( voice, softMuted );
+#ifdef FNTECH3_PROFILE_H
+		profVoices++;
+#endif
 		voice.refreshedThisFrame = voice.killWhenUnrefreshed ? qfalse : qtrue;
 	}
 	loopFrameClearPending_ = false;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profWorld, profVoices, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }

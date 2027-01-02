@@ -5022,7 +5022,17 @@ void R_InitShaders( void ) {
 
 	CreateInternalShaders();
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profScan;
+		R_ProfileBegin( &profScan, COM_PROF_CAT_LOAD, "load.render.shader_scan", "glx",
+			0u, 0u, 0u, 0, COM_PROF_FLAG_LOAD_STAGE );
+		ScanAndLoadShaderFiles();
+		R_ProfileEnd( &profScan, 1u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	ScanAndLoadShaderFiles();
+#endif
 
 	CreateExternalShaders();
 }

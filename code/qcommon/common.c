@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "profile_frame_time.h"
 #include "q_shared.h"
 #include "qcommon.h"
+#include "profile.h"
 #include "../compat/game_abi_adapter.h"
 #include "../platform/fnql_steam.h"
 #include "../platform/process_relaunch.h"
@@ -3252,6 +3253,11 @@ Com_RunAndTimeServerPacket
 */
 void Com_RunAndTimeServerPacket( const netadr_t *evFrom, msg_t *buf ) {
 	int		t1, t2, msec;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profPacket;
+	Com_ProfileBeginFast( &profPacket, COM_PROF_CAT_SERVER, "server.packet_event", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	t1 = 0;
 
@@ -3268,6 +3274,9 @@ void Com_RunAndTimeServerPacket( const netadr_t *evFrom, msg_t *buf ) {
 			Com_Printf( "SV_PacketEvent time: %i\n", msec );
 		}
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profPacket, 1u, buf ? (uint64_t)buf->cursize : 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -4771,7 +4780,10 @@ void Com_Init( char *commandLine ) {
 	com_viewlog = Cvar_Get( "viewlog", "0", 0 );
 	Cvar_SetDescription( com_viewlog, "Toggle the display of the startup console window over the game screen." );
 	com_speeds = Cvar_Get( "com_speeds", "0", 0 );
-	Cvar_SetDescription( com_speeds, "Prints speed information per frame to the console. Used for debugging." );
+	Cvar_SetDescription( com_speeds, "Prints speed information per frame to the console. Used for debugging (4=stage timings, 5=also enables high-res span tracing)." );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileInit();
+#endif
 	com_cameraMode = Cvar_Get( "com_cameraMode", "0", CVAR_CHEAT );
 
 #ifndef DEDICATED
@@ -5275,11 +5287,43 @@ void Com_Frame( qboolean noDelay ) {
 	int	timeBeforeEvents;
 	int	timeBeforeClient;
 	int	timeAfter;
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profFrame;
+	comProfileToken_t profPacing;
+	comProfileToken_t profCpu;
+	comProfileToken_t profStage;
+	qboolean traceHiRes;
+	qboolean haveHiResTiming;
+	int64_t pacingStartNs;
+	int64_t pacingWaitNs;
+	int64_t cpuStartNs;
+	int64_t cpuEndNs;
+#endif
 
 	if ( Q_setjmp( abortframe ) ) {
 		Com_RaiseUnwoundError();
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileResetThreadStack();
+#endif
 		return;			// an ERR_DROP was thrown
 	}
+
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileSyncCvars();
+	Com_ProfileSetFrameId( (uint64_t)com_frameNumber + 1u );
+	profFrame.active = 0u;
+	profPacing.active = 0u;
+	profCpu.active = 0u;
+	profStage.active = 0u;
+	traceHiRes = ( com_speeds && com_speeds->integer >= 4 ) ? qtrue : qfalse;
+	haveHiResTiming = qfalse;
+	pacingStartNs = 0;
+	pacingWaitNs = 0;
+	cpuStartNs = 0;
+	cpuEndNs = 0;
+	Com_ProfileBeginFast( &profFrame, COM_PROF_CAT_ENGINE, "engine.frame", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	minMsec = 0; // silent compiler warning
 
@@ -5358,6 +5402,15 @@ void Com_Frame( qboolean noDelay ) {
 	}
 
 	// waiting for incoming packets
+#ifdef FNTECH3_PROFILE_H
+	if ( traceHiRes || Com_ProfileEnabled() ) {
+		pacingStartNs = Com_ProfileNowNs();
+	}
+	if ( Com_ProfileEnabled() ) {
+		Com_ProfileBegin( &profPacing, COM_PROF_CAT_ENGINE, "engine.frame.pacing_sleep", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_PACING );
+	}
+#endif
 	if ( noDelay == qfalse )
 	do {
 		if ( com_sv_running->integer ) {
@@ -5377,6 +5430,23 @@ void Com_Frame( qboolean noDelay ) {
 #endif
 		NET_Sleep( sleepMsec * 1000 - 500 );
 	} while( Com_TimeVal( minMsec ) );
+#ifdef FNTECH3_PROFILE_H
+	if ( profPacing.active || traceHiRes ) {
+		const int64_t pacingEndNs = Com_ProfileNowNs();
+		pacingWaitNs = ( pacingEndNs > pacingStartNs ) ? ( pacingEndNs - pacingStartNs ) : 0;
+		if ( profPacing.active ) {
+			Com_ProfileEnd( &profPacing, 0u, 0u, pacingWaitNs, 0, COM_PROF_OUTCOME_OK );
+		}
+		cpuStartNs = pacingEndNs;
+		haveHiResTiming = traceHiRes;
+	}
+	if ( Com_ProfileEnabled() ) {
+		Com_ProfileBegin( &profCpu, COM_PROF_CAT_ENGINE, "engine.frame.cpu", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		Com_ProfileBegin( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.events_pre", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+	}
+#endif
 
 	lastTime = com_frameTime;
 	com_frameTime = Com_EventLoop();
@@ -5389,6 +5459,9 @@ void Com_Frame( qboolean noDelay ) {
 		FNQL_Steam_Pump();
 		Com_WorkshopFrame();
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	// mess with msec if needed
 	gameMsec = Com_ModifyMsec( realMsec );
@@ -5400,12 +5473,19 @@ void Com_Frame( qboolean noDelay ) {
 		timeBeforeServer = Sys_Milliseconds();
 	}
 
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profStage, COM_PROF_CAT_SERVER, "engine.frame.server", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 #ifndef DEDICATED
 	if ( !com_dedicated->integer ) CL_RendererSimulation( qtrue );
 #endif
 	SV_Frame( gameMsec, realMsec );
 #ifndef DEDICATED
 	if ( !com_dedicated->integer ) CL_RendererSimulation( qfalse );
+#endif
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
 #endif
 
 	// if "dedicated" has been modified, start up
@@ -5464,6 +5544,10 @@ void Com_Frame( qboolean noDelay ) {
 		if ( com_speeds->integer ) {
 			timeBeforeEvents = Sys_Milliseconds();
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileBeginFast( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.events_client", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 		Com_EventLoop();
 
 		// Alice counts its millisecond waits down here, by the frame time the
@@ -5476,6 +5560,9 @@ void Com_Frame( qboolean noDelay ) {
 		if ( Com_GameIsQuakeLive() ) {
 			CL_WebHost_Frame();
 		}
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 		//
 		// client side
@@ -5484,7 +5571,14 @@ void Com_Frame( qboolean noDelay ) {
 			timeBeforeClient = Sys_Milliseconds();
 		}
 
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileBeginFast( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.client", NULL,
+			0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 		CL_Frame( gameMsec, realMsec );
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 		if ( com_speeds->integer ) {
 			timeAfter = Sys_Milliseconds();
@@ -5492,9 +5586,26 @@ void Com_Frame( qboolean noDelay ) {
 	}
 #endif
 
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileBeginFast( &profStage, COM_PROF_CAT_ENGINE, "engine.frame.net_flush", NULL,
+		0u, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	NET_FlushPacketQueue( 0 );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profStage, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	Cbuf_Wait();
+
+#ifdef FNTECH3_PROFILE_H
+	if ( profCpu.active || haveHiResTiming ) {
+		cpuEndNs = Com_ProfileNowNs();
+		if ( profCpu.active ) {
+			Com_ProfileEnd( &profCpu, 0u, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+		}
+	}
+	Com_ProfileEndFast( &profFrame, 0u, 0u, pacingWaitNs, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	//
 	// report timing information
@@ -5509,6 +5620,13 @@ void Com_Frame( qboolean noDelay ) {
 		sv -= time_game;
 		cl -= time_frontend + time_backend;
 
+#ifdef FNTECH3_PROFILE_H
+		if ( com_speeds->integer >= 4 && haveHiResTiming && cpuEndNs >= cpuStartNs ) {
+			Com_Printf( "frame:%i all:%3i sv:%3i ev:%3i cl:%3i gm:%3i rf:%3i bk:%3i cpu_us:%lld pacing_us:%lld\n",
+				com_frameNumber, all, sv, ev, cl, time_game, time_frontend, time_backend,
+				(long long)( ( cpuEndNs - cpuStartNs ) / 1000 ), (long long)( pacingWaitNs / 1000 ) );
+		} else
+#endif
 		Com_Printf ("frame:%i all:%3i sv:%3i ev:%3i cl:%3i gm:%3i rf:%3i bk:%3i\n",
 					 com_frameNumber, all, sv, ev, cl, time_game, time_frontend, time_backend );
 	}
@@ -5540,6 +5658,9 @@ Com_Shutdown
 =================
 */
 static void Com_Shutdown( void ) {
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileShutdown();
+#endif
 	if ( Com_GameProfile() && Com_GameProfile()->usesSteam ) {
 		Com_WorkshopShutdown();
 		FNQL_Steam_Shutdown();

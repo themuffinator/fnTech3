@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 extern "C" {
 #include "client.h"
 #include "audio/snd_local.h"
+#include "../qcommon/profile.h"
 }
 
 #include "client_cpp.h"
@@ -565,6 +566,12 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
 	if ( !afd.fileOpen )
 		return;
 
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profAviVid{};
+	Com_ProfileBeginFast( &profAviVid, COM_PROF_CAT_CAPTURE, "capture.avi.write_video",
+		afd.motionJpeg ? "mjpeg" : "raw", 0u, static_cast<uint32_t>( afd.numVideoFrames ),
+		0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
 	// Chunk header + contents + padding
 	CL_CheckFileSize( chunkSize + paddingSize );
 
@@ -583,8 +590,12 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
 	if ( size > afd.maxRecordSize )
 		afd.maxRecordSize = size;
 
-	if ( afd.pipe )
+	if ( afd.pipe ) {
+#ifdef FNTECH3_PROFILE_H
+		Com_ProfileEndFast( &profAviVid, 1u, static_cast<uint64_t>( size > 0 ? size : 0 ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 		return;
+	}
 
 	afd.fileSize += ( chunkSize + paddingSize );
 	afd.moviSize += ( chunkSize + paddingSize );
@@ -598,6 +609,9 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
 	SafeFS_Write( buffer.data(), 16, afd.idxF.get() );
 
 	afd.numIndices++;
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profAviVid, 1u, static_cast<uint64_t>( size > 0 ? size : 0 ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -658,6 +672,11 @@ void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
 	if ( !afd.fileOpen )
 		return;
 
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profAviAud{};
+	Com_ProfileBeginFast( &profAviAud, COM_PROF_CAT_CAPTURE, "capture.avi.write_audio",
+		"pcm", 0u, static_cast<uint32_t>( afd.numAudioFrames ), 0u, 0, COM_PROF_FLAG_BLOCKING_IO );
+#endif
 	// Chunk header + contents + padding
 	CL_CheckFileSize( 8 + bytesInBuffer + size + 2 );
 
@@ -678,6 +697,9 @@ void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
 		std::copy_n( pcmBuffer, size, pcmCaptureBuffer.data() + bytesInBuffer );
 		bytesInBuffer += size;
 	}
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profAviAud, 1u, static_cast<uint64_t>( size > 0 ? size : 0 ), 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 
@@ -692,8 +714,18 @@ void CL_TakeVideoFrame( void )
 	if( !afd.fileOpen )
 		return;
 
+#ifdef FNTECH3_PROFILE_H
+	comProfileToken_t profTake{};
+	Com_ProfileBeginFast( &profTake, COM_PROF_CAT_CAPTURE, "capture.avi.take_frame",
+		afd.motionJpeg ? "mjpeg" : "raw", 0u, static_cast<uint32_t>( afd.numVideoFrames ),
+		0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	re.TakeVideoFrame( afd.width, afd.height,
 		afd.cBuffer.as<byte>(), afd.eBuffer.as<byte>(), afd.motionJpeg ? qtrue : qfalse );
+#ifdef FNTECH3_PROFILE_H
+	Com_ProfileEndFast( &profTake, 1u, static_cast<uint64_t>( afd.width ) * static_cast<uint64_t>( afd.height ) * 3u,
+		0, 0, COM_PROF_OUTCOME_OK );
+#endif
 }
 
 

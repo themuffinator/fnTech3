@@ -2677,8 +2677,16 @@ static void R_SortDrawSurfs( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	}
 
 	// sort the drawsurfs by sort type, then orientation, then shader
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profSort;
+	R_ProfileBegin( &profSort, COM_PROF_CAT_RENDER_FRONT, "render.sort_draw_surfs", "glx",
+		(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 	R_RadixSort( drawSurfs, numDrawSurfs );
 	R_SortAliceSprites( drawSurfs, numDrawSurfs );
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profSort, (uint32_t)numDrawSurfs, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+#endif
 
 	// Plan portal child views as explicit passes before queuing the parent view.
 	numPortalDrawSurfs = R_CountPortalDrawSurfs( drawSurfs, numDrawSurfs );
@@ -3104,7 +3112,17 @@ static void R_GenerateDrawSurfs( void ) {
 #endif
 
 	tr.numAliceSkyPortalSurfaces = 0;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profWorld;
+		R_ProfileBegin( &profWorld, COM_PROF_CAT_RENDER_FRONT, "render.world_surfs", "glx",
+			(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		R_AddWorldSurfaces ();
+		R_ProfileEnd( &profWorld, (uint32_t)tr.refdef.numDrawSurfs, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	R_AddWorldSurfaces ();
+#endif
 
 	R_UpdateAdvertisements();
 
@@ -3126,7 +3144,17 @@ static void R_GenerateDrawSurfs( void ) {
 	// we know the size of the clipping volume. Now set the rest of the projection matrix.
 	R_SetupProjectionZ( &tr.viewParms );
 
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	{
+		comProfileToken_t profEnt;
+		R_ProfileBegin( &profEnt, COM_PROF_CAT_RENDER_FRONT, "render.entity_surfs", "glx",
+			(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+		R_AddEntitySurfaces();
+		R_ProfileEnd( &profEnt, (uint32_t)tr.refdef.num_entities, 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	}
+#else
 	R_AddEntitySurfaces();
+#endif
 
 	R_PlanFrameShadows();
 }
@@ -3149,6 +3177,12 @@ void R_RenderView( const viewParms_t *parms ) {
 	}
 
 	tr.viewCount++;
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	comProfileToken_t profView;
+	R_ProfileSetViewId( (uint32_t)tr.viewCount );
+	R_ProfileBegin( &profView, COM_PROF_CAT_RENDER_FRONT, "render.view", "glx",
+		(uint32_t)tr.viewCount, 0u, 0u, 0, COM_PROF_FLAG_NONE );
+#endif
 
 	tr.viewParms = *parms;
 	tr.viewParms.frameSceneNum = tr.frameSceneNum;
@@ -3186,4 +3220,8 @@ void R_RenderView( const viewParms_t *parms ) {
 	R_AliceQueueDebugLines();
 
 	R_QueueAdvertisementQueryCmd();
+#ifdef FNTECH3_RENDERER_PROFILE_H
+	R_ProfileEnd( &profView, (uint32_t)( numDrawSurfs - firstDrawSurf ), 0u, 0, 0, COM_PROF_OUTCOME_OK );
+	R_ProfileSetViewId( 0u );
+#endif
 }
